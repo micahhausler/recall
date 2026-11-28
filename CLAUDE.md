@@ -59,13 +59,14 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
   `go generate ./hack/gendocs` rewrites both, and its test fails when either differs from what it renders.
 - `hack/prices`: refreshes `internal/config/prices.json` from each provider's pricing page with one model call through `internal/model`, writing only an answer that passes the table's checks; its tests use a fake runner.
   GoReleaser ships neither `hack` command.
+- `internal/prompt`: the terminal prompter `recall init` and `recall config doctor` ask through, on `golang.org/x/term`: choose, pick, ask, and confirm, driven through an `io.Reader` and `io.Writer`, with `FakeRaw` standing in for raw mode in tests.
 - `internal/extension`: the owner's extension files that skills and the reduce append at load time.
 - `internal/hook`: what the plugin's session hooks need: the hook input, the recursion guard, and the worker's lock and schedule.
 - `hooks/hooks.json`: the plugin's SessionStart and SessionEnd hooks, which run `recall hook`; session start only reads the repo note for the session's repo (`learn.repo_notes`), and never calls a model or the store.
 - `plugin.json`: the Agent Plugins manifest, which installs the same skills as a Kiro power; `.claude-plugin/plugin.json` is Claude Code's.
-- `embed.go`: package `recall` at the module root, which embeds `plugin.json`, `skills/keep`, and `skills/recall-setup` as the Kiro power `recall init` installs through `kiro-cli powers install`; only `cmd/recall` imports it.
+- `embed.go`: package `recall` at the module root, which embeds `plugin.json` and `skills/keep` as the Kiro power `recall init` installs through `kiro-cli powers install`; only `cmd/recall` imports it.
   Kiro rejects a skill whose frontmatter isn't strict YAML, so a skill the power ships quotes any value that holds `: `.
-- `skills/<name>/SKILL.md`: one skill per subcommand, named like it, ending in the "Owner additions" block that loads `recall extension <name>` (except recall-setup, which runs before the binary exists).
+- `skills/<name>/SKILL.md`: one skill per subcommand, named like it, ending in the "Owner additions" block that loads `recall extension <name>`.
 - `config.reference.toml`: the reference, every config key commented out with its default or a marked example, decisions first and "Advanced" last; `config.example.toml`: only what `recall init` writes, with the runner and its models commented out at their defaults.
   `internal/config/examples_test.go` holds both to the schema and to `Fresh`, and lists the keys the reference leaves out, each named for the change that removes it.
 

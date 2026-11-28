@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -649,46 +648,6 @@ func TestApplySettings(t *testing.T) {
 	}
 }
 
-func TestFresh(t *testing.T) {
-	dir := t.TempDir()
-	base := filepath.Join(dir, "config.toml")
-	c, err := Load(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys := func(plan []KV) string {
-		var out []string
-		for _, kv := range plan {
-			out = append(out, kv.Key+"="+kv.Value)
-		}
-		return strings.Join(out, " ")
-	}
-	plan, notes := Fresh(c, false, "laptop-b", nil, "")
-	if got := keys(plan); got != `learn.review="branch" hooks.map=true hooks.archive=true hooks.learn_every=7` {
-		t.Errorf("a new machine: %s", got)
-	}
-	if len(notes) != 0 {
-		t.Errorf("a new machine gets notes: %v", notes)
-	}
-	// What it sets is valid config, and setting it leaves nothing to set.
-	for _, kv := range plan {
-		if _, err := Set(base, kv.Key, kv.Value); err != nil {
-			t.Fatal(err)
-		}
-	}
-	c, err = Load(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := c.Settings("/home/you", "laptop-a")
-	if err != nil || s.Learn.Review != "branch" || !s.Hooks.Map || !s.Hooks.Archive || s.Hooks.LearnEvery != 7 {
-		t.Fatalf("settings after init = %+v, %v", s, err)
-	}
-	if plan, _ := Fresh(c, true, "laptop-b", nil, ""); len(plan) != 0 {
-		t.Errorf("a second init would still set %s", keys(plan))
-	}
-}
-
 // Init leaves learn.runner to its default, so the runner follows the
 // harnesses a later file turns on or off.
 func TestFreshLeavesRunnerUnset(t *testing.T) {
@@ -702,7 +661,9 @@ func TestFreshLeavesRunnerUnset(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, existing := range []bool{false, true} {
-			plan, _ := Fresh(c, existing, "laptop-a", nil, "/usr/bin:/bin")
+			a := DefaultAnswers()
+			a.Reconfigure = existing
+			plan, _ := Fresh(c, a, "/usr/bin:/bin")
 			for _, kv := range plan {
 				if kv.Key == "learn.runner" {
 					t.Errorf("%q: init sets learn.runner = %s", toml, kv.Value)
@@ -748,46 +709,6 @@ func TestWithMatchesSet(t *testing.T) {
 	}
 	if !reflect.DeepEqual(in, written) {
 		t.Errorf("With = %+v\nSet = %+v", in, written)
-	}
-}
-
-// A machine with a config file already relies on learn.review's default,
-// pull requests; init must not reroute its proposals to a local branch.
-func TestFreshKeepsExistingUsersOnPullRequests(t *testing.T) {
-	b := base(t)
-	write(t, b, "host = \"laptop-a\"\n")
-	c, err := Load(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, notes := Fresh(c, true, "laptop-b", nil, "")
-	for _, kv := range plan {
-		if kv.Key == "learn.review" {
-			t.Errorf("an existing machine's review was switched to %s", kv.Value)
-		}
-	}
-	// The hooks still turn on: no scheduled jobs do the same work.
-	got := map[string]bool{}
-	for _, kv := range plan {
-		got[kv.Key] = true
-	}
-	for _, key := range []string{"hooks.map", "hooks.archive", "hooks.learn_every"} {
-		if !got[key] {
-			t.Errorf("%s not set on an existing machine with no jobs", key)
-		}
-	}
-	// The owner hears what init left alone, and how to change it.
-	if len(notes) != 1 || !strings.Contains(notes[0], "learn.review") || !strings.Contains(notes[0], "branch") {
-		t.Errorf("notes = %v, want one naming learn.review and the branch alternative", notes)
-	}
-
-	// With learn.review set by hand, there is nothing to say.
-	write(t, b, "host = \"laptop-a\"\n[learn]\nreview = \"pr\"\n")
-	if c, err = Load(b); err != nil {
-		t.Fatal(err)
-	}
-	if _, notes := Fresh(c, true, "laptop-b", nil, ""); len(notes) != 0 {
-		t.Errorf("notes = %v, want none when the key is set", notes)
 	}
 }
 
@@ -850,110 +771,6 @@ func TestKiroOnlyTargetsAndExplicitModels(t *testing.T) {
 	}
 	if s.Learn.MapModel != "claude-sonnet-5.5" || s.Learn.ReduceModel != "auto" {
 		t.Errorf("models = %q, %q", s.Learn.MapModel, s.Learn.ReduceModel)
-	}
-}
-
-// A hook step turns on unless an enabled recur job's command already runs
-// that very step: a part-scheduled machine gets hooks for the rest, and an
-// unrelated job blocks nothing.
-func TestFreshSkipsStepsRecurJobsRun(t *testing.T) {
-	keys := func(plan []KV) string {
-		var out []string
-		for _, kv := range plan {
-			out = append(out, kv.Key)
-		}
-		return strings.Join(out, " ")
-	}
-	job := func(command string) string {
-		return "[learn]\nreview = \"pr\"\n[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"" + command + "\"\n"
-	}
-	for _, tc := range []struct {
-		name, toml, want string
-		notes            int
-	}{
-		{"learn job", job("recall learn run"), "hooks.map hooks.archive", 1},
-		{"map and archive job", job("recall archive-chats run; recall learn map --since 15d"), "hooks.learn_every", 2},
-		{"unrelated job", job("backup-home"), "hooks.map hooks.archive hooks.learn_every", 0},
-		{"propose job", job("recall propose"), "hooks.map hooks.archive", 1},
-		{"archive and observe job", job("recall archive; recall observe --since 15d"), "hooks.learn_every", 2},
-		{"archive plumbing job", job("recall archive-chats check && recall archive-chats info; recall archive build 2026-W45 out.tar.zst"),
-			"hooks.map hooks.archive hooks.learn_every", 0},
-		{"disabled learn job", "[learn]\nreview = \"pr\"\n[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"recall learn run\"\nenabled = false\n",
-			"hooks.map hooks.archive hooks.learn_every", 0},
-	} {
-		b := filepath.Join(t.TempDir(), "config.toml")
-		if err := os.WriteFile(b, []byte(tc.toml), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		c, err := Load(b)
-		if err != nil {
-			t.Fatal(err)
-		}
-		plan, notes := Fresh(c, true, "laptop-b", nil, "")
-		if got := keys(plan); got != tc.want {
-			t.Errorf("%s: plan = %q, want %q", tc.name, got, tc.want)
-		}
-		if len(notes) != tc.notes {
-			t.Errorf("%s: notes = %v, want %d naming the covered step(s)", tc.name, notes, tc.notes)
-		}
-	}
-}
-
-// With two machines on one store, only one runs the reduce: init on the
-// second sees the first's claim and leaves hooks.learn_every off.
-func TestFreshOneReducerPerStore(t *testing.T) {
-	b := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(b, []byte("[learn]\nreview = \"pr\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	c, err := Load(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, notes := Fresh(c, true, "laptop-b", func() (string, error) { return "laptop-a", nil }, "")
-	for _, kv := range plan {
-		if kv.Key == "hooks.learn_every" {
-			t.Errorf("a second machine on the store would also reduce: %v", plan)
-		}
-	}
-	found := false
-	for _, note := range notes {
-		found = found || strings.Contains(note, "laptop-a") && strings.Contains(note, "laptop-b") &&
-			strings.Contains(note, "recall learn reducer --take")
-	}
-	if !found {
-		t.Errorf("notes = %v, want one naming the claim holder, this machine, and the take hint", notes)
-	}
-	for _, note := range notes {
-		if rest := strings.ReplaceAll(note, "recall learn reducer --take", ""); strings.Contains(rest, "reduce") || !strings.Contains(note, "proposing machine") {
-			t.Errorf("note %q: want the proposing machine, and reduce only in the take hint", note)
-		}
-	}
-
-	// With no claim on the store, the reduce turns on here.
-	plan, _ = Fresh(c, true, "laptop-b", func() (string, error) { return "", nil }, "")
-	on := false
-	for _, kv := range plan {
-		on = on || kv.Key == "hooks.learn_every"
-	}
-	if !on {
-		t.Errorf("plan = %v, want the first machine on a store to reduce", plan)
-	}
-
-	// A store that can't be read leaves the reduce off, with the command
-	// that turns it on by hand.
-	plan, notes = Fresh(c, true, "laptop-b", func() (string, error) { return "", errors.New("offline") }, "")
-	for _, kv := range plan {
-		if kv.Key == "hooks.learn_every" {
-			t.Errorf("an unreadable store still turned the reduce on: %v", plan)
-		}
-	}
-	found = false
-	for _, note := range notes {
-		found = found || strings.Contains(note, "offline") && strings.Contains(note, "hooks.learn_every")
-	}
-	if !found {
-		t.Errorf("notes = %v, want the store error and the manual command", notes)
 	}
 }
 
@@ -1157,85 +974,6 @@ func TestPrimaryHarnessDefaults(t *testing.T) {
 		if l.Runner != tc.runner || l.Skills != tc.skills || l.MapModel != tc.model || l.ApplyModel != tc.model {
 			t.Errorf("%s: runner, skills, map model, apply model = %q, %q, %q, %q; want %q, %q, %q, %q",
 				tc.name, l.Runner, l.Skills, l.MapModel, l.ApplyModel, tc.runner, tc.skills, tc.model, tc.model)
-		}
-	}
-}
-
-// With Claude Code off there is no session-end hook, so init declares each
-// loop step as a recur job instead, carries its PATH into recur.env, and
-// still leaves a step a job already runs, and a reduce another machine
-// claimed, alone. The plan round-trips through Set and Load.
-func TestFreshWithoutClaudeDeclaresJobs(t *testing.T) {
-	b := base(t)
-	write(t, b, "[harness.claude]\nenabled = false\n\n[harness.kiro]\n")
-	c, err := Load(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, notes := Fresh(c, false, "laptop-a", func() (string, error) { return "", nil }, "/usr/bin:/bin")
-	for _, kv := range plan {
-		if strings.HasPrefix(kv.Key, "hooks.") {
-			t.Errorf("plan sets %s, a hook Kiro never fires", kv.Key)
-		}
-		if _, err := Set(b, kv.Key, kv.Value); err != nil {
-			t.Fatalf("set %s = %s: %v", kv.Key, kv.Value, err)
-		}
-	}
-	if len(notes) != 0 {
-		t.Errorf("notes = %v, want none", notes)
-	}
-	c, err = Load(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := c.Settings("/home/you", "laptop-a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, step := range []string{StepArchive, StepMap, StepLearn} {
-		if !s.Recur.Covers(step) {
-			t.Errorf("no job runs %q: %+v", step, s.Recur.Jobs)
-		}
-	}
-	if s.Recur.Jobs["recall-map"].Schedule != "0 */6 * * *" {
-		t.Errorf("recall-map = %+v", s.Recur.Jobs["recall-map"])
-	}
-	if s.Learn.Runner != "kiro" {
-		t.Errorf("learn.runner = %q, want kiro", s.Learn.Runner)
-	}
-	if strings.Join(s.Recur.Env, ",") != "PATH=/usr/bin:/bin" {
-		t.Errorf("recur.env = %v", s.Recur.Env)
-	}
-	if s.Hooks.Map || s.Hooks.Archive || s.Hooks.LearnEvery != 0 {
-		t.Errorf("hooks = %+v, want all off", s.Hooks)
-	}
-
-	// Run again: everything is declared, so nothing more is planned.
-	if plan, _ := Fresh(c, true, "laptop-a", nil, "/usr/bin:/bin"); len(plan) != 0 {
-		t.Errorf("second plan = %v, want none", plan)
-	}
-
-	// Another machine's claim keeps the learn job off, with the take hint.
-	b = base(t)
-	write(t, b, "[harness.claude]\nenabled = false\n\n[harness.kiro]\n\n[recur.jobs.mine]\nschedule = \"0 1 * * *\"\ncommand = \"recall archive-chats run\"\n")
-	if c, err = Load(b); err != nil {
-		t.Fatal(err)
-	}
-	plan, notes = Fresh(c, true, "laptop-b", func() (string, error) { return "laptop-a", nil }, "")
-	var keys []string
-	for _, kv := range plan {
-		keys = append(keys, kv.Key)
-	}
-	if got := strings.Join(keys, " "); got != "recur.jobs.recall-map.schedule recur.jobs.recall-map.command" {
-		t.Errorf("plan = %q, want only the map job", got)
-	}
-	if all := strings.Join(notes, "\n"); !strings.Contains(all, "`"+StepArchive+"`") || !strings.Contains(all, "recall learn reducer --take") {
-		t.Errorf("notes = %v, want the covered archive and the claimed reduce", notes)
-	}
-	for _, note := range notes {
-		if strings.Contains(note, "laptop-a") && (!strings.Contains(note, "proposing machine") ||
-			strings.Contains(strings.ReplaceAll(note, "recall learn reducer --take", ""), "reduce")) {
-			t.Errorf("note %q: want the proposing machine, and reduce only in the take hint", note)
 		}
 	}
 }
@@ -1469,5 +1207,330 @@ func TestRepoNotesPublicSymlink(t *testing.T) {
 	}
 	if _, err := c.Settings(home, "laptop-a"); err == nil || !strings.Contains(err.Error(), "is under keep.public") {
 		t.Errorf("err = %v, want keep.public", err)
+	}
+}
+
+func planKeys(plan []KV) string {
+	var out []string
+	for _, kv := range plan {
+		out = append(out, kv.Key+"="+kv.Value)
+	}
+	return strings.Join(out, " ")
+}
+
+// A new machine's defaults: a local store, a local branch, no repos, and
+// the weekly timer, which round-trip through Set and leave nothing to set.
+func TestFresh(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "config.toml")
+	c, err := Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, notes := Fresh(c, DefaultAnswers(), "/usr/bin:/bin")
+	want := `store.kind="fs" store.path="~/recall-store" learn.review="branch" learn.repos=[] ` +
+		`recur.jobs.recall-sync.schedule="0 12 * * 1" recur.jobs.recall-sync.command="recall sync" recur.env=["PATH=/usr/bin:/bin"]`
+	if got := planKeys(plan); got != want {
+		t.Errorf("a new machine:\n got %s\nwant %s", got, want)
+	}
+	if len(notes) != 0 {
+		t.Errorf("a new machine gets notes: %v", notes)
+	}
+	for _, kv := range plan {
+		if strings.HasPrefix(kv.Key, "hooks.") || strings.Contains(kv.Key, "recall-map") {
+			t.Errorf("plan sets %s", kv.Key)
+		}
+		if _, err := Set(base, kv.Key, kv.Value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c, err = Load(base); err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.Settings("/home/you", "laptop-a")
+	if err != nil || s.Learn.Review != "branch" || s.Store.Path != "/home/you/recall-store" || s.Hooks.Map || s.Hooks.LearnEvery != 0 {
+		t.Fatalf("settings after init = %+v, %v", s, err)
+	}
+	for _, step := range []string{StepArchive, StepMap, StepLearn} {
+		if !s.Recur.Covers(step) {
+			t.Errorf("the timer doesn't cover %q", step)
+		}
+	}
+	if plan, notes := Fresh(c, DefaultAnswers(), "/usr/bin:/bin"); len(plan) != 0 || len(notes) != 4 {
+		t.Errorf("a second init would still set %s, or keeps %v", planKeys(plan), notes)
+	}
+}
+
+// A key a file sets is kept and named; --reconfigure answers it again.
+func TestFreshKeepsSetKeys(t *testing.T) {
+	c := loadText(t, "[learn]\nreview = \"pr\"\nrepos = [\"~/src/a\"]\n")
+	plan, notes := Fresh(c, DefaultAnswers(), "")
+	if got := planKeys(plan); strings.Contains(got, "learn.") {
+		t.Errorf("plan changes a set key: %s", got)
+	}
+	all := strings.Join(notes, "\n")
+	for _, want := range []string{`learn.review = "pr", as configured`, `learn.repos = ["~/src/a"], as configured`} {
+		if !strings.Contains(all, want) {
+			t.Errorf("notes %v miss %q", notes, want)
+		}
+	}
+	a := DefaultAnswers()
+	a.Reconfigure = true
+	plan, _ = Fresh(c, a, "")
+	if got := planKeys(plan); !strings.Contains(got, `learn.review="branch"`) || !strings.Contains(got, "learn.repos=[]") {
+		t.Errorf("reconfigure plan = %s", got)
+	}
+}
+
+// A machine that doesn't propose sets no review or repos.
+func TestFreshOneReducerPerStore(t *testing.T) {
+	a := DefaultAnswers()
+	a.Proposes = false
+	plan, _ := Fresh(loadText(t, ""), a, "")
+	got := planKeys(plan)
+	if strings.Contains(got, "learn.") {
+		t.Errorf("a machine that doesn't propose plans %s", got)
+	}
+	if !strings.Contains(got, "recur.jobs.recall-sync.command") {
+		t.Errorf("its timer is missing: %s", got)
+	}
+}
+
+// No timer when a recur job already runs a step; no timer on a no.
+func TestFreshTimer(t *testing.T) {
+	for _, tc := range []struct{ name, toml string }{
+		{"learn job", "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"recall learn run\"\n"},
+		{"observe job", "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"recall observe --idle 6h\"\n"},
+	} {
+		plan, notes := Fresh(loadText(t, tc.toml), DefaultAnswers(), "/usr/bin")
+		if got := planKeys(plan); strings.Contains(got, "recur.") {
+			t.Errorf("%s: plan = %s", tc.name, got)
+		}
+		if !strings.Contains(strings.Join(notes, "\n"), "no recall-sync job") {
+			t.Errorf("%s: notes = %v", tc.name, notes)
+		}
+	}
+	plan, _ := Fresh(loadText(t, "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"backup-home\"\n"), DefaultAnswers(), "")
+	if !strings.Contains(planKeys(plan), "recall-sync") {
+		t.Errorf("an unrelated job blocks the timer: %s", planKeys(plan))
+	}
+	a := DefaultAnswers()
+	a.Schedule = false
+	if plan, _ := Fresh(loadText(t, ""), a, "/usr/bin"); strings.Contains(planKeys(plan), "recur.") {
+		t.Errorf("no timer planned %s", planKeys(plan))
+	}
+	// Reconfigured to no, an existing timer turns off.
+	a.Reconfigure = true
+	c := loadText(t, "[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n")
+	if plan, _ := Fresh(c, a, ""); planKeys(plan) != `store.kind="fs" store.path="~/recall-store" learn.review="branch" learn.repos=[] recur.jobs.recall-sync.enabled=false` {
+		t.Errorf("reconfigure no = %s", planKeys(plan))
+	}
+}
+
+// Weekly is the timer's default, not a requirement: --reconfigure keeps a
+// schedule a file sets without copying it, and an answer replaces it.
+func TestFreshTimerSchedule(t *testing.T) {
+	a := DefaultAnswers()
+	a.Reconfigure = true
+	c := loadText(t, "[recur.jobs.recall-sync]\nschedule = \"0 9 * * *\"\ncommand = \"recall sync\"\n")
+	for _, cron := range []string{"", "0 9 * * *"} {
+		a.Cron = cron
+		plan, notes := Fresh(c, a, "")
+		if got := planKeys(plan); strings.Contains(got, "recur.jobs.recall-sync.schedule") {
+			t.Errorf("cron %q copied the file's schedule: %s", cron, got)
+		}
+		if want := "the timer's schedule, `0 9 * * *`, as recur.jobs.recall-sync.schedule sets it; `recall sync` will archive, observe, and propose"; !slices.Contains(notes, want) {
+			t.Errorf("cron %q notes = %q", cron, notes)
+		}
+	}
+	a.Cron = "30 8 * * 1-5"
+	plan, _ := Fresh(c, a, "")
+	got := planKeys(plan)
+	if !strings.Contains(got, `recur.jobs.recall-sync.schedule="30 8 * * 1-5"`) {
+		t.Errorf("the answer didn't set the schedule: %s", got)
+	}
+	for _, kv := range plan {
+		if kv.Key == "recur.jobs.recall-sync.schedule" && !strings.Contains(kv.Why, "on the cron schedule `30 8 * * 1-5`") {
+			t.Errorf("why = %q", kv.Why)
+		}
+	}
+}
+
+// A Kiro-only machine gets the same one timer, and no hook key.
+func TestFreshWithoutClaude(t *testing.T) {
+	plan, _ := Fresh(loadText(t, "[harness.claude]\nenabled = false\n\n[harness.kiro]\n"), DefaultAnswers(), "/usr/bin:/bin")
+	got := planKeys(plan)
+	if strings.Contains(got, "hooks.") || strings.Contains(got, "recall-map") || !strings.Contains(got, "recall-sync") {
+		t.Errorf("plan = %s", got)
+	}
+}
+
+// A detected harness turns on, unless a file turned it off.
+func TestFreshDetectedHarness(t *testing.T) {
+	a := DefaultAnswers()
+	a.Detected = []string{HarnessClaude, HarnessKiro}
+	plan, _ := Fresh(loadText(t, ""), a, "")
+	if got := planKeys(plan); !strings.HasPrefix(got, "harness.kiro.enabled=true ") || strings.Contains(got, "harness.claude") {
+		t.Errorf("plan = %s", got)
+	}
+	plan, notes := Fresh(loadText(t, "[harness.kiro]\nenabled = false\n"), a, "")
+	if strings.Contains(planKeys(plan), "harness.") || !strings.Contains(strings.Join(notes, " "), "harness.kiro.enabled = false") {
+		t.Errorf("plan %s, notes %v", planKeys(plan), notes)
+	}
+}
+
+// A machine an older init left with hooks.map on and that gains the timer
+// observes once: the timer covers every hook step.
+func TestSyncJobCoversLeftoverHooks(t *testing.T) {
+	c := loadText(t, "[hooks]\nmap = true\narchive = true\nlearn_every = 7\n")
+	plan, _ := Fresh(c, DefaultAnswers(), "")
+	s, err := c.With(plan).Settings("/home/you", "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{StepArchive, StepMap, StepLearn} {
+		if !s.Recur.Covers(step) {
+			t.Errorf("the hook would also run %q", step)
+		}
+	}
+}
+
+// A set store stays unless question 1 chose another kind.
+func TestFreshKeepsConfiguredStore(t *testing.T) {
+	c := loadText(t, "[store]\nkind = \"s3\"\n[store.s3]\nbucket = \"chat-archive-123456789012-us-west-2-an\"\n")
+	a := DefaultAnswers()
+	a.Reconfigure, a.Store = true, ""
+	plan, notes := Fresh(c, a, "")
+	if got := planKeys(plan); strings.Contains(got, "store.") {
+		t.Errorf("reconfigure keeping the store plans %s", got)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), `store.kind = "s3", as configured`) {
+		t.Errorf("notes = %v", notes)
+	}
+	a.Store = "fs"
+	if got := planKeys(func() []KV { p, _ := Fresh(c, a, ""); return p }()); !strings.HasPrefix(got, `store.kind="fs" store.path="~/recall-store"`) {
+		t.Errorf("choosing a local store plans %s", got)
+	}
+	// A local store already set is left alone by the same answer.
+	if p, _ := Fresh(loadText(t, "[store]\nkind = \"fs\"\npath = \"~/s\"\n"), a, ""); strings.Contains(planKeys(p), "store.") {
+		t.Errorf("same answer plans %s", planKeys(p))
+	}
+}
+
+// A yes on reconfigure turns off each old job that runs a step, so no step
+// has two jobs.
+func TestFreshReconfigureReplacesStepJobs(t *testing.T) {
+	c := loadText(t, "[recur.jobs.recall-map]\nschedule = \"0 */6 * * *\"\ncommand = \"recall observe --idle 6h\"\n"+
+		"[recur.jobs.backup]\nschedule = \"0 1 * * *\"\ncommand = \"backup-home\"\n")
+	a := DefaultAnswers()
+	a.Reconfigure = true
+	plan, _ := Fresh(c, a, "")
+	got := planKeys(plan)
+	if !strings.Contains(got, "recur.jobs.recall-map.enabled=false") || strings.Contains(got, "backup") || !strings.Contains(got, "recall-sync.command") {
+		t.Errorf("plan = %s", got)
+	}
+	s, err := c.With(plan).Settings("/home/you", "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{StepArchive, StepMap, StepLearn} {
+		n := 0
+		for _, j := range s.Recur.Jobs {
+			if RunsStep(j.Command, step) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%d jobs run %q: %v", n, step, s.Recur.Jobs)
+		}
+	}
+}
+
+// Reconfigure sets recur.env's PATH and keeps every other entry.
+func TestFreshKeepsRecurEnv(t *testing.T) {
+	c := loadText(t, "[recur]\nenv = [\"PATH=/usr/bin\", \"AWS_PROFILE=p\"]\n")
+	a := DefaultAnswers()
+	a.Reconfigure = true
+	plan, _ := Fresh(c, a, "/opt/bin:/usr/bin")
+	if got := planKeys(plan); !strings.Contains(got, `recur.env=["PATH=/opt/bin:/usr/bin", "AWS_PROFILE=p"]`) {
+		t.Errorf("plan = %s", got)
+	}
+	c = loadText(t, "[recur]\nenv = [\"AWS_PROFILE=p\"]\n")
+	if p, _ := Fresh(c, a, "/opt/bin"); !strings.Contains(planKeys(p), `recur.env=["AWS_PROFILE=p", "PATH=/opt/bin"]`) {
+		t.Errorf("plan = %s", planKeys(p))
+	}
+}
+
+// The --advanced answers each set their key after the plain plan, and
+// leave a key a file sets alone.
+func TestFreshAdvanced(t *testing.T) {
+	a := DefaultAnswers()
+	a.Detected = []string{HarnessClaude, HarnessKiro}
+	a.Off = []string{HarnessClaude}
+	a.Credentials = []string{"recall-github-app", "token"}
+	a.Assignees = []string{"you"}
+	a.RedactOff = true
+	a.Models = map[string]string{"map": "haiku", "reduce": "opus"}
+	a.Efforts = map[string]string{"apply": "low"}
+	a.Check = "gitleaks stdin --redact --no-banner"
+	plan, _ := Fresh(loadText(t, ""), a, "")
+	got := planKeys(plan)
+	want := `harness.claude.enabled=false harness.kiro.enabled=true store.kind="fs" store.path="~/recall-store" learn.review="branch" learn.repos=[] ` +
+		`recur.jobs.recall-sync.schedule="0 12 * * 1" recur.jobs.recall-sync.command="recall sync" ` +
+		`review.credentials.command=["recall-github-app", "token"] review.assignees=["you"] archive-chats.redact=false ` +
+		`learn.map_model="haiku" learn.reduce_model="opus" learn.apply_effort="low" learn.check="gitleaks stdin --redact --no-banner"`
+	if got != want {
+		t.Errorf("plan:\n got %s\nwant %s", got, want)
+	}
+	for _, kv := range plan {
+		if kv.Why == "" {
+			t.Errorf("%s has no why", kv.Key)
+		}
+	}
+	s, err := loadText(t, "").With(plan).Settings("/home/you", "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, on := s.Harnesses[HarnessClaude]; on || s.Archive.Redact || s.Learn.Runner != HarnessKiro {
+		t.Errorf("claude on %v, redact %v, runner %q", on, s.Archive.Redact, s.Learn.Runner)
+	}
+
+	// A detected harness turned off isn't turned on, and set keys stay.
+	a = DefaultAnswers()
+	a.Detected = []string{HarnessKiro}
+	a.Off = []string{HarnessKiro}
+	a.Assignees = []string{"other"}
+	a.Models = map[string]string{"map": "haiku"}
+	plan, notes := Fresh(loadText(t, "[review]\nassignees = [\"you\"]\n[learn]\nmap_model = \"sonnet\"\n"), a, "")
+	got = planKeys(plan)
+	if !strings.HasPrefix(got, "harness.kiro.enabled=false ") || strings.Contains(got, "assignees") || strings.Contains(got, "map_model") {
+		t.Errorf("plan = %s", got)
+	}
+	if all := strings.Join(notes, "\n"); !strings.Contains(all, `review.assignees = ["you"], as configured`) || !strings.Contains(all, `learn.map_model = "sonnet", as configured`) {
+		t.Errorf("notes = %v", notes)
+	}
+}
+
+// Under reconfigure, keeping on an agent a file turned off turns it on.
+func TestFreshAdvancedTurnsAgentBackOn(t *testing.T) {
+	c := loadText(t, "[harness.kiro]\nenabled = false\n")
+	a := DefaultAnswers()
+	a.Detected, a.On = []string{HarnessKiro}, []string{HarnessKiro}
+	if plan, _ := Fresh(c, a, ""); strings.Contains(planKeys(plan), "harness.") {
+		t.Errorf("without reconfigure: %s", planKeys(plan))
+	}
+	a.Reconfigure = true
+	if plan, _ := Fresh(c, a, ""); !strings.HasPrefix(planKeys(plan), "harness.kiro.enabled=true ") {
+		t.Errorf("reconfigure: %s", planKeys(plan))
+	}
+}
+
+// recur.env's PATH keeps init's absolute entries in order, and drops empty,
+// relative, and temporary ones.
+func TestCleanRecurPath(t *testing.T) {
+	tmp := filepath.Join(os.TempDir(), "fake-bin")
+	sep := string(os.PathListSeparator)
+	in := strings.Join([]string{"/usr/local/bin", "", ".", "bin", tmp, "/usr/bin", "./x", os.TempDir(), "/opt/bin"}, sep)
+	if got, want := cleanRecurPath(in), strings.Join([]string{"/usr/local/bin", "/usr/bin", "/opt/bin"}, sep); got != want {
+		t.Errorf("cleanRecurPath = %q, want %q", got, want)
 	}
 }

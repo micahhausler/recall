@@ -1,9 +1,11 @@
 package recur
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	"github.com/micahhausler/recall/internal/config"
@@ -42,11 +44,40 @@ func (c *cron) line(j config.Job) string {
 	return strings.ReplaceAll(j.Schedule+" "+cmd, "%", `\%`)
 }
 
-func (c *cron) Sync(jobs map[string]config.Job, check bool, out io.Writer) ([]Action, error) {
+// CrontabError is a crontab -l that failed with anything but an empty
+// crontab; Sync writes nothing after one.
+type CrontabError struct{ Detail string }
+
+func (e *CrontabError) Error() string { return "crontab -l: " + e.Detail }
+
+// noCrontab matches cron's and busybox's messages for a user with no crontab.
+var noCrontab = regexp.MustCompile(`(?i)no crontab for|can't open '[^']*': no such file or directory`)
+
+// readCrontab is the user's crontab; an empty one reads as "", and any
+// other failure is a *CrontabError, so nothing overwrites lines recall
+// couldn't read.
+func readCrontab() (string, error) {
+	var stderr bytes.Buffer
 	read := exec.Command("crontab", "-l")
-	current := ""
-	if data, err := read.Output(); err == nil {
-		current = string(data)
+	read.Stderr = &stderr
+	data, err := read.Output()
+	if err == nil {
+		return string(data), nil
+	}
+	msg := strings.TrimSpace(stderr.String())
+	if noCrontab.MatchString(msg) {
+		return "", nil
+	}
+	if msg == "" {
+		return "", &CrontabError{Detail: err.Error()}
+	}
+	return "", &CrontabError{Detail: strings.SplitN(msg, "\n", 2)[0]}
+}
+
+func (c *cron) Sync(jobs map[string]config.Job, check bool, out io.Writer) ([]Action, error) {
+	current, err := readCrontab()
+	if err != nil {
+		return nil, err
 	}
 
 	// Drop our old block wherever it is; keep everything else verbatim.

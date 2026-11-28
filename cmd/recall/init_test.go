@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -125,14 +128,34 @@ func kiroSettings(on bool) *config.Settings {
 	return s
 }
 
-const recordingKiroCLI = `echo "$@" > "$REC/args"
+// kiroCLIWith is a kiro-cli that records every call in $REC/calls and
+// runs uninstall for `powers uninstall`.
+func kiroCLIWith(uninstall string) string {
+	return `echo "$@" >> "$REC/calls"
+case "$2" in
+uninstall)
+` + uninstall + `
+;;
+install)
+echo "$@" > "$REC/args"
 echo "$RECALL_HOOK" > "$REC/guard"
 cp -R "$3" "$REC/power"
 echo 'Installed power "recall"'
+;;
+esac
 `
+}
+
+var recordingKiroCLI = kiroCLIWith(`echo 'Uninstalled power "recall"'`)
+
+func kiroCalls(t *testing.T, rec string) string {
+	t.Helper()
+	calls, _ := os.ReadFile(filepath.Join(rec, "calls"))
+	return strings.TrimSpace(string(calls))
+}
 
 // With the kiro harness on, init installs the power from a temp dir
-// holding exactly the manifest and the two skills, as they are in the repo,
+// holding exactly the manifest and the keep skill, as they are in the repo,
 // and removes the temp dir afterward.
 func TestInitKiroPowerInstalls(t *testing.T) {
 	rec := fakeKiroCLI(t, recordingKiroCLI)
@@ -140,12 +163,15 @@ func TestInitKiroPowerInstalls(t *testing.T) {
 	if !initKiroPower(context.Background(), &out, kiroSettings(true)) {
 		t.Fatalf("not installed: %s", out.String())
 	}
-	if want := `kiro power: Installed power "recall" (keep and recall-setup)`; strings.TrimSpace(out.String()) != want {
+	if want := `kiro power: Installed power "recall" (keep skill)`; strings.TrimSpace(out.String()) != want {
 		t.Errorf("output = %q, want %q", out.String(), want)
 	}
 	args, _ := os.ReadFile(filepath.Join(rec, "args"))
 	if !strings.HasPrefix(string(args), "powers install ") {
 		t.Errorf("args = %q", args)
+	}
+	if calls := strings.Split(kiroCalls(t, rec), "\n"); len(calls) != 2 || calls[0] != "powers uninstall recall" || !strings.HasPrefix(calls[1], "powers install ") {
+		t.Errorf("calls = %q, want uninstall recall then install", calls)
 	}
 	if guard, _ := os.ReadFile(filepath.Join(rec, "guard")); strings.TrimSpace(string(guard)) != "1" {
 		t.Errorf("RECALL_HOOK = %q, want the hook guard set", guard)
@@ -172,7 +198,7 @@ func TestInitKiroPowerInstalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "plugin.json skills/keep/SKILL.md skills/recall-setup/SKILL.md"
+	want := "plugin.json skills/keep/SKILL.md"
 	if strings.Join(got, " ") != want {
 		t.Errorf("installed %v, want %s", got, want)
 	}
@@ -212,7 +238,7 @@ func TestInitKiroPowerFailingCLI(t *testing.T) {
 	if initKiroPower(context.Background(), &out, kiroSettings(true)) {
 		t.Error("a failing CLI reported an install")
 	}
-	for _, want := range []string{"warning: couldn't install the keep and recall-setup skills into Kiro", "exit status 3", "not logged in"} {
+	for _, want := range []string{"warning: couldn't install the keep skill into Kiro", "exit status 3", "not logged in"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output %q misses %q", out.String(), want)
 		}
@@ -220,5 +246,134 @@ func TestInitKiroPowerFailingCLI(t *testing.T) {
 	left, err := os.ReadDir(os.Getenv("TMPDIR"))
 	if err != nil || len(left) != 0 {
 		t.Errorf("temp dir left behind: %v, %v", left, err)
+	}
+}
+
+// A machine without the power installs it: uninstall's "not installed"
+// failure is fine.
+func TestInitKiroPowerNotInstalledYet(t *testing.T) {
+	for _, c := range []struct {
+		msg  string
+		exit int
+	}{
+		{`"recall" is not installed`, 1},
+		{`"recall" is not installed`, 0},
+		{`Error: power 'recall' doesn't exist`, 1},
+		{`Error: power "recall" is not installed`, 1},
+		{`Error: Power recall Not Found`, 1},
+		{`Error: power recall does not exist`, 1},
+		{`Error: no such power: recall`, 1},
+	} {
+		t.Run(fmt.Sprintf("%s exit %d", c.msg, c.exit), func(t *testing.T) {
+			quoted := "'" + strings.ReplaceAll(c.msg, "'", `'\''`) + "'"
+			rec := fakeKiroCLI(t, kiroCLIWith(fmt.Sprintf("echo %s >&2; exit %d", quoted, c.exit)))
+			var out bytes.Buffer
+			if !initKiroPower(context.Background(), &out, kiroSettings(true)) {
+				t.Fatalf("not installed: %s", out.String())
+			}
+			if want := `kiro power: Installed power "recall" (keep skill)`; strings.TrimSpace(out.String()) != want {
+				t.Errorf("output = %q, want %q", out.String(), want)
+			}
+			if _, err := os.Stat(filepath.Join(rec, "power", "plugin.json")); err != nil {
+				t.Errorf("power not installed: %v", err)
+			}
+		})
+	}
+}
+
+// Any other uninstall failure fails the install, with its message, and
+// install never runs.
+func TestInitKiroPowerUninstallFails(t *testing.T) {
+	rec := fakeKiroCLI(t, kiroCLIWith(`echo 'permission denied' >&2; exit 2`))
+	var out bytes.Buffer
+	if initKiroPower(context.Background(), &out, kiroSettings(true)) {
+		t.Error("a failing uninstall reported an install")
+	}
+	for _, want := range []string{"warning: couldn't install the keep skill into Kiro", "powers uninstall", "exit status 2", "permission denied"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output %q misses %q", out.String(), want)
+		}
+	}
+	if calls := kiroCalls(t, rec); calls != "powers uninstall recall" {
+		t.Errorf("calls = %q, want only the uninstall", calls)
+	}
+}
+
+func TestSkillNames(t *testing.T) {
+	for _, c := range []struct {
+		names []string
+		want  string
+	}{
+		{nil, "skills"},
+		{[]string{"keep"}, "keep skill"},
+		{[]string{"a", "b"}, "a and b skills"},
+		{[]string{"a", "b", "c"}, "a, b, and c skills"},
+	} {
+		if got := skillNames(c.names); got != c.want {
+			t.Errorf("skillNames(%q) = %q, want %q", c.names, got, c.want)
+		}
+	}
+}
+
+// Every init fixture runs a fake kiro-cli from its temp dir, never one on
+// the machine's PATH, and runInitCode fails a test whose lookup resolves
+// outside it.
+func TestInitFixtureRunsNoRealKiroCLI(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	if err := os.MkdirAll(filepath.Join(h.home, ".kiro", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := exec.LookPath(kiroPowerCLI); err != nil || p != h.kiro {
+		t.Fatalf("kiro-cli resolves to %q, %v; want the fixture's %s", p, err, h.kiro)
+	}
+	h.checkKiroCLI(t)
+	out := h.runInit(t, enter+enter+enter+"5"+enter+enter)
+	if !strings.Contains(out, `kiro power: Installed power "recall"`) {
+		t.Errorf("no install through the fake:\n%s", out)
+	}
+	if calls, _ := os.ReadFile(filepath.Join(filepath.Dir(h.tab), "calls")); !strings.Contains(string(calls), "powers install ") {
+		t.Errorf("the fake kiro-cli recorded %q", calls)
+	}
+}
+
+// On macOS init pins host to the short hostname before it claims, says
+// why, and leaves doctor nothing to say about host.
+func TestInitPinsHostOnMacOS(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	initGOOS = "darwin"
+	out := h.dryRun(t)
+	if !strings.Contains(out, "name this machine laptop-a in the store: host pins the short hostname, which macOS changes after a name clash") {
+		t.Errorf("summary doesn't propose host:\n%s", out)
+	}
+	h.runInit(t, enter+enter+enter+"5"+enter+enter)
+	c, err := config.Load(config.DefaultBase(h.home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := c.Get("host"); !ok || v != "laptop-a" {
+		t.Fatalf("host = %v, %v", v, ok)
+	}
+	if claim, _ := os.ReadFile(filepath.Join(h.home, "recall-store", "learn", "reducer")); string(claim) != "laptop-a\n" {
+		t.Errorf("claim = %q", claim)
+	}
+	self, _ := os.Executable()
+	d := doctorDeps{home: h.home, base: config.DefaultBase(h.home), hostname: "laptop-a", goos: "darwin",
+		scheduler: "cron", self: self, gh: "gh", clk: clock.Real{}, lookPath: exec.LookPath,
+		newEnv: func(s *config.Settings) (*archiveEnv, error) {
+			return &archiveEnv{home: h.home, settings: s, clk: clock.Real{}}, nil
+		},
+		openStore: func(ctx context.Context, env *archiveEnv) (store.Store, error) { return initStore(ctx, env, true) },
+	}
+	var b bytes.Buffer
+	runDoctor(context.Background(), &b, d, doctorOpts{dryRun: true})
+	if strings.Contains(b.String(), "host") {
+		t.Errorf("doctor reports host after init:\n%s", b.String())
+	}
+
+	// A host a file sets stays, and Linux never pins it.
+	for _, c := range []struct{ goos, toml string }{{"darwin", "host = \"laptop\"\n"}, {"linux", ""}} {
+		if _, ok := hostPin(loadText(t, c.toml), c.goos, "laptop-a"); ok {
+			t.Errorf("%s with %q pins host", c.goos, c.toml)
+		}
 	}
 }

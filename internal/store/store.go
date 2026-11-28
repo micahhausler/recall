@@ -32,7 +32,7 @@ type Store interface {
 	// PutIfAbsent writes an object only if the key is empty; ErrExists otherwise.
 	PutIfAbsent(ctx context.Context, key string, r io.Reader) error
 	// Put writes an object, replacing any existing one. The reducer claim
-	// handoff (`recall learn reducer --take`) is its only caller; archives
+	// handoff (`recall init --claim`) is its only caller; archives
 	// and ledger versions go through PutIfAbsent and are never overwritten.
 	Put(ctx context.Context, key string, r io.Reader) error
 	Get(ctx context.Context, key string) (io.ReadCloser, error)

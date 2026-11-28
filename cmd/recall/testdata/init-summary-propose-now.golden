@@ -1,0 +1,41 @@
+recall init on laptop-a
+
+Turns on:
+  - keep archives and observations in ~/recall-store, a local directory
+  - review proposals on a local branch in each checkout; no git remote or gh needed
+  - run `recall sync` every Monday at noon: archive, observe, and propose
+  - this machine becomes the store's proposing machine; any other machine only uploads its sessions
+  - proposals will be sent right after the report: a local branch in ~/.claude
+  - runner: claude, learn.runner's default for the enabled harnesses; observe, propose, and apply call claude
+
+Leaves this machine:
+  - each session observed sends its full text, redacted, to the model through claude
+  - each proposal sends the stored observations and your context files to the model through claude
+  - not the store: it is the local directory ~/recall-store/
+
+Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
+  and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,
+  stored observations, and the session text sent to the model; a secret in any other shape gets
+  through. Turn it off: recall config set archive-chats.redact false
+
+Cost:
+  - now: 6 session(s) from the last 30 days to observe and 0 to judge against your rules: 6 observe call(s), about $0.13 (about 22k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time; init runs them once you confirm
+  - per week: about 2 session(s) at your last 30 days' pace: 2 observe call(s), about $0.04 (about 7.4k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time
+  - per week, on this machine: one propose and one apply model call
+
+Context files:
+  - ~/.claude/CLAUDE.md: in the git checkout ~/.claude
+
+Writes:
+  - ~/.config/recall/config.d/90-set.local.toml: store.kind, store.path, learn.review, recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command, recur.env
+  - ~/recall-store/: the store's directory
+  - ~/recall-store/learn/reducer: names this machine as the store's proposing machine
+  - ~/.local/state/recall/ledger.json: the rules in your context files
+  - your crontab: adds the line for the timer, which runs `recall recur run recall-sync`
+  - observations in ~/recall-store/, and state in ~/.local/state/recall/
+  - ~/.claude/.git/: a review branch with the proposals
+
+Undo:
+  - rm ~/.config/recall/config.d/90-set.local.toml
+  - rm -r ~/recall-store ~/.local/state/recall
+  - then recall recur sync, which removes the timer

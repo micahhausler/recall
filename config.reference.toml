@@ -20,17 +20,15 @@
 # Default: none.
 # learn.repos = ["~/src/project"]  # example
 
-# Run the loop on a timer: archive weekly, observe quiet sessions every six hours, propose weekly.
-# These are the jobs `recall init` writes when no session-end hook runs the loop; recall recur installs them.
+# Run the loop on a timer: `recall sync` archives, observes, and on the proposing machine proposes, each when due.
+# This is the job `recall init` writes when you answer yes to "Run automatically?"; recall recur installs it.
+# Init schedules it for Monday at noon by default, and `recall init --advanced` asks for another schedule.
 # Default: no jobs.
-# recur.jobs.recall-archive.schedule = "0 12 * * 1"  # example
-# recur.jobs.recall-archive.command = "recall archive"  # example
-# recur.jobs.recall-map.schedule = "0 */6 * * *"  # example
-# recur.jobs.recall-map.command = "recall observe --idle 6h"  # example
-# recur.jobs.recall-learn.schedule = "0 13 * * 1"  # example
-# recur.jobs.recall-learn.command = "recall propose"  # example
+# recur.jobs.recall-sync.schedule = "0 12 * * 1"  # example
+# recur.jobs.recall-sync.command = "recall sync"  # example
 
 # Keys some owners set
+# `recall init --advanced` asks for the bot, the assignee, redaction, the models and efforts, the check, which agents stay on, and the timer's schedule.
 
 # This machine's name in store keys; pin it before the first init. Default: hostname -s.
 # host = "laptop-a"  # example
@@ -54,6 +52,18 @@
 # learn.repo_notes = "~/src/notes/repo-notes"  # example
 # The harness CLI model calls go through: "claude" or "kiro". Default: the primary harness.
 # learn.runner = "claude"
+# The model that observes one session; kiro's default is "auto".
+# learn.map_model = "sonnet"
+# The model that folds observations into proposals; kiro's default is "auto".
+# learn.reduce_model = "opus"
+# The model that applies reviewed proposals; kiro's default is "auto".
+# learn.apply_model = "sonnet"
+# The observe step's effort; unset passes no --effort, and a change observes every session again.
+# learn.map_effort = "high"  # example
+# The propose step's effort; unset passes no --effort.
+# learn.reduce_effort = "high"  # example
+# The apply step's effort; unset passes no --effort.
+# learn.apply_effort = "high"  # example
 # The tracked harness settings file a graduated rule may become a hook or deny rule in. Default: unset.
 # learn.settings = "~/.claude/settings.json"  # example
 # Evidence from outside the chat; "github" reads reviews and failed checks on the agent's pull requests. Default: none.
@@ -69,18 +79,6 @@
 
 # Advanced: these may change
 
-# The model that observes one session; kiro's default is "auto".
-# learn.map_model = "sonnet"
-# The model that folds observations into proposals; kiro's default is "auto".
-# learn.reduce_model = "opus"
-# The model that applies reviewed proposals; kiro's default is "auto".
-# learn.apply_model = "sonnet"
-# The observe step's effort; unset passes no --effort, and a change observes every session again.
-# learn.map_effort = "high"  # example
-# The propose step's effort; unset passes no --effort.
-# learn.reduce_effort = "high"  # example
-# The apply step's effort; unset passes no --effort.
-# learn.apply_effort = "high"  # example
 # Days without relevance before a rule is proposed for retirement.
 # learn.retire_days = 90
 # Token cap per context file; 0 is no cap.
@@ -118,7 +116,7 @@
 # The timezone cron schedules use on Linux. Default: cron's own.
 # recur.cron_tz = "America/Los_Angeles"  # example
 # Turn off a job an earlier config file declared.
-# recur.jobs.recall-learn.enabled = false  # example
+# recur.jobs.recall-sync.enabled = false  # example
 # Paths recall lint never reports. Default: none.
 # lint.ignore = ["~/.claude/home.md"]  # example
 # For the keep skill: "<path>: <what belongs there>" per file. Default: learn.targets.

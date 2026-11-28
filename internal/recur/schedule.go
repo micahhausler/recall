@@ -94,6 +94,16 @@ func ValidateSchedule(schedule string) ([]string, error) {
 	return parts, nil
 }
 
+// CheckSchedule checks a schedule as the named backend installs it:
+// launchd also refuses one past maxIntervals.
+func CheckSchedule(scheduler, schedule string) error {
+	parts, err := ValidateSchedule(schedule)
+	if err == nil && scheduler == "launchd" {
+		_, err = calendar(parts)
+	}
+	return err
+}
+
 // maxIntervals caps launchd expansion: one cron line can mean thousands of
 // StartCalendarInterval dicts.
 const maxIntervals = 500

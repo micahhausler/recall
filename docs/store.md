@@ -13,7 +13,7 @@ For a policy to paste, skip to the reducer example at the end.
 | `analysis/<harness>/…` | every learning host, never overwritten | every learning host | map observations, pull-request evidence, and native memory notes |
 | `analysis/hits/<harness>/…` | every learning host, never overwritten | every learning host | rule hits |
 | `analysis/reviews/<host>/…` | a host that isn't the reducer, after a forced reduce and apply | the reducer, which deletes each one once it's folded into the ledger | reviews the store ledger doesn't carry yet |
-| `learn/reducer` | `recall init` on an unclaimed store, a reduce on an unclaimed store, and `learn reducer --take` | every learning host | the one host that reduces |
+| `learn/reducer` | `recall init` on an unclaimed store, a reduce on an unclaimed store, and `recall init --claim` | every learning host | the one host that reduces |
 | `ledger/<timestamp>Z` | the reducer, never overwritten | every learning host, newest first | versions of the rule ledger |
 
 On an S3 store, a host writes its observations, rule hits, memory notes, and evidence under `analysis/` to `~/.local/state/recall/pending/` first, under the same keys, and `recall sync` uploads the ones the bucket lacks; `analysis/reviews/` goes straight to the bucket.

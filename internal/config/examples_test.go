@@ -110,7 +110,10 @@ func TestReferenceSetsNothing(t *testing.T) {
 	}
 }
 
-// TestReferenceTimerIsWhatInitWrites holds the timer decision to the jobs Fresh plans without a session-end hook.
+// starterPATH is the placeholder PATH the starter's recur.env shows.
+const starterPATH = "/usr/local/bin:/usr/bin:/bin"
+
+// TestReferenceTimerIsWhatInitWrites holds the timer decision to the job Fresh plans.
 func TestReferenceTimerIsWhatInitWrites(t *testing.T) {
 	_, uncommented := exampleKeys(t, referencePath)
 	ref := loadText(t, uncommented)
@@ -135,7 +138,7 @@ func TestReferenceTimerIsWhatInitWrites(t *testing.T) {
 		}
 	}
 	if n == 0 {
-		t.Fatal("Fresh planned no recur jobs")
+		t.Fatal("Fresh planned no recur job")
 	}
 }
 
@@ -196,7 +199,7 @@ func TestReferenceSettings(t *testing.T) {
 // freshKeys is what Fresh plans on an empty config.
 func freshKeys(t *testing.T, text, path string) map[string]string {
 	t.Helper()
-	plan, _ := Fresh(loadText(t, text), false, "laptop-a", nil, path)
+	plan, _ := Fresh(loadText(t, text), DefaultAnswers(), path)
 	out := map[string]string{}
 	for _, kv := range plan {
 		out[kv.Key] = kv.Value
@@ -233,8 +236,8 @@ func TestStarterIsWhatInitWrites(t *testing.T) {
 	for k := range models {
 		t.Errorf("config.example.toml lacks %q, commented out at its default", k)
 	}
-	claude := freshKeys(t, "", "")
-	kiro := freshKeys(t, "[harness.claude]\nenabled = false\n[harness.kiro]\n", "/usr/bin:/bin")
+	claude := freshKeys(t, "", starterPATH)
+	kiro := freshKeys(t, "[harness.claude]\nenabled = false\n[harness.kiro]\n", starterPATH)
 	starter := c.Leaves()
 	for _, k := range starter {
 		if !inSchema(k) {
@@ -260,4 +263,60 @@ func TestStarterIsWhatInitWrites(t *testing.T) {
 			t.Errorf("config.example.toml sets %s = %v; recall init writes %s", k, got, raw)
 		}
 	}
+}
+
+// TestReferenceDocumentsAdvancedInit holds every key `recall init --advanced` writes above the Advanced block.
+func TestReferenceDocumentsAdvancedInit(t *testing.T) {
+	data, err := os.ReadFile(referencePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, ok := strings.Cut(string(data), "\n# Advanced")
+	if !ok {
+		t.Fatal("config.reference.toml has no Advanced block")
+	}
+	var above []string
+	for _, line := range strings.Split(head, "\n") {
+		if m := commentedKey.FindStringSubmatch(line); m != nil {
+			above = append(above, m[1])
+		}
+	}
+	a := DefaultAnswers()
+	a.Detected, a.Off = KnownHarnesses, KnownHarnesses
+	a.Credentials, a.Assignees, a.RedactOff = []string{"recall-github-app", "token"}, []string{"you"}, true
+	a.Models, a.Efforts = map[string]string{}, map[string]string{}
+	for _, step := range Steps {
+		a.Models[step], a.Efforts[step] = "sonnet", "high"
+	}
+	a.Check = "true"
+	plain, _ := Fresh(loadText(t, ""), DefaultAnswers(), "/usr/bin")
+	plan, _ := Fresh(loadText(t, ""), a, "/usr/bin")
+	if len(plan) <= len(plain) {
+		t.Fatalf("--advanced plans nothing beyond plain init: %v", plan)
+	}
+	for _, kv := range plan {
+		found := false
+		for _, p := range schema {
+			if !matches(p, kv.Key) {
+				continue
+			}
+			for _, k := range above {
+				if matches(p, k) {
+					found = true
+				}
+			}
+		}
+		if !found && !planned(plain, kv.Key) {
+			t.Errorf("recall init --advanced writes %s, which config.reference.toml documents only under Advanced, or not at all", kv.Key)
+		}
+	}
+}
+
+func planned(plan []KV, key string) bool {
+	for _, kv := range plan {
+		if kv.Key == key {
+			return true
+		}
+	}
+	return false
 }

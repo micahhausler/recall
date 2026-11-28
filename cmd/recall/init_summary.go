@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/micahhausler/recall"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness/kiro"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -32,13 +35,31 @@ type initSummary struct {
 	claim string
 	// newClaim: init records this machine as the store's proposing machine.
 	newClaim bool
-	// proposes: this machine proposes once init is done.
+	// proposes: this machine is the store's proposing machine once init is done.
 	proposes bool
+	// storeLater: the store, its claim and cached observations among it,
+	// is read only after the confirmation.
+	storeLater bool
+	// window is the backfill's window, "" for none; proposeNow sends
+	// proposals right after it.
+	window     string
+	proposeNow bool
+	// sched is what syncing the scheduler would change, per job;
+	// schedErr says why it couldn't be read.
+	sched    []schedChange
+	schedErr error
+	// schedStale: the scheduler doesn't match the declared jobs.
+	schedStale bool
+	scheduler  string
 	// runnerSet: a config file sets learn.runner.
 	runnerSet bool
-	contexts  []initContext
-	sessions  sessionEstimate
-	backfill  string
+	// cliGap is the directory the runner's CLI is in that the timer's
+	// PATH leaves out; "" for none.
+	cli, cliGap string
+	contexts    []initContext
+	// sessions is the backfill window's estimate, and pace the last
+	// mapWindowDays', for the weekly cost.
+	sessions, pace sessionEstimate
 	// kiroSkills names the skills init installs into Kiro; "" for none.
 	kiroSkills string
 	// contextChars is the context file the runner's CLI loads into each call.
@@ -63,30 +84,89 @@ type sessionEstimate struct {
 
 // gatherInitSummary reads what the summary needs; it writes nothing.
 func gatherInitSummary(ctx context.Context, env *archiveEnv, after *config.Settings, plan []config.KV, notes []string,
-	base, claim, backfill string) *initSummary {
-	sum := &initSummary{home: env.home, s: after, plan: plan, notes: notes, claim: claim, backfill: backfill,
-		setFile: filepath.Join(filepath.Dir(base), "config.d", config.SetFile)}
+	base, claim string, ch initChoice, sv sessionSurvey) *initSummary {
+	sum := &initSummary{home: env.home, s: after, plan: plan, notes: notes, claim: claim,
+		proposes: ch.proposes, window: ch.window, proposeNow: ch.proposes && ch.proposeNow && ch.window != "",
+		scheduler: initScheduler,
+		setFile:   filepath.Join(filepath.Dir(base), "config.d", config.SetFile)}
 	sum.setFileExists = pathExists(sum.setFile)
 	sum.stateExists = pathExists(hookStateDir(env))
 	sum.ledgerExists = pathExists(config.LedgerPath(env.home))
 	if after.Store.Kind == "fs" {
 		sum.storeNew = !pathExists(after.Store.Path)
 	}
-	foreign := claim != "" && claim != after.Host
-	sum.newClaim = claim == "" && claimsReduce(after, plan)
-	sum.proposes = !foreign && ((after.Hooks.LearnEvery > 0 && config.HookRunsLoop(after.Harnesses)) || after.Recur.Covers(config.StepLearn))
+	sum.newClaim = claim == "" && ch.proposes
+	if _, declared := after.Recur.Jobs[config.SyncJob]; declared || recurPlanned(plan) {
+		sum.sched, sum.schedStale, sum.schedErr = planSchedule(env.home, after)
+	}
 	for _, target := range after.Learn.Targets {
 		root, _ := review.RepoRoot(ctx, target)
 		sum.contexts = append(sum.contexts, initContext{path: target, root: root})
 	}
 	if _, on := after.Harnesses[config.HarnessKiro]; on {
 		if names, err := kiro.PowerSkills(recall.KiroPower()); err == nil {
-			sum.kiroSkills = strings.Join(names, " and ")
+			sum.kiroSkills = skillNames(names)
 		}
 	}
-	sum.sessions = estimateSessions(ctx, env)
+	sum.pace = sv.window(fmt.Sprintf("%dd", mapWindowDays))
+	if ch.window != "" {
+		sum.sessions = sv.window(ch.window)
+	}
 	sum.contextChars = loadedContextChars(after.Learn.Runner, env.home)
+	sum.cli, sum.cliGap = timerCLIGap(after, env.home, exec.LookPath)
 	return sum
+}
+
+// schedChange is one job the scheduler would add, update, or remove.
+type schedChange struct{ op, job string }
+
+// planSchedule is what a sync of after's jobs would change, read only;
+// stale is true when a sync would change anything, as doctor counts it.
+func planSchedule(home string, after *config.Settings) (changes []schedChange, stale bool, err error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, false, err
+	}
+	setup, err := recur.LoadSetup(after, self, os.Getenv(config.EnvVar), home)
+	if err != nil {
+		return nil, false, err
+	}
+	sched, err := recur.New(initScheduler, setup)
+	if err != nil {
+		return nil, false, err
+	}
+	actions, err := sched.Sync(after.Recur.Jobs, true, io.Discard)
+	if err != nil {
+		return nil, false, err
+	}
+	var out []schedChange
+	for _, a := range actions {
+		// cron names a line ending in the job, launchd a label.
+		f := strings.Fields(a.What)
+		if a.Op == "rewrite" {
+			out = append(out, schedChange{op: "rewrite"})
+			continue
+		}
+		if len(f) == 0 {
+			continue
+		}
+		job := strings.TrimPrefix(f[len(f)-1], config.RecurPrefix+".")
+		op := a.Op
+		if op == "load" {
+			op = "add"
+		}
+		out = append(out, schedChange{op: op, job: job})
+	}
+	return out, len(actions) > 0, nil
+}
+
+// storeLabel names the store as the summary does: its directory, or its
+// bucket.
+func storeLabel(s *config.Settings, home string) string {
+	if s.Store.Kind == "s3" {
+		return "s3://" + s.Store.S3.Bucket + "/"
+	}
+	return tilde(s.Store.Path, home) + "/"
 }
 
 func pathExists(path string) bool {
@@ -94,19 +174,73 @@ func pathExists(path string) bool {
 	return err == nil
 }
 
-// claimsReduce reports whether init claims the store for this machine.
-func claimsReduce(s *config.Settings, plan []config.KV) bool {
-	return (s.Hooks.LearnEvery > 0 && !s.Recur.Covers(config.StepLearn)) || planned(plan, "recur.jobs.recall-learn.command")
+// initWindows are the backfill windows init offers, in order.
+var initWindows = []string{"7d", "30d", "90d", "all"}
+
+// windowPhrase names a backfill window in a sentence.
+func windowPhrase(w string) string {
+	if w == "all" {
+		return "every session on disk"
+	}
+	return "the last " + strings.TrimSuffix(w, "d") + " days"
 }
 
-// estimateSessions counts the last mapWindowDays of sessions and the
-// observe calls they need, reading the store and the ledger without writing either.
-func estimateSessions(ctx context.Context, env *archiveEnv) sessionEstimate {
+// repoCount is a checkout the sessions on disk ran in.
+type repoCount struct {
+	root     string
+	sessions int
+}
+
+// sessionSurvey is one read of the sessions on disk: the observe calls
+// each backfill window needs, and the checkouts they ran in.
+type sessionSurvey struct {
+	windows map[string]sessionEstimate
+	repos   []repoCount
+	err     error
+}
+
+func (sv sessionSurvey) window(w string) sessionEstimate {
+	if sv.err != nil {
+		return sessionEstimate{err: sv.err}
+	}
+	return sv.windows[w]
+}
+
+// surveySessions reads every session on disk once, reading the store and
+// the ledger without writing either. A store init reads only after the
+// confirmation is left alone: the survey reads this machine's copies,
+// pending/ and the local ledger, in its place.
+func surveySessions(ctx context.Context, env *archiveEnv) sessionSurvey {
 	runner, err := env.newRunner()
 	if err != nil {
-		return sessionEstimate{err: err}
+		return sessionSurvey{err: err}
 	}
-	p, err := planMapFrom(ctx, env, func() (store.Store, *store.Pending, *learn.Ledger, error) {
+	p, err := planMapFrom(ctx, env, surveyStores(ctx, env), runner, "all", 0, false, 0)
+	if err != nil {
+		return sessionSurvey{err: err}
+	}
+	return tallySurvey(ctx, env, p)
+}
+
+// surveyStores opens what the survey reads, read only.
+func surveyStores(ctx context.Context, env *archiveEnv) func() (store.Store, *store.Pending, *learn.Ledger, error) {
+	return func() (store.Store, *store.Pending, *learn.Ledger, error) {
+		var err error
+		if storeLater(env) {
+			// Observations on disk count as observed; read them only where
+			// they already are.
+			var st store.Store = store.NewMem()
+			var pending *store.Pending
+			pendingDir, uploaded := config.PendingDir(env.home), config.UploadedDir(env.home)
+			if pathExists(pendingDir) && pathExists(uploaded) {
+				if pending, err = store.NewPending(pendingDir, uploaded, st); err != nil {
+					return nil, nil, nil, err
+				}
+				st = pending
+			}
+			ledger, err := learn.LoadLedger(config.LedgerPath(env.home))
+			return st, pending, ledger, err
+		}
 		st, err := initStore(ctx, env, true)
 		if err != nil {
 			return nil, nil, nil, err
@@ -114,64 +248,144 @@ func estimateSessions(ctx context.Context, env *archiveEnv) sessionEstimate {
 		if st == nil {
 			return store.NewMem(), nil, &learn.Ledger{}, nil
 		}
-		// Observations waiting to upload count as observed; read them only
-		// where they already are.
-		var pending *store.Pending
-		pendingDir, uploaded := config.PendingDir(env.home), config.UploadedDir(env.home)
-		if env.settings.Store.Kind != "fs" && pathExists(pendingDir) && pathExists(uploaded) {
-			if pending, err = store.NewPending(pendingDir, uploaded, st); err != nil {
-				return nil, nil, nil, err
-			}
-			st = pending
-		}
 		ledger, _, err := learn.LoadStoreLedger(ctx, st)
 		if err == nil && ledger == nil {
 			ledger, err = learn.LoadLedger(config.LedgerPath(env.home))
 		}
-		return st, pending, ledger, err
-	}, runner, fmt.Sprintf("%dd", mapWindowDays), 0, false, 0)
-	if err != nil {
-		return sessionEstimate{err: err}
+		return st, nil, ledger, err
 	}
-	var e sessionEstimate
-	for _, j := range p.jobs {
-		owned, chars, err := j.m.Owned(ctx, j.harness, j.session, j.evs)
-		if err != nil || !owned {
-			continue
+}
+
+// tallySurvey counts each window's observe and judge calls, the pace
+// window's owned sessions, and the sessions per repo.
+func tallySurvey(ctx context.Context, env *archiveEnv, p *mapPass) sessionSurvey {
+	now := env.clk.Now()
+	cutoffs := map[string]string{}
+	for _, w := range initWindows {
+		if w != "all" {
+			t, _ := parseSince(w, now)
+			cutoffs[w] = t.UTC().Format("2006-01-02T15:04:05Z")
 		}
-		e.owned++
-		e.ownedChars += chars
 	}
-	e.observe, e.judge, e.chars = p.calls(ctx)
-	return e
+	sv := sessionSurvey{windows: map[string]sessionEstimate{}}
+	pace := fmt.Sprintf("%dd", mapWindowDays)
+	locate := learn.LocateCheckout(env.home)
+	counts := map[string]int{}
+	for _, j := range p.jobs {
+		in := func(w string) bool { return w == "all" || inWindow(j.evs, cutoffs[w]) }
+		o, jd, n, err := j.m.WouldSend(ctx, j.harness, j.session, j.evs)
+		for _, w := range initWindows {
+			if !in(w) {
+				continue
+			}
+			e := sv.windows[w]
+			if err == nil {
+				e.chars += n
+				switch {
+				case o:
+					e.observe++
+				case jd:
+					e.judge++
+				}
+			}
+			sv.windows[w] = e
+		}
+		if in(pace) {
+			if owned, chars, err := j.m.Owned(ctx, j.harness, j.session, j.evs); err == nil && owned {
+				e := sv.windows[pace]
+				e.owned++
+				e.ownedChars += chars
+				sv.windows[pace] = e
+			}
+		}
+		for _, e := range j.evs {
+			if e.CWD == "" {
+				continue
+			}
+			if root, _ := locate(e.CWD); root != "" {
+				counts[root]++
+			}
+			break
+		}
+	}
+	for root, n := range counts {
+		sv.repos = append(sv.repos, repoCount{root: root, sessions: n})
+	}
+	sort.Slice(sv.repos, func(a, b int) bool {
+		if sv.repos[a].sessions != sv.repos[b].sessions {
+			return sv.repos[a].sessions > sv.repos[b].sessions
+		}
+		return sv.repos[a].root < sv.repos[b].root
+	})
+	return sv
 }
 
 // writeInitSummary prints the summary screen to w, and only to w.
 func writeInitSummary(w io.Writer, sum *initSummary) {
+	v := newSummaryView(w, sum)
+	v.turnsOn()
+	v.leaves()
+	v.redaction()
+	v.cost()
+	v.contextFiles()
+	v.writes()
+	v.undo()
+}
+
+// summaryView is what every section of the summary screen reads.
+type summaryView struct {
+	w                                         io.Writer
+	sum                                       *initSummary
+	s                                         *config.Settings
+	home, cli, storeName, claimKey, state     string
+	est                                       sessionEstimate
+	calls                                     int
+	observesNow, observes, foreign, proposals bool
+	// proposesWeekly: something on this machine runs propose each week.
+	proposesWeekly bool
+	roots          []string
+}
+
+func (v *summaryView) t(path string) string { return tilde(path, v.home) }
+
+func newSummaryView(w io.Writer, sum *initSummary) *summaryView {
 	s, home := sum.s, sum.home
 	t := func(path string) string { return tilde(path, home) }
 	cli := config.DefaultCLI(s.Learn.Runner)
 	if cli == "" {
 		cli = s.Learn.Runner
 	}
-	storeName := t(s.Store.Path) + "/"
-	if s.Store.Kind == "s3" {
-		storeName = "s3://" + s.Store.S3.Bucket + "/"
-	}
+	storeName := storeLabel(s, home)
 	claimKey := storeName + reducerKey
 	state := t(hookStateDir(&archiveEnv{home: home})) + "/"
 	est := sum.sessions
 	calls := est.observe + est.judge
-	observesNow := sum.backfill != backfillNo && est.err == nil && calls > 0
+	observesNow := sum.window != "" && est.err == nil && calls > 0
 	observes := (s.Hooks.Map && config.HookRunsLoop(s.Harnesses)) || s.Recur.Covers(config.StepMap)
 	foreign := sum.claim != "" && sum.claim != s.Host
+	// proposesWeekly: something on this machine runs propose each week.
+	proposesWeekly := sum.proposes && ((s.Hooks.LearnEvery > 0 && config.HookRunsLoop(s.Harnesses)) || s.Recur.Covers(config.StepLearn))
+	proposals := sum.proposeNow || proposesWeekly
+	var roots []string
+	for _, c := range sum.contexts {
+		if c.root != "" && !containsString(roots, t(c.root)) {
+			roots = append(roots, t(c.root))
+		}
+	}
+	return &summaryView{w: w, sum: sum, s: s, home: home, cli: cli, storeName: storeName, claimKey: claimKey, state: state,
+		est: est, calls: calls, observesNow: observesNow, observes: observes, foreign: foreign, proposals: proposals,
+		proposesWeekly: proposesWeekly, roots: roots}
+}
 
+// turnsOn prints the header and what turns on.
+func (v *summaryView) turnsOn() {
+	w, sum, s, t, cli, claimKey, foreign, roots := v.w, v.sum, v.s, v.t, v.cli, v.claimKey, v.foreign, v.roots
 	fmt.Fprintf(w, "recall init on %s\n", s.Host)
 
 	fmt.Fprintln(w, "\nTurns on:")
 	on := 0
 	for _, kv := range sum.plan {
-		if strings.HasSuffix(kv.Key, ".command") || kv.Key == "recur.env" {
+		if (strings.HasPrefix(kv.Key, "recur.") && strings.HasSuffix(kv.Key, ".command")) || kv.Key == "recur.env" || kv.Key == "store.path" {
 			continue
 		}
 		fmt.Fprintf(w, "  - %s\n", kv.Why)
@@ -180,16 +394,34 @@ func writeInitSummary(w io.Writer, sum *initSummary) {
 	if on == 0 {
 		fmt.Fprintln(w, "  - nothing new; every key init would choose is already set")
 	}
-	if planned(sum.plan, "recur.jobs.recall-map.command") || planned(sum.plan, "recur.jobs.recall-archive.command") {
-		fmt.Fprintln(w, "  - the recur jobs run once `recall recur sync` installs them; init doesn't install them")
-	}
 	switch {
 	case foreign:
-		fmt.Fprintf(w, "  - %s is this store's proposing machine; this machine observes and archives only\n", sum.claim)
+		fmt.Fprintf(w, "  - %s is this store's proposing machine; this machine observes and archives only; "+
+			"if %s is gone, `recall init --claim` moves the claim here\n", sum.claim, sum.claim)
+	case sum.newClaim && sum.storeLater:
+		fmt.Fprintf(w, "  - this machine becomes the store's proposing machine unless another machine claimed it first; "+
+			"init reads the claim from %s once you confirm\n", claimKey)
 	case sum.newClaim:
 		fmt.Fprintln(w, "  - this machine becomes the store's proposing machine; any other machine only uploads its sessions")
 	case sum.proposes:
 		fmt.Fprintln(w, "  - this machine stays the store's proposing machine")
+	}
+	if sum.proposeNow {
+		how := "a local branch"
+		if s.Learn.Review == "pr" {
+			how = "a pull request"
+		}
+		where := append([]string{}, roots...)
+		for _, r := range s.Learn.Repos {
+			if !containsString(where, t(r)) {
+				where = append(where, t(r))
+			}
+		}
+		if len(where) == 0 {
+			fmt.Fprintf(w, "  - proposals will be sent right after the report, as %s, once a context file is in a git checkout\n", how)
+		} else {
+			fmt.Fprintf(w, "  - proposals will be sent right after the report: %s in %s\n", how, strings.Join(where, ", "))
+		}
 	}
 	for _, note := range sum.notes {
 		fmt.Fprintf(w, "  - kept: %s\n", note)
@@ -201,7 +433,15 @@ func writeInitSummary(w io.Writer, sum *initSummary) {
 		}
 		fmt.Fprintf(w, "  - runner: %s, %s; observe, propose, and apply call %s\n", r, how, cli)
 	}
+	if sum.cliGap != "" {
+		fmt.Fprintf(w, "  - warning: the timer's PATH in recur.env leaves out %s, where %s is, so the timer can't run it; add that directory to recur.env\n",
+			t(sum.cliGap), sum.cli)
+	}
+}
 
+// leaves prints what leaves this machine.
+func (v *summaryView) leaves() {
+	w, s, cli, storeName, observesNow, observes, proposals := v.w, v.s, v.cli, v.storeName, v.observesNow, v.observes, v.proposals
 	fmt.Fprintln(w, "\nLeaves this machine:")
 	if observes || observesNow {
 		how := "unredacted"
@@ -210,7 +450,7 @@ func writeInitSummary(w io.Writer, sum *initSummary) {
 		}
 		fmt.Fprintf(w, "  - each session observed sends its full text, %s, to the model through %s\n", how, cli)
 	}
-	if sum.proposes {
+	if proposals {
 		fmt.Fprintf(w, "  - each proposal sends the stored observations and your context files to the model through %s\n", cli)
 	}
 	if s.Store.Kind == "s3" {
@@ -220,13 +460,17 @@ func writeInitSummary(w io.Writer, sum *initSummary) {
 		}
 		fmt.Fprintf(w, "  - archives and observations go to %s, with %s\n", storeName, profile)
 	}
-	if sum.proposes && s.Learn.Review == "pr" {
+	if proposals && s.Learn.Review == "pr" {
 		fmt.Fprintln(w, "  - proposals go up as pull requests to each repo's remote")
 	}
 	if s.Store.Kind == "fs" {
 		fmt.Fprintf(w, "  - not the store: it is the local directory %s\n", storeName)
 	}
+}
 
+// redaction prints the redaction paragraph.
+func (v *summaryView) redaction() {
+	w, s := v.w, v.s
 	if s.Archive.Redact {
 		fmt.Fprintln(w, "\nRedaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,")
 		fmt.Fprintln(w, "  and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,")
@@ -236,40 +480,48 @@ func writeInitSummary(w io.Writer, sum *initSummary) {
 		fmt.Fprintln(w, "\nRedaction: off (archive-chats.redact = false); weekly archives, stored observations, and the")
 		fmt.Fprintln(w, "  session text sent to the model keep secret-shaped text as it is.")
 	}
+}
 
+// cost prints the cost now and per week.
+func (v *summaryView) cost() {
+	w, sum, s, storeName, est, calls, observesNow, observes, proposesWeekly := v.w, v.sum, v.s, v.storeName, v.est, v.calls, v.observesNow, v.observes, v.proposesWeekly
 	fmt.Fprintln(w, "\nCost:")
 	switch {
+	case sum.window == "":
+		fmt.Fprintln(w, "  - now: nothing; you chose not to observe now")
 	case est.err != nil:
 		fmt.Fprintf(w, "  - now: couldn't count the sessions on disk: %v\n", est.err)
 	case calls == 0:
-		fmt.Fprintf(w, "  - now: nothing from the last %d days needs observing\n", mapWindowDays)
+		fmt.Fprintf(w, "  - now: nothing from %s needs observing\n", windowPhrase(sum.window))
 	default:
-		then := "init asks before it runs them"
-		switch sum.backfill {
-		case backfillYes:
-			then = "init runs them once you confirm"
-		case backfillNo:
-			then = "--backfill no leaves them for later"
-		}
-		fmt.Fprintf(w, "  - now: %d session(s) from the last %d days to observe and %d to judge against your rules: %s; %s\n",
-			est.observe, mapWindowDays, est.judge, mapEstimate(s, calls, est.chars, sum.contextChars), then)
+		fmt.Fprintf(w, "  - now: %d session(s) from %s to observe and %d to judge against your rules: %s; init runs them once you confirm\n",
+			est.observe, windowPhrase(sum.window), est.judge, mapEstimate(s, calls, est.chars, sum.contextChars))
 	}
-	weekly := (est.owned*7 + mapWindowDays - 1) / mapWindowDays
+	pace := sum.pace
+	weekly := (pace.owned*7 + mapWindowDays - 1) / mapWindowDays
 	switch {
-	case !observes && !sum.proposes:
+	case !observes && !proposesWeekly:
 		fmt.Fprintln(w, "  - per week: nothing runs on its own")
 	case !observes:
 		fmt.Fprintln(w, "  - per week: no observe calls")
-	case est.err != nil || weekly == 0:
+	case pace.err != nil || weekly == 0:
 		fmt.Fprintf(w, "  - per week: one observe call per session you type into; no session in the last %d days to price from\n", mapWindowDays)
 	default:
 		fmt.Fprintf(w, "  - per week: about %d session(s) at your last %d days' pace: %s\n", weekly, mapWindowDays,
-			mapEstimate(s, weekly, est.ownedChars*weekly/est.owned, sum.contextChars))
+			mapEstimate(s, weekly, pace.ownedChars*weekly/pace.owned, sum.contextChars))
 	}
-	if sum.proposes {
+	if proposesWeekly {
 		fmt.Fprintln(w, "  - per week, on this machine: one propose and one apply model call")
 	}
+	if sum.storeLater && (observes || observesNow) {
+		fmt.Fprintf(w, "  - counted from this machine's copies of the observations; init reads the ones in %s once you confirm, "+
+			"and observes nothing the store already holds\n", storeName)
+	}
+}
 
+// contextFiles prints where each context file lives.
+func (v *summaryView) contextFiles() {
+	w, sum, t := v.w, v.sum, v.t
 	if len(sum.contexts) > 0 {
 		fmt.Fprintln(w, "\nContext files:")
 	}
@@ -280,7 +532,11 @@ func writeInitSummary(w io.Writer, sum *initSummary) {
 			fmt.Fprintf(w, "  - %s: not in a git checkout, and review needs one; fix: git init %s\n", t(c.path), t(filepath.Dir(c.path)))
 		}
 	}
+}
 
+// writes prints each file init writes.
+func (v *summaryView) writes() {
+	w, sum, s, home, t, storeName, claimKey, state, observesNow, roots := v.w, v.sum, v.s, v.home, v.t, v.storeName, v.claimKey, v.state, v.observesNow, v.roots
 	fmt.Fprintln(w, "\nWrites:")
 	if len(sum.plan) > 0 {
 		keys := make([]string, len(sum.plan))
@@ -292,28 +548,62 @@ func writeInitSummary(w io.Writer, sum *initSummary) {
 	if s.Store.Kind == "fs" && sum.storeNew {
 		fmt.Fprintf(w, "  - %s: the store's directory\n", storeName)
 	}
-	if sum.newClaim {
+	switch {
+	case sum.newClaim && sum.storeLater:
+		fmt.Fprintf(w, "  - %s: names this machine as the store's proposing machine, unless another machine claimed it first\n", claimKey)
+	case sum.newClaim:
 		fmt.Fprintf(w, "  - %s: names this machine as the store's proposing machine\n", claimKey)
 	}
 	fmt.Fprintf(w, "  - %s: the rules in your context files\n", t(config.LedgerPath(home)))
-	if sum.kiroSkills != "" {
-		fmt.Fprintf(w, "  - Kiro CLI's powers: the %s skills, through %s powers install\n", sum.kiroSkills, kiroPowerCLI)
-	}
-	if observesNow {
-		fmt.Fprintf(w, "  - if you observe now: observations in %s, and state in %s\n", storeName, state)
-		if sum.proposes {
-			var roots []string
-			for _, c := range sum.contexts {
-				if c.root != "" && !containsString(roots, t(c.root)) {
-					roots = append(roots, t(c.root))
-				}
-			}
-			for _, root := range roots {
-				fmt.Fprintf(w, "  - if you observe now: %s/.git/: a review branch with the proposals\n", root)
+	if sum.schedErr != nil {
+		if crontabUnreadable(sum.schedErr) {
+			fmt.Fprintf(w, "  - your crontab: couldn't read it (%v), so init installs no timer\n", sum.schedErr)
+		} else {
+			fmt.Fprintf(w, "  - init installs no timer: %v\n", sum.schedErr)
+		}
+		if recurPlanned(sum.plan) {
+			if sum.scheduler == "launchd" {
+				fmt.Fprintf(w, "  - %s keeps its current jobs until `recall recur sync` succeeds\n", t(recur.AgentsDir(home)))
+			} else {
+				fmt.Fprintln(w, "  - your crontab keeps its current lines until `recall recur sync` can read it")
 			}
 		}
 	}
+	for _, c := range sum.sched {
+		if c.op == "rewrite" {
+			fmt.Fprintln(w, "  - your crontab: moves recall's block back to the end")
+			continue
+		}
+		what := "the recur job " + c.job
+		if c.job == config.SyncJob {
+			what = "the timer"
+		}
+		verb := map[string]string{"add": "adds", "update": "updates", "remove": "removes"}[c.op]
+		if sum.scheduler == "launchd" {
+			fmt.Fprintf(w, "  - %s/%s.%s.plist: %s %s\n", t(recur.AgentsDir(home)), config.RecurPrefix, c.job, verb, what)
+		} else {
+			fmt.Fprintf(w, "  - your crontab: %s the line for %s, which runs `recall recur run %s`\n", verb, what, c.job)
+		}
+	}
+	if sum.kiroSkills != "" {
+		fmt.Fprintf(w, "  - Kiro CLI's powers: the %s, through %s powers install\n", sum.kiroSkills, kiroPowerCLI)
+	}
+	switch {
+	case observesNow:
+		fmt.Fprintf(w, "  - observations in %s, and state in %s\n", storeName, state)
+	case sum.proposeNow:
+		fmt.Fprintf(w, "  - state in %s\n", state)
+	}
+	if sum.proposeNow && s.Learn.Review == "branch" {
+		for _, root := range roots {
+			fmt.Fprintf(w, "  - %s/.git/: a review branch with the proposals\n", root)
+		}
+	}
+}
 
+// undo prints how to undo it.
+func (v *summaryView) undo() {
+	w, sum, s, home, t, claimKey, state := v.w, v.sum, v.s, v.home, v.t, v.claimKey, v.state
 	fmt.Fprintln(w, "\nUndo:")
 	if len(sum.plan) > 0 {
 		if sum.setFileExists {
@@ -336,6 +626,31 @@ func writeInitSummary(w io.Writer, sum *initSummary) {
 	}
 	if sum.newClaim && !(s.Store.Kind == "fs" && sum.storeNew) {
 		fmt.Fprintf(w, "  - delete %s\n", claimKey)
+	}
+	if len(sum.sched) > 0 {
+		var added, removed []string
+		for _, c := range sum.sched {
+			if c.op == "rewrite" {
+				continue
+			}
+			name := c.job
+			if c.job == config.SyncJob {
+				name = "the timer"
+			}
+			if c.op == "remove" {
+				removed = append(removed, name)
+			} else if !containsString(added, name) {
+				added = append(added, name)
+			}
+		}
+		var does []string
+		if len(added) > 0 {
+			does = append(does, "removes "+strings.Join(added, ", "))
+		}
+		if len(removed) > 0 {
+			does = append(does, "puts back "+strings.Join(removed, ", "))
+		}
+		fmt.Fprintf(w, "  - then recall recur sync, which %s\n", strings.Join(does, " and "))
 	}
 	if sum.kiroSkills != "" {
 		fmt.Fprintf(w, "  - %s powers uninstall recall\n", kiroPowerCLI)

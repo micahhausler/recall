@@ -22,12 +22,16 @@ type command struct {
 }
 
 var commands = []command{
-	{"init", true, [][2]string{{"init [--dry-run]", "set a new machine up with defaults: no bucket, scheduler, or git remote"}}, cmdInit},
+	{"init", true, [][2]string{
+		{"init [--dry-run]", "set this machine up: a few questions, one summary, one confirmation"},
+		{"init --reconfigure", "ask every question again"},
+		{"init --claim", "make this machine the proposing machine"},
+	}, cmdInit},
 	{"sync", true, [][2]string{{"sync [--force]", "run each step that's due: imports, archive, observe, propose on the proposing machine"}}, cmdSync},
 	{"report", true, [][2]string{{"report [--since 30d|all]", "say what recall noticed; no model call"}}, cmdReport},
 	{"status", true, [][2]string{{"status", "what is on, the timer and its last run, the proposing machine, pending proposals"}}, cmdStatus},
 	{"proposals", true, [][2]string{{"proposals", "list sent proposals and what became of them"}}, cmdProposals},
-	{"config", true, [][2]string{{"config show|get|set", "read and write the layered TOML config"}}, cmdConfig},
+	{"config", true, [][2]string{{"config show|get|set|doctor", "read, write, and repair the layered TOML config"}}, cmdConfig},
 
 	{"observe", false, [][2]string{{"observe [--since 30d|all]", "observe new or changed sessions, one model call each"}}, cmdObserve},
 	{"archive", false, [][2]string{

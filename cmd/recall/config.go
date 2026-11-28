@@ -18,6 +18,7 @@ const configUsage = `Usage:
   recall config show --defaults    every key with the value recall uses on this machine, marking the keys a file sets
   recall config get <dotted.key>   print one value (exit 1 if unset)
   recall config set <dotted.key> <value>   write one key to config.d/90-set.local.toml
+  recall config doctor [--yes] [--dry-run]   check the setup, say what broke, and fix it
 `
 
 func cmdConfig(args []string) int {
@@ -32,6 +33,8 @@ func cmdConfig(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "doctor":
+		return cmdConfigDoctor(args[1:])
 	case "show":
 		defaults := len(args) == 2 && args[1] == "--defaults"
 		if len(args) > 1 && !defaults {

@@ -84,18 +84,27 @@ claude plugin install recall@recall
 ```
 
 The skills run in Claude Code (not the Claude desktop app) and drive the `recall` binary, which reads transcripts from every enabled harness.
-`recall init` is the short path for a new machine; the `recall-setup` skill walks you through every choice, including an S3 store and scheduled jobs.
+
+Then set up the machine:
+
+```sh
+recall init
+```
+
+`recall init` sets a machine up in a terminal: it asks at most five questions, and Enter takes each default.
+It asks whether this machine writes proposals, how to review them, which repos your sessions ran in may get proposals, whether to run `recall sync` on a weekly timer, and whether to observe recent sessions now, with each window's cost beside it.
 Before it writes anything, `recall init` prints one screen: what turns on, what leaves the machine, redaction, the cost now and per week, the files it writes, and how to undo it.
-In a terminal it then asks "Good to go?", and `recall init --dry-run` prints the screen and changes nothing.
+It then asks "Good to go?", and `recall init --dry-run` prints the screen and changes nothing.
 Redaction is on by default: secret-shaped tokens are replaced in weekly archives, stored observations, and the session text sent to the model, and a secret in any other shape gets through ([`docs/store.md`](docs/store.md)).
-At the end, `recall init` offers to observe the last 30 days of sessions now, with the number of observe calls and their cost shown first, and on the store's proposing machine it proposes right after, so the first proposals arrive during setup rather than a week later.
-`recall init --backfill yes` observes without asking, and `--backfill no` skips the offer for a scripted install.
+On the machine that writes proposals, init sends the first proposals right after the report unless you choose the next sync.
+`recall init --reconfigure` asks every question again, and `recall init --claim` makes this machine the one that writes proposals.
+`recall init --advanced` then asks what nearly everyone leaves at its default, such as pull requests as a bot, the models, which agents stay on, and the timer's schedule; [`config.reference.toml`](config.reference.toml) lists each key it sets.
 The plugin also installs the session-end hook, which does nothing until `[hooks]` in your config turns a step on, and the session-start hook, which does nothing until `learn.repo_notes` names your notes for repos recall doesn't change ([`docs/learning.md`](docs/learning.md)).
 
-In Kiro CLI, `recall init` installs the `keep` and `recall-setup` skills as a Kiro power when the kiro harness is on (`recall config set harness.kiro.enabled true`), from files built into the binary, and rerunning it after an upgrade updates them.
+In Kiro CLI, `recall init` installs the `keep` skill as a Kiro power when the kiro harness is on (`recall config set harness.kiro.enabled true`), from files built into the binary, and rerunning it after an upgrade replaces the installed power.
 The Kiro IDE can import the repository as a power from its GitHub URL.
 
-Kiro's session-end hook kills every process it starts, so it can't run recall's background worker; with Claude Code off (`recall config set harness.claude.enabled false`) `recall init` declares recur jobs for the loop instead, and `recall recur sync` installs them.
+Kiro's session-end hook kills every process it starts, so it can't run recall's background worker; the weekly timer `recall init` installs runs the loop for every harness.
 
 ## Supported harnesses
 
@@ -116,7 +125,6 @@ Its input carries the files the proposals change, it answers with each changed f
 
 ## Skills drive the binary from inside a session
 
-- [`recall-setup`](skills/recall-setup/SKILL.md): Walk through first-time setup, with every choice `recall init` makes for you.
 - [`keep`](skills/keep/SKILL.md): Propose up to three lessons at the end of a session and apply the ones you approve.
 - [`archive-chats`](skills/archive-chats/SKILL.md): Set up, check, or run the weekly archive, including an S3 bucket.
 - [`recur`](skills/recur/SKILL.md): Declare, change, sync, or debug recurring jobs.

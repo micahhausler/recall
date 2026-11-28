@@ -1,18 +1,17 @@
 recall init on laptop-a
 
 Turns on:
-  - keep a weekly archive of transcripts in the store, every Monday
-  - observe sessions that have been quiet for six hours, every six hours
-  - propose changes once a week, every Monday after the archive: one propose and one apply model call
-  - the recur jobs run once `recall recur sync` installs them; init doesn't install them
+  - keep archives and observations in ~/recall-store, a local directory
+  - review proposals on a local branch in each checkout; no git remote or gh needed
+  - run `recall sync` every Monday at noon: archive, observe, and propose
   - this machine becomes the store's proposing machine; any other machine only uploads its sessions
-  - kept: learn.review = "pr" (the default, unchanged): proposals go up as pull requests; `recall config set learn.review '"branch"'` keeps them on a local branch instead
+  - proposals will be sent right after the report, as a local branch, once a context file is in a git checkout
+  - kept: harness.claude.enabled = false, as configured, though its sessions are on disk
   - runner: kiro, learn.runner's default for the enabled harnesses; observe, propose, and apply call kiro-cli
 
 Leaves this machine:
   - each session observed sends its full text, redacted, to the model through kiro-cli
   - each proposal sends the stored observations and your context files to the model through kiro-cli
-  - proposals go up as pull requests to each repo's remote
   - not the store: it is the local directory ~/recall-store/
 
 Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
@@ -29,13 +28,16 @@ Context files:
   - ~/.kiro/steering/AGENTS.md: not in a git checkout, and review needs one; fix: git init ~/.kiro/steering
 
 Writes:
-  - ~/.config/recall/config.d/90-set.local.toml: recur.jobs.recall-archive.schedule, recur.jobs.recall-archive.command, recur.jobs.recall-map.schedule, recur.jobs.recall-map.command, recur.jobs.recall-learn.schedule, recur.jobs.recall-learn.command, recur.env
+  - ~/.config/recall/config.d/90-set.local.toml: store.kind, store.path, learn.review, recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command, recur.env
   - ~/recall-store/: the store's directory
   - ~/recall-store/learn/reducer: names this machine as the store's proposing machine
   - ~/.local/state/recall/ledger.json: the rules in your context files
-  - Kiro CLI's powers: the keep and recall-setup skills, through kiro-cli powers install
+  - your crontab: adds the line for the timer, which runs `recall recur run recall-sync`
+  - Kiro CLI's powers: the keep skill, through kiro-cli powers install
+  - state in ~/.local/state/recall/
 
 Undo:
   - rm ~/.config/recall/config.d/90-set.local.toml
   - rm -r ~/recall-store ~/.local/state/recall
+  - then recall recur sync, which removes the timer
   - kiro-cli powers uninstall recall

@@ -16,11 +16,12 @@ recall's config is layered TOML.
 - `recall config show --defaults` prints every key the schema knows with the value recall uses on this machine, and each key a file sets with its value and origin, in bold on a terminal and marked `*` otherwise.
 - A key the schema doesn't know warns on stderr with its file and line and is ignored, so an older binary runs with a newer config.
 - A removed key's warning names what replaces it.
+- `recall config doctor` offers to remove each key the schema doesn't know: a removed key defaults to yes, and a key recall has never heard of defaults to no.
 - The removed `store.encrypt.*` keys, a known key with a bad value or the wrong shape, and `recall config set` of a key the schema doesn't know still fail.
 
 ## Keys whose behavior isn't obvious from their name
 
-- `host` names this machine in every store key and in the store's claim on the proposing machine, and macOS hostnames drift after a name clash, so a drop-in pins it before the first `recall init`.
+- `host` names this machine in every store key and in the store's claim on the proposing machine, and macOS hostnames drift after a name clash, so `recall init` on macOS pins it to the short hostname when no file sets it.
 - `host` set to an alias such as `laptop` keeps the real hostname out of archive keys.
 - `store.s3.bucket` is the full bucket name, and an s3 store without one fails to load.
 - `store.s3.bucket` in the form `<prefix>-<account id>-<region>-an`, with `store.s3.region` as the region, is in the account regional namespace, and `recall archive-chats setup` creates it there.

@@ -1,0 +1,612 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/micahhausler/recall/internal/archive"
+	"github.com/micahhausler/recall/internal/clock"
+	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/harness/adapters"
+	"github.com/micahhausler/recall/internal/prompt"
+	"github.com/micahhausler/recall/internal/store"
+)
+
+const doctorTimerTOML = `[recur.jobs.recall-sync]
+schedule = "0 12 * * 1"
+command = "recall sync"
+`
+
+type doctorFixture struct {
+	home, base, bin, tab string
+	st                   *store.Mem
+	deps                 doctorDeps
+}
+
+// newDoctorFixture is a healthy machine: its context file in git, the
+// runner's CLI and a signed-in gh on PATH, and a fake crontab.
+func newDoctorFixture(t *testing.T, toml string) *doctorFixture {
+	t.Helper()
+	t.Setenv(config.EnvVar, "")
+	isolateGit(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &doctorFixture{home: home, base: filepath.Join(home, ".config", "recall", "config.toml"), st: store.NewMem()}
+	f.tab = fakeStatusCrontab(t)
+	f.bin = t.TempDir()
+	f.script(t, "claude", "exit 0")
+	f.script(t, "gh", "exit 0")
+	t.Setenv("PATH", f.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, filepath.Join(home, ".claude"), "init", "-q")
+	f.write(t, filepath.Join(home, ".claude", "CLAUDE.md"), "# Notes\n\n- Keep it short.\n")
+	if toml != "" {
+		f.write(t, f.base, toml)
+	}
+	f.deps = doctorDeps{
+		home: home, base: f.base, hostname: "laptop-a", goos: "linux",
+		scheduler: "cron", self: statusSelf, gh: "gh",
+		clk:      &clock.Fake{T: statusNow},
+		lookPath: exec.LookPath,
+		newEnv: func(s *config.Settings) (*archiveEnv, error) {
+			hs, err := adapters.Enabled(s)
+			if err != nil {
+				return nil, err
+			}
+			for i := range hs {
+				hs[i] = stubInventoryHarness{hs[i]}
+			}
+			return &archiveEnv{home: home, settings: s, harnesses: hs, clk: &clock.Fake{T: statusNow}}, nil
+		},
+		openStore: func(context.Context, *archiveEnv) (store.Store, error) { return f.st, nil },
+	}
+	return f
+}
+
+func (f *doctorFixture) script(t *testing.T, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *doctorFixture) write(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// answer gives doctor a terminal that types keys.
+func (f *doctorFixture) answer(out io.Writer, keys string) {
+	f.deps.ask = prompt.New(strings.NewReader(keys), out, (&prompt.FakeRaw{}).Raw)
+}
+
+func (f *doctorFixture) run(t *testing.T, o doctorOpts) (int, string) {
+	t.Helper()
+	f.deps.ask = nil
+	var b bytes.Buffer
+	code := runDoctor(context.Background(), &b, f.deps, o)
+	return code, b.String()
+}
+
+func (f *doctorFixture) runWith(t *testing.T, o doctorOpts, keys string) (int, string) {
+	t.Helper()
+	var b bytes.Buffer
+	f.answer(&b, keys)
+	code := runDoctor(context.Background(), &b, f.deps, o)
+	return code, b.String()
+}
+
+func wantIn(t *testing.T, out string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Errorf("output lacks %q:\n%s", w, out)
+		}
+	}
+}
+
+func TestDoctorHealthy(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	code, out := f.run(t, doctorOpts{})
+	if code != 0 || out != "recall config doctor: nothing to fix\n" {
+		t.Errorf("healthy = %d:\n%s", code, out)
+	}
+}
+
+func TestDoctorTimer(t *testing.T) {
+	f := newDoctorFixture(t, doctorTimerTOML)
+	code, out := f.run(t, doctorOpts{dryRun: true})
+	if code != 1 {
+		t.Errorf("dry run = %d", code)
+	}
+	wantIn(t, out, "- timer: cron doesn't match the declared jobs", "declared, not installed: ", "fix: recall recur sync", "--dry-run changed nothing")
+	if _, err := os.Stat(f.tab); err == nil {
+		t.Error("--dry-run wrote the crontab")
+	}
+
+	code, out = f.run(t, doctorOpts{yes: true})
+	if code != 0 {
+		t.Errorf("--yes = %d:\n%s", code, out)
+	}
+	wantIn(t, out, "  fixed\n", "recall config doctor: fixed 1 problem")
+	tab, _ := os.ReadFile(f.tab)
+	if !strings.Contains(string(tab), "recall recur run recall-sync") {
+		t.Errorf("crontab = %s", tab)
+	}
+	if code, out = f.run(t, doctorOpts{}); code != 0 || out != "recall config doctor: nothing to fix\n" {
+		t.Errorf("second run = %d:\n%s", code, out)
+	}
+
+	// Installed and no longer declared.
+	f.write(t, f.base, "")
+	_, out = f.run(t, doctorOpts{dryRun: true})
+	wantIn(t, out, "installed, not declared: ")
+}
+
+func TestDoctorNoTerminalChangesNothing(t *testing.T) {
+	f := newDoctorFixture(t, doctorTimerTOML)
+	code, out := f.run(t, doctorOpts{})
+	if code != 1 {
+		t.Errorf("code = %d", code)
+	}
+	wantIn(t, out, "fix: recall recur sync", "run recall config doctor in a terminal")
+	if _, err := os.Stat(f.tab); err == nil {
+		t.Error("doctor without a terminal wrote the crontab")
+	}
+}
+
+func TestDoctorAsksBeforeTheTimer(t *testing.T) {
+	f := newDoctorFixture(t, doctorTimerTOML)
+	if code, _ := f.runWith(t, doctorOpts{}, "n\r"); code != 1 {
+		t.Errorf("declined = %d", code)
+	}
+	if _, err := os.Stat(f.tab); err == nil {
+		t.Error("a no wrote the crontab")
+	}
+	code, out := f.runWith(t, doctorOpts{}, "\r")
+	if code != 0 {
+		t.Errorf("default yes = %d:\n%s", code, out)
+	}
+	wantIn(t, out, "Reinstall the timer? [Y/n]")
+}
+
+func TestDoctorContextNotInGit(t *testing.T) {
+	f := newDoctorFixture(t, "[learn]\ntargets = [\"~/notes/AGENTS.md\"]\n")
+	f.write(t, filepath.Join(f.home, "notes", "AGENTS.md"), "# Notes\n")
+	_, out := f.run(t, doctorOpts{})
+	wantIn(t, out, "- ~/notes/AGENTS.md: not in a git checkout, and review needs one", "fix: git init ~/notes")
+}
+
+func TestDoctorHostUnsetOnMacOS(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	f.deps.goos = "darwin"
+	code, out := f.run(t, doctorOpts{yes: true})
+	if code != 0 {
+		t.Errorf("--yes = %d:\n%s", code, out)
+	}
+	wantIn(t, out, `host: unset, so it follows the macOS hostname, now "laptop-a"`, "fix: recall config set host laptop-a")
+	c, err := config.Load(f.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := c.Get("host"); v != "laptop-a" {
+		t.Errorf("host = %v", v)
+	}
+	if code, out = f.run(t, doctorOpts{}); code != 0 {
+		t.Errorf("second run = %d:\n%s", code, out)
+	}
+}
+
+func TestDoctorHostDrift(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	ctx := context.Background()
+	for _, host := range []string{"laptop-b", "laptop-c"} {
+		if err := f.st.PutIfAbsent(ctx, archive.Key("claude", host, archive.Week{Year: 2026, Num: 45}), strings.NewReader("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No archive here yet: a joining machine, not a drift.
+	if code, out := f.run(t, doctorOpts{}); code != 0 {
+		t.Errorf("before any archive = %d:\n%s", code, out)
+	}
+	f.write(t, config.SyncStatePath(f.home), `{"started":"2026-11-16T12:00:00Z","steps":[{"step":"archive","result":"ok","time":"2026-11-16T12:00:00Z"}]}`)
+	f.deps.goos = "darwin"
+	code, out := f.run(t, doctorOpts{yes: true})
+	if code != 1 {
+		t.Errorf("drift = %d", code)
+	}
+	wantIn(t, out, `the store holds no archive under "laptop-a"`, "the store holds archives from laptop-b, laptop-c",
+		"fix: if one of those is this machine, recall config set host <that name>",
+		"fix: recall config set host <this machine's name in the store, or laptop-a if it has none there>")
+	if c, _ := config.Load(f.base); c != nil {
+		if _, ok := c.Get("host"); ok {
+			t.Error("doctor wrote a host the store holds")
+		}
+	}
+}
+
+func TestDoctorWaitingObservations(t *testing.T) {
+	f := newDoctorFixture(t, "[store]\nkind = \"s3\"\n[store.s3]\nbucket = \"chat-archive-example\"\n")
+	path := filepath.Join(config.PendingDir(f.home), "analysis", "claude", "s1-abc.json")
+	writeAt(t, path, "{}", statusNow.Add(-7*24*time.Hour))
+	if code, out := f.run(t, doctorOpts{}); code != 0 {
+		t.Errorf("7 days = %d:\n%s", code, out)
+	}
+	writeAt(t, path, "{}", statusNow.Add(-9*24*time.Hour))
+	code, out := f.run(t, doctorOpts{})
+	if code != 1 {
+		t.Errorf("9 days = %d", code)
+	}
+	wantIn(t, out, "observations: 1 has waited since 2026-11-10 to upload", "fix: recall sync uploads them")
+}
+
+func TestDoctorGH(t *testing.T) {
+	token := "ghp_" + strings.Repeat("Z9y8", 9)
+	f := newDoctorFixture(t, "[learn]\nreview = \"pr\"\n")
+	if code, out := f.run(t, doctorOpts{}); code != 0 {
+		t.Errorf("signed in = %d:\n%s", code, out)
+	}
+	f.script(t, "gh", "echo 'Token: "+token+"'; echo 'token "+token+"' >&2; exit 1")
+	code, out := f.run(t, doctorOpts{})
+	if code != 1 {
+		t.Errorf("signed out = %d", code)
+	}
+	wantIn(t, out, "proposals: learn.review is pr, and gh isn't signed in", "fix: gh auth login")
+	if strings.Contains(out, token) || strings.Contains(out, "ghp_") {
+		t.Errorf("doctor printed gh's token:\n%s", out)
+	}
+	os.Remove(filepath.Join(f.bin, "gh"))
+	f.deps.gh = "gh-missing"
+	_, out = f.run(t, doctorOpts{})
+	wantIn(t, out, "gh isn't installed")
+}
+
+func TestDoctorRunnerCLI(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	f.deps.lookPath = func(name string) (string, error) {
+		if name == "claude" {
+			return "", exec.ErrNotFound
+		}
+		return exec.LookPath(name)
+	}
+	_, out := f.run(t, doctorOpts{})
+	wantIn(t, out, "runner: learn.runner is claude, and claude isn't on PATH", "fix: install claude")
+}
+
+func TestDoctorLint(t *testing.T) {
+	f := newDoctorFixture(t, "[lint]\nignore = [\"~/kept/away.md\"]\n")
+	ctxFile := filepath.Join(f.home, ".claude", "CLAUDE.md")
+	body := "# Notes\n\n- See `~/gone/notes.md` first.\n- And `~/kept/away.md`.\n"
+	f.write(t, ctxFile, body)
+	_, out := f.run(t, doctorOpts{yes: true})
+
+	// The same text recall lint prints.
+	env, err := f.deps.newEnv(mustSettings(t, f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := newLinter(context.Background(), env, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf, err := l.Run([]string{ctxFile})
+	if err != nil || len(lf) != 1 {
+		t.Fatalf("lint = %v, %v", lf, err)
+	}
+	wantIn(t, out, "context files: 1 path or command is no longer here", "  "+lf[0].String()+"\n")
+	if strings.Contains(out, "kept/away") {
+		t.Errorf("doctor reported a path under lint.ignore:\n%s", out)
+	}
+	if got, _ := os.ReadFile(ctxFile); string(got) != body {
+		t.Errorf("doctor edited the context file:\n%s", got)
+	}
+}
+
+func mustSettings(t *testing.T, f *doctorFixture) *config.Settings {
+	t.Helper()
+	c, err := config.Load(f.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.Settings(f.home, "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+const doctorKeysTOML = `# my drop-in
+[learn]
+ledger = "~/old-ledger.json"
+from_a_newer_recall = true
+review = "branch"
+`
+
+func TestDoctorUnknownKeysDefaults(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	drop := filepath.Join(filepath.Dir(f.base), "config.d", "50-mine.toml")
+	f.write(t, drop, doctorKeysTOML)
+
+	// Enter takes each default: yes for the removed key, no for the other.
+	code, out := f.runWith(t, doctorOpts{}, "\r\r")
+	if code != 1 {
+		t.Errorf("code = %d:\n%s", code, out)
+	}
+	wantIn(t, out,
+		`50-mine.toml:3: "learn.ledger" is a key recall removed`,
+		"the rule ledger is always",
+		"Remove learn.ledger from ~/.config/recall/config.d/50-mine.toml? [Y/n]",
+		`recall doesn't know the key "learn.from_a_newer_recall"`,
+		"a newer recall may use this key; removing it here removes it for every machine that shares this file.",
+		"Remove learn.from_a_newer_recall from ~/.config/recall/config.d/50-mine.toml? [y/N]",
+	)
+	got, _ := os.ReadFile(drop)
+	if want := strings.Replace(doctorKeysTOML, "ledger = \"~/old-ledger.json\"\n", "", 1); string(got) != want {
+		t.Errorf("drop-in =\n%s\nwant\n%s", got, want)
+	}
+
+	// An explicit yes removes the newer key, and nothing warns after.
+	code, out = f.runWith(t, doctorOpts{}, "y\r")
+	if code != 0 {
+		t.Errorf("yes = %d:\n%s", code, out)
+	}
+	got, _ = os.ReadFile(drop)
+	if string(got) != "# my drop-in\n[learn]\nreview = \"branch\"\n" {
+		t.Errorf("drop-in = %q", got)
+	}
+	c, err := config.Load(f.base)
+	if err != nil || len(c.Warnings()) != 0 {
+		t.Errorf("warnings after: %v, %v", c.Warnings(), err)
+	}
+}
+
+func TestDoctorYesRemovesOnlyRemovedKeys(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	drop := filepath.Join(filepath.Dir(f.base), "config.d", "50-mine.toml")
+	f.write(t, drop, doctorKeysTOML)
+	code, out := f.run(t, doctorOpts{yes: true})
+	if code != 1 {
+		t.Errorf("code = %d", code)
+	}
+	wantIn(t, out, "left alone: --yes never removes a key recall has never heard of")
+	got, _ := os.ReadFile(drop)
+	if strings.Contains(string(got), "ledger") || !strings.Contains(string(got), "from_a_newer_recall = true") {
+		t.Errorf("drop-in =\n%s", got)
+	}
+}
+
+func TestDoctorUnknownKeysDryRunAndByHand(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	drop := filepath.Join(filepath.Dir(f.base), "config.d", "50-mine.toml")
+	body := "[learn]\nledger = [\n  \"a\",\n]\n"
+	f.write(t, drop, body)
+	_, out := f.run(t, doctorOpts{dryRun: true})
+	wantIn(t, out, `"learn.ledger" is a key recall removed`, "fix: delete \"learn.ledger\" at ~/.config/recall/config.d/50-mine.toml:2 by hand: its value isn't on one line of its own")
+	_, out = f.run(t, doctorOpts{yes: true})
+	if strings.Contains(out, "fixed") {
+		t.Errorf("doctor fixed a multi-line value:\n%s", out)
+	}
+	if got, _ := os.ReadFile(drop); string(got) != body {
+		t.Errorf("drop-in changed:\n%s", got)
+	}
+}
+
+func TestDoctorUnknownKeyInSetFileAndEmptiedTable(t *testing.T) {
+	f := newDoctorFixture(t, "[newer]\nthing = 1\n")
+	set := filepath.Join(filepath.Dir(f.base), "config.d", config.SetFile)
+	f.write(t, set, "[learn]\nwindow_days = 30\n")
+	code, out := f.runWith(t, doctorOpts{}, "y\r\r")
+	if code != 0 {
+		t.Errorf("code = %d:\n%s", code, out)
+	}
+	if got, _ := os.ReadFile(f.base); string(got) != "" {
+		t.Errorf("base = %q, want the emptied table gone too", got)
+	}
+	if got, _ := os.ReadFile(set); strings.Contains(string(got), "window_days") {
+		t.Errorf("set file = %s", got)
+	}
+	c, err := config.Load(f.base)
+	if err != nil || len(c.Warnings()) != 0 {
+		t.Errorf("warnings after: %v, %v", c.Warnings(), err)
+	}
+}
+
+func TestDoctorEncryptKeyStopsTheLoad(t *testing.T) {
+	f := newDoctorFixture(t, "[store.encrypt]\nrecipient = \"age1example\"\n")
+	code, out := f.run(t, doctorOpts{yes: true})
+	if code != 1 {
+		t.Errorf("code = %d", code)
+	}
+	wantIn(t, out, `~/.config/recall/config.toml:2: "store.encrypt.recipient" asks for client-side encryption`,
+		"fix: delete every store.encrypt key from ~/.config/recall/config.toml")
+	if strings.Contains(out, "timer") || strings.Contains(out, "runner") {
+		t.Errorf("doctor checked more than the load:\n%s", out)
+	}
+}
+
+func TestConfigDoctorHelp(t *testing.T) {
+	tempHome(t, "")
+	code, _, errText := capture(t, "config", "doctor", "-h")
+	if code != 0 || !strings.Contains(errText, "recall config doctor [--yes] [--dry-run]") {
+		t.Errorf("config doctor -h = %d, %q", code, errText)
+	}
+	_, plain, _ := capture(t, "--help")
+	if !strings.Contains(plain, "recall config show|get|set|doctor") {
+		t.Errorf("--help lacks config doctor:\n%s", plain)
+	}
+}
+
+// A finding --yes can fix gets the --yes hint; one it can't doesn't.
+func TestDoctorNoTerminalHint(t *testing.T) {
+	f := newDoctorFixture(t, doctorTimerTOML)
+	_, out := f.run(t, doctorOpts{})
+	wantIn(t, out, "run recall config doctor in a terminal to apply the fixes it can, or pass --yes\n")
+
+	f = newDoctorFixture(t, "[learn]\nfrom_a_newer_recall = true\n")
+	_, out = f.run(t, doctorOpts{})
+	wantIn(t, out, "run recall config doctor in a terminal to apply the fixes it can\n")
+	if strings.Contains(out, "--yes") {
+		t.Errorf("--yes hinted for a key it leaves:\n%s", out)
+	}
+
+	f = newDoctorFixture(t, "[learn]\ntargets = [\"~/notes/AGENTS.md\"]\n")
+	_, out = f.run(t, doctorOpts{})
+	if strings.Contains(out, "in a terminal") || strings.Contains(out, "--yes") {
+		t.Errorf("hinted at fixes doctor can't apply:\n%s", out)
+	}
+}
+
+// Ctrl-C or end of input stops the run; nothing after it is applied.
+func TestDoctorInterruptStops(t *testing.T) {
+	for _, tc := range []struct {
+		keys string
+		code int
+	}{{"\x03\r\r", 130}, {"", 1}} {
+		f := newDoctorFixture(t, doctorTimerTOML)
+		drop := filepath.Join(filepath.Dir(f.base), "config.d", "50-mine.toml")
+		f.write(t, drop, doctorKeysTOML)
+		code, out := f.runWith(t, doctorOpts{}, tc.keys)
+		if code != tc.code {
+			t.Errorf("keys %q: code = %d, want %d:\n%s", tc.keys, code, tc.code, out)
+		}
+		if got, _ := os.ReadFile(drop); string(got) != doctorKeysTOML {
+			t.Errorf("keys %q: drop-in changed:\n%s", tc.keys, got)
+		}
+		if _, err := os.Stat(f.tab); err == nil {
+			t.Errorf("keys %q: crontab written", tc.keys)
+		}
+		if strings.Contains(out, "timer:") {
+			t.Errorf("keys %q: doctor went on after the stop:\n%s", tc.keys, out)
+		}
+	}
+}
+
+// On macOS an unread store means drift went unchecked, so host isn't pinned.
+func TestDoctorNoHostPinWithoutTheStore(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	f.deps.goos = "darwin"
+	f.deps.openStore = func(context.Context, *archiveEnv) (store.Store, error) {
+		return nil, errors.New("no credentials")
+	}
+	code, out := f.run(t, doctorOpts{yes: true})
+	if code != 1 {
+		t.Errorf("code = %d", code)
+	}
+	wantIn(t, out, "store: unreachable: no credentials", "host: unset", "fix: recall config set host laptop-a")
+	if strings.Contains(out, "fixed") {
+		t.Errorf("doctor pinned host:\n%s", out)
+	}
+	if c, _ := config.Load(f.base); c != nil {
+		if _, ok := c.Get("host"); ok {
+			t.Error("host written")
+		}
+	}
+}
+
+// A table header a yes empties goes with that yes, unless comments sit
+// under it; a no leaves both.
+func TestDoctorEmptiedTableHeader(t *testing.T) {
+	const body = "host = \"laptop-a\"\n\n[newer]\n# why newer\nthing = 1\n"
+	f := newDoctorFixture(t, body)
+	code, out := f.runWith(t, doctorOpts{}, "n\r")
+	if got, _ := os.ReadFile(f.base); string(got) != body || code != 1 {
+		t.Errorf("no = %d, file %q:\n%s", code, got, out)
+	}
+
+	code, out = f.runWith(t, doctorOpts{}, "y\r")
+	if code != 1 {
+		t.Errorf("yes = %d:\n%s", code, out)
+	}
+	wantIn(t, out, "left the [newer] header at ~/.config/recall/config.toml:3: comment lines sit under")
+	if got, _ := os.ReadFile(f.base); string(got) != "host = \"laptop-a\"\n\n[newer]\n# why newer\n" {
+		t.Errorf("file = %q", got)
+	}
+	if strings.Count(out, "Remove ") != 1 {
+		t.Errorf("asked about the header separately:\n%s", out)
+	}
+}
+
+// --dry-run in a terminal asks nothing and leaves every file alone.
+func TestDoctorDryRunInATerminal(t *testing.T) {
+	f := newDoctorFixture(t, doctorTimerTOML+"[newer]\nthing = 1\n")
+	drop := filepath.Join(filepath.Dir(f.base), "config.d", "50-mine.toml")
+	f.write(t, drop, doctorKeysTOML)
+	set := filepath.Join(filepath.Dir(f.base), "config.d", config.SetFile)
+	f.write(t, set, "[learn]\nwindow_days = 30\n")
+	f.deps.goos = "darwin"
+	before := map[string]string{}
+	for _, p := range []string{f.base, drop, set} {
+		b, _ := os.ReadFile(p)
+		before[p] = string(b)
+	}
+	code, out := f.runWith(t, doctorOpts{dryRun: true}, "y\ry\ry\ry\ry\ry\r")
+	if code != 1 || strings.Contains(out, "[Y/n]") || strings.Contains(out, "[y/N]") {
+		t.Errorf("dry run = %d, asked:\n%s", code, out)
+	}
+	for p, want := range before {
+		if got, _ := os.ReadFile(p); string(got) != want {
+			t.Errorf("%s changed:\n%s", p, got)
+		}
+	}
+	if _, err := os.Stat(f.tab); err == nil {
+		t.Error("crontab written")
+	}
+}
+
+// The same key in two files: the later one shows first, and once it goes
+// the earlier one does.
+func TestDoctorSameKeyInTwoFiles(t *testing.T) {
+	f := newDoctorFixture(t, "[learn]\nledger = \"~/a.json\"\n")
+	drop := filepath.Join(filepath.Dir(f.base), "config.d", "50-mine.toml")
+	f.write(t, drop, "[learn]\nledger = \"~/b.json\"\n")
+	code, out := f.run(t, doctorOpts{yes: true})
+	if code != 0 {
+		t.Errorf("code = %d:\n%s", code, out)
+	}
+	first := strings.Index(out, `50-mine.toml:2: "learn.ledger"`)
+	second := strings.Index(out, `config.toml:2: "learn.ledger"`)
+	if first < 0 || second < first {
+		t.Errorf("want the drop-in's key, then the base's:\n%s", out)
+	}
+	for _, p := range []string{f.base, drop} {
+		if got, _ := os.ReadFile(p); strings.Contains(string(got), "ledger") {
+			t.Errorf("%s still sets ledger: %s", p, got)
+		}
+	}
+	c, err := config.Load(f.base)
+	if err != nil || len(c.Warnings()) != 0 {
+		t.Errorf("warnings after: %v, %v", c.Warnings(), err)
+	}
+}
+
+// A runner CLI on PATH that recur.env's PATH leaves out is a finding; one
+// on recur.env's PATH isn't.
+func TestDoctorRunnerOffTimerPath(t *testing.T) {
+	empty := t.TempDir()
+	f := newDoctorFixture(t, "[recur]\nenv = [\"PATH="+empty+"\"]\n\n"+doctorTimerTOML)
+	_, out := f.run(t, doctorOpts{})
+	wantIn(t, out, "runner: the timer's PATH in recur.env leaves out "+f.bin+", where claude is",
+		"fix: add "+f.bin+" to the PATH in recur.env")
+	f = newDoctorFixture(t, "")
+	f.write(t, f.base, "[recur]\nenv = [\"PATH="+empty+":"+f.bin+"\"]\n\n"+doctorTimerTOML)
+	if _, out := f.run(t, doctorOpts{}); strings.Contains(out, "timer's PATH") {
+		t.Errorf("doctor flagged a kept directory:\n%s", out)
+	}
+}

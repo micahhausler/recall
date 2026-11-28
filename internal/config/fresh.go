@@ -2,6 +2,9 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -106,149 +109,391 @@ func wordsRunStep(words []string, step string) bool {
 	return false
 }
 
-// Fresh returns what `recall init` sets on a machine, so it goes from
-// install to a first reviewed proposal with no bucket, no scheduler, no git
-// remote, and no hand-edited TOML: the session hooks are the default way to
-// run the loop, and recur jobs stay the opt-in for a fixed schedule. It
-// never changes a key a config file already sets, and it leaves a hook step
-// off when an enabled recur job's command already runs that step, judged
-// step by step, so a machine that schedules part of the loop keeps it and
-// gets hooks for the rest. The store needs no key: it is a local directory
-// by default.
-//
-// existing says whether any config file was already there. The review moves
-// to a local branch only on a machine with no config at all: a machine with
-// one relies on learn.review's default, pull requests, and switching it
-// would silently reroute its proposals. host is this machine's name, so a
-// note about another machine's claim shows both sides. reducer, when set,
-// is asked for the host that already runs the reduce on this machine's
-// store, so only one machine per store proposes; nil means none is known.
-// What init leaves alone it says in notes, with the command that changes it.
-//
-// With no enabled harness whose session-end hook can run the loop (Kiro's
-// kills every process it starts, the detached worker included), each step
-// becomes a recur job instead, and path, the PATH init runs with, becomes
-// recur.env's PATH so the scheduler finds recall and the harness CLI.
-func Fresh(c *Config, existing bool, host string, reducer func() (string, error), path string) (plan []KV, notes []string) {
-	unset := func(key string) bool { _, ok := c.Get(key); return !ok }
-	if unset("learn.review") {
-		if existing {
-			notes = append(notes, "learn.review = \"pr\" (the default, unchanged): proposals go up as pull requests; "+
-				"`recall config set learn.review '\"branch\"'` keeps them on a local branch instead")
-		} else {
-			plan = append(plan, KV{"learn.review", `"branch"`, "review proposals on a local branch in each checkout; no git remote or gh needed"})
+// SyncJob is the recur job init declares for the timer.
+// SyncDefaultSchedule is the schedule init writes for it; the owner may change it.
+const (
+	SyncJob             = "recall-sync"
+	SyncDefaultSchedule = "0 12 * * 1"
+	SyncCommand         = "recall sync"
+)
+
+// TimerSchedule is the schedule c gives the SyncJob, or
+// SyncDefaultSchedule when c gives none.
+func TimerSchedule(c *Config) string {
+	if v, ok := c.Get("recur.jobs." + SyncJob + ".schedule"); ok {
+		if s, _ := v.(string); s != "" {
+			return s
 		}
 	}
-	commands := jobCommands(c)
-	covered := func(step string) bool {
-		for _, cmd := range commands {
-			if RunsStep(cmd, step) {
-				return true
-			}
-		}
-		return false
-	}
-	if !c.hookRunsLoop() {
-		return freshJobs(c, unset, covered, host, reducer, path, plan, notes)
-	}
-	if unset("hooks.map") {
-		if covered(StepMap) {
-			notes = append(notes, "hooks.map stays off: a recur job already runs `"+StepMap+"`")
-		} else {
-			plan = append(plan, KV{"hooks.map", "true", "observe each session from now on when it goes quiet, from the plugin's session-end hook"})
-		}
-	}
-	if unset("hooks.archive") {
-		if covered(StepArchive) {
-			notes = append(notes, "hooks.archive stays off: a recur job already runs `"+StepArchive+"`")
-		} else {
-			plan = append(plan, KV{"hooks.archive", "true", "keep a weekly archive of transcripts in the store, from the same hook"})
-		}
-	}
-	if unset("hooks.learn_every") {
-		claim, err := "", error(nil)
-		if !covered(StepLearn) && reducer != nil {
-			claim, err = reducer()
-		}
-		switch {
-		case covered(StepLearn):
-			notes = append(notes, "hooks.learn_every stays off: a recur job already runs `"+StepLearn+"`")
-		case err != nil:
-			notes = append(notes, fmt.Sprintf("hooks.learn_every stays off: couldn't check the store for its proposing machine (%v); "+
-				"turn it on on one machine with `recall config set hooks.learn_every 7`", err))
-		case claim != "":
-			notes = append(notes, fmt.Sprintf("hooks.learn_every stays off: %s is this store's proposing machine (this machine is %s), "+
-				"and one proposing machine per store avoids duplicate proposals; if %s is gone, `recall learn reducer --take` moves the claim here", claim, host, claim))
-		default:
-			plan = append(plan, KV{"hooks.learn_every", "7", "propose changes once a week, from the same hook: one propose and one apply model call"})
-		}
-	}
-	return plan, notes
+	return SyncDefaultSchedule
 }
 
-// hookRunsLoop is HookRunsLoop for a config not yet resolved into settings:
-// Claude Code is on unless harness.claude.enabled is false, and any other
-// harness is on once it has a [harness.<name>] table that doesn't turn it off.
-func (c *Config) hookRunsLoop() bool {
-	for _, h := range harnesses {
-		if !h.hookRunsLoop {
-			continue
-		}
-		if on, ok := c.Get("harness." + h.name + ".enabled"); ok && on == false {
-			continue
-		}
-		if _, declared := c.Get("harness." + h.name); declared || h.name == HarnessClaude {
-			return true
-		}
+// ScheduleWords describes a timer schedule in init's questions and plan.
+func ScheduleWords(sched string) string {
+	if sched == SyncDefaultSchedule {
+		return "every Monday at noon"
 	}
+	return "on the cron schedule `" + sched + "`"
+}
+
+// Answers are init's answers: the questions' and what init detected.
+type Answers struct {
+	// Store is the store kind question 1 chose; "" keeps the configured one.
+	Store string
+	// Proposes: this machine writes proposals, so Review and Repos apply.
+	Proposes bool
+	// Review is learn.review's answer.
+	Review string
+	// Repos is learn.repos's answer; nil leaves the key alone.
+	Repos []string
+	// Schedule: install the `recall sync` timer.
+	Schedule bool
+	// Cron is the timer's five-field schedule; "" keeps the configured
+	// one, or SyncDefaultSchedule when none is.
+	Cron string
+	// Detected are known harnesses with sessions on disk.
+	Detected []string
+	// Reconfigure re-answers keys a file already sets.
+	Reconfigure bool
+
+	// The --advanced answers; a zero value leaves its key alone.
+	// Off are detected harnesses to turn off, and On those to keep on,
+	// which with Reconfigure turns on one a file turned off.
+	Off, On []string
+	// Credentials is review.credentials.command, and Assignees
+	// review.assignees; both apply only with Proposes.
+	Credentials, Assignees []string
+	// RedactOff turns archive-chats.redact off.
+	RedactOff bool
+	// Models and Efforts are learn.<step>_model and learn.<step>_effort by
+	// step: map, reduce, apply.
+	Models, Efforts map[string]string
+	// Check is learn.check.
+	Check string
+}
+
+// Steps are the loop's model steps, in the order init asks about them.
+var Steps = []string{"map", "reduce", "apply"}
+
+// stepNames are the steps as user-facing text says them.
+var stepNames = map[string]string{"map": "observe", "reduce": "propose", "apply": "apply"}
+
+// DefaultAnswers are what Enter gives on a new machine with no repos picked.
+func DefaultAnswers() Answers {
+	return Answers{Store: "fs", Proposes: true, Review: "branch", Repos: []string{}, Schedule: true}
+}
+
+// Fresh returns what `recall init` sets for a: the store, review, repos,
+// and the weekly timer, plus any detected harness not yet on. It never
+// changes a key a config file already sets unless a.Reconfigure, and it
+// says in notes what it kept. path, the PATH init runs with, becomes
+// recur.env's PATH so the scheduler finds recall and the harness CLI.
+func Fresh(c *Config, a Answers, path string) (plan []KV, notes []string) {
+	f := &fresh{c: c, a: a}
+	f.harnesses()
+	f.store()
+	if a.Proposes {
+		f.review()
+	}
+	f.timer(path)
+	f.add(advanced(a, f.ask)...)
+	return f.plan, f.notes
+}
+
+// fresh is one Fresh: the config, the answers, and the plan and notes so far.
+type fresh struct {
+	c     *Config
+	a     Answers
+	plan  []KV
+	notes []string
+}
+
+func (f *fresh) set(key string) bool { _, ok := f.c.Get(key); return ok }
+
+// ask: init may write key; a key a file sets is noted as kept instead.
+func (f *fresh) ask(key string) bool {
+	if !f.set(key) || f.a.Reconfigure {
+		return true
+	}
+	v, _ := f.c.Get(key)
+	f.notes = append(f.notes, fmt.Sprintf("%s = %s, as configured", key, tomlValue(v)))
 	return false
 }
 
-// The recur jobs init declares on a machine with no usable session-end hook, one
-// per loop step, under names a job the owner wrote is unlikely to use.
-var freshJobSteps = []struct{ name, schedule, step, command, why string }{
-	{"recall-archive", "0 12 * * 1", StepArchive, StepArchive, "keep a weekly archive of transcripts in the store, every Monday"},
-	{"recall-map", "0 */6 * * *", StepMap, StepMap + " --idle 6h", "observe sessions that have been quiet for six hours, every six hours"},
-	{"recall-learn", "0 13 * * 1", StepLearn, StepLearn, "propose changes once a week, every Monday after the archive: one propose and one apply model call"},
+func (f *fresh) add(kv ...KV) { f.plan = append(f.plan, kv...) }
+
+func (f *fresh) note(format string, args ...any) {
+	f.notes = append(f.notes, fmt.Sprintf(format, args...))
 }
 
-// freshJobs is Fresh for a machine with no usable session-end hook: the same three
-// steps and the same one-reducer-per-store rule, as recur jobs.
-func freshJobs(c *Config, unset func(string) bool, covered func(string) bool, host string,
-	reducer func() (string, error), path string, plan []KV, notes []string) ([]KV, []string) {
-	added := false
-	for _, j := range freshJobSteps {
-		base, step := "recur.jobs."+j.name, j.step
-		switch {
-		case covered(step):
-			notes = append(notes, fmt.Sprintf("no %s job: a recur job already runs `%s`", j.name, step))
-			continue
-		case !unset(base + ".command"):
-			notes = append(notes, fmt.Sprintf("%s.command is already set; left as it is", base))
+// harnesses turns detected harnesses on, and off where the answers say.
+func (f *fresh) harnesses() {
+	c, a := f.c, f.a
+	for _, name := range a.Detected {
+		if slices.Contains(a.Off, name) {
+			if f.ask("harness." + name + ".enabled") {
+				f.add(KV{"harness." + name + ".enabled", "false", "stop archiving and observing " + name + " sessions"})
+			}
 			continue
 		}
-		if step == StepLearn && reducer != nil {
-			claim, err := reducer()
-			if err != nil {
-				notes = append(notes, fmt.Sprintf("no %s job: couldn't check the store for its proposing machine (%v)", j.name, err))
-				continue
-			}
-			if claim != "" {
-				notes = append(notes, fmt.Sprintf("no %s job: %s is this store's proposing machine (this machine is %s), "+
-					"and one proposing machine per store avoids duplicate proposals; if %s is gone, `recall learn reducer --take` moves the claim here", j.name, claim, host, claim))
-				continue
-			}
+		if c.harnessOn(name) {
+			continue
 		}
-		plan = append(plan,
-			KV{base + ".schedule", strconv.Quote(j.schedule), j.why},
-			KV{base + ".command", strconv.Quote(j.command), "the step that job runs; `recall recur sync` installs it"})
-		added = true
+		if f.set("harness."+name+".enabled") && !(a.Reconfigure && slices.Contains(a.On, name)) {
+			f.note("harness.%s.enabled = false, as configured, though its sessions are on disk", name)
+			continue
+		}
+		f.add(KV{"harness." + name + ".enabled", "true", "archive and observe " + name + " sessions, found on disk"})
 	}
-	if added && unset("recur.env") && path != "" {
-		plan = append(plan, KV{"recur.env", "[" + strconv.Quote("PATH="+path) + "]",
+}
+
+// store plans the fs store unless a file sets the kind the answers want.
+func (f *fresh) store() {
+	kind, _ := f.c.Get("store.kind")
+	if !f.set("store.kind") || (f.a.Store != "" && kind != f.a.Store) {
+		if f.set("store.path") {
+			f.add(KV{"store.kind", `"fs"`, "keep archives and observations in store.path, a local directory"})
+		} else {
+			f.add(KV{"store.kind", `"fs"`, "keep archives and observations in ~/recall-store, a local directory"},
+				KV{"store.path", `"~/recall-store"`, "the store's directory"})
+		}
+	}
+	if f.set("store.kind") && (f.a.Store == "" || kind == f.a.Store) {
+		f.note("store.kind = %s, as configured", tomlValue(kind))
+	}
+}
+
+// review plans how proposals are reviewed and which repos get them.
+func (f *fresh) review() {
+	a := f.a
+	if f.ask("learn.review") && a.Review != "" {
+		why := "review proposals on a local branch in each checkout; no git remote or gh needed"
+		if a.Review == "pr" {
+			why = "review proposals as pull requests on each repo's remote"
+		}
+		f.add(KV{"learn.review", strconv.Quote(a.Review), why})
+	}
+	if f.ask("learn.repos") && a.Repos != nil {
+		quoted := make([]string, len(a.Repos))
+		for i, r := range a.Repos {
+			quoted[i] = strconv.Quote(r)
+		}
+		why := "propose changes to your context files only, in no repo's own files"
+		if len(a.Repos) > 0 {
+			why = "let proposals change the context files of " + strings.Join(a.Repos, ", ")
+		}
+		f.add(KV{"learn.repos", "[" + strings.Join(quoted, ", ") + "]", why})
+	}
+}
+
+// timer plans the SyncJob, or turns it off on a reconfigured no.
+func (f *fresh) timer(path string) {
+	c, a := f.c, f.a
+	base := "recur.jobs." + SyncJob
+	switch {
+	case !a.Reconfigure && f.set(base+".command"):
+		if on, ok := c.Get(base + ".enabled"); ok && on == false {
+			f.note("%s.command is already set, and the timer is off (%s.enabled = false); `recall init --reconfigure` turns it on", base, base)
+		} else {
+			f.note("%s.command is already set; left as it is", base)
+			f.recurEnv(path)
+		}
+	case !a.Reconfigure && coveredStep(c) != "":
+		f.notes = append(f.notes, "no "+SyncJob+" job: a recur job already runs `"+coveredStep(c)+"`")
+	case a.Schedule:
+		f.timerOn(path)
+	case a.Reconfigure && f.set(base+".command"):
+		f.add(KV{base + ".enabled", "false", "turn the timer off"})
+	}
+}
+
+// timerOn plans the SyncJob's schedule, command, and PATH, and turns off
+// the recur jobs it replaces.
+func (f *fresh) timerOn(path string) {
+	c, a := f.c, f.a
+	base := "recur.jobs." + SyncJob
+	what := "archive and observe"
+	if a.Proposes {
+		what = "archive, observe, and propose"
+	}
+	sched := a.Cron
+	if sched == "" {
+		sched = TimerSchedule(c)
+	}
+	// A schedule a file already sets stays there, so later edits to it apply.
+	if v, ok := c.Get(base + ".schedule"); !ok || v != sched {
+		f.add(KV{base + ".schedule", strconv.Quote(sched), "run `" + SyncCommand + "` " + ScheduleWords(sched) + ": " + what})
+	} else {
+		f.note("the timer's schedule, `%s`, as %s.schedule sets it; `%s` will %s", sched, base, SyncCommand, what)
+	}
+	f.add(KV{base + ".command", strconv.Quote(SyncCommand), "the command the timer runs"})
+	if on, ok := c.Get(base + ".enabled"); ok && on == false {
+		f.add(KV{base + ".enabled", "true", "turn the timer back on"})
+	}
+	for _, name := range jobsCovering(c) {
+		if name != SyncJob {
+			f.add(KV{"recur.jobs." + name + ".enabled", "false",
+				"turn off the recur job " + name + ", since `" + SyncCommand + "` runs its step"})
+		}
+	}
+	if a.Reconfigure {
+		f.setRecurEnv(path)
+	} else {
+		f.recurEnv(path)
+	}
+}
+
+// recurEnv plans recur.env's PATH when no file sets recur.env.
+func (f *fresh) recurEnv(path string) {
+	if !f.set("recur.env") {
+		f.setRecurEnv(path)
+	}
+}
+
+// setRecurEnv plans recur.env with PATH set to path, the PATH init ran with.
+func (f *fresh) setRecurEnv(path string) {
+	if cleanRecurPath(path) != "" {
+		f.add(KV{"recur.env", recurEnvWithPath(f.c, path),
 			"the PATH init ran with, so the scheduler finds recall and the harness CLI"})
 	}
-	return plan, notes
+}
+
+// advanced is the plan for --advanced's answers.
+func advanced(a Answers, ask func(string) bool) []KV {
+	var plan []KV
+	list := func(v []string) string {
+		quoted := make([]string, len(v))
+		for i, s := range v {
+			quoted[i] = strconv.Quote(s)
+		}
+		return "[" + strings.Join(quoted, ", ") + "]"
+	}
+	if a.Proposes && len(a.Credentials) > 0 && ask("review.credentials.command") {
+		plan = append(plan, KV{"review.credentials.command", list(a.Credentials), "open pull requests as the bot " + a.Credentials[0] + " supplies a credential for"})
+	}
+	if a.Proposes && len(a.Assignees) > 0 && ask("review.assignees") {
+		plan = append(plan, KV{"review.assignees", list(a.Assignees), "assign each pull request to " + strings.Join(a.Assignees, ", ")})
+	}
+	if a.RedactOff && ask("archive-chats.redact") {
+		plan = append(plan, KV{"archive-chats.redact", "false", "turn redaction off"})
+	}
+	for _, kind := range []string{"model", "effort"} {
+		values := a.Models
+		if kind == "effort" {
+			values = a.Efforts
+		}
+		for _, step := range Steps {
+			key := "learn." + step + "_" + kind
+			if v := values[step]; v != "" && ask(key) {
+				plan = append(plan, KV{key, strconv.Quote(v), stepNames[step] + " with " + kind + " " + v})
+			}
+		}
+	}
+	if a.Proposes && a.Check != "" && ask("learn.check") {
+		plan = append(plan, KV{"learn.check", strconv.Quote(a.Check), "run `" + a.Check + "` on each staged diff; nonzero holds that repo back"})
+	}
+	return plan
+}
+
+// jobsCovering names the enabled recur jobs whose command runs a loop step.
+func jobsCovering(c *Config) []string {
+	var out []string
+	for _, name := range c.tableNames("recur.jobs") {
+		base := "recur.jobs." + name
+		if v, ok := c.Get(base + ".enabled"); ok && v == false {
+			continue
+		}
+		cmd, _ := c.Get(base + ".command")
+		s, _ := cmd.(string)
+		for _, step := range []string{StepArchive, StepMap, StepLearn} {
+			if RunsStep(s, step) {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// recurEnvWithPath is recur.env with its PATH entry set to path, keeping
+// every other entry in order.
+func recurEnvWithPath(c *Config, path string) string {
+	entry := strconv.Quote("PATH=" + cleanRecurPath(path))
+	var out []string
+	replaced := false
+	if v, ok := c.Get("recur.env"); ok {
+		list, _ := v.([]any)
+		for _, e := range list {
+			s, _ := e.(string)
+			if strings.HasPrefix(s, "PATH=") {
+				if !replaced {
+					out = append(out, entry)
+					replaced = true
+				}
+				continue
+			}
+			out = append(out, strconv.Quote(s))
+		}
+	}
+	if !replaced {
+		out = append(out, entry)
+	}
+	return "[" + strings.Join(out, ", ") + "]"
+}
+
+// cleanRecurPath is path without empty, relative, or temporary entries,
+// in order.
+func cleanRecurPath(path string) string {
+	tmp := filepath.Clean(os.TempDir())
+	var keep []string
+	for _, e := range filepath.SplitList(path) {
+		if e == "" || !filepath.IsAbs(e) {
+			continue
+		}
+		if c := filepath.Clean(e); c == tmp || strings.HasPrefix(c, tmp+string(filepath.Separator)) {
+			continue
+		}
+		keep = append(keep, e)
+	}
+	return strings.Join(keep, string(os.PathListSeparator))
+}
+
+// coveredStep is a loop step an enabled recur job already runs, or "".
+func coveredStep(c *Config) string {
+	for _, cmd := range jobCommands(c) {
+		for _, step := range []string{StepArchive, StepMap, StepLearn} {
+			if RunsStep(cmd, step) {
+				return step
+			}
+		}
+	}
+	return ""
+}
+
+// tomlValue renders a loaded value for a note.
+func tomlValue(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strconv.Quote(x)
+	case []any:
+		parts := make([]string, len(x))
+		for i, e := range x {
+			parts[i] = tomlValue(e)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	}
+	return fmt.Sprint(v)
+}
+
+// harnessOn is whether a harness is on before settings resolve: Claude
+// Code unless harness.claude.enabled is false, any other once it has a
+// [harness.<name>] table that doesn't turn it off.
+func (c *Config) harnessOn(name string) bool {
+	if on, ok := c.Get("harness." + name + ".enabled"); ok && on == false {
+		return false
+	}
+	_, declared := c.Get("harness." + name)
+	return declared || name == HarnessClaude
 }
 
 // jobCommands lists the commands of the enabled recur jobs.
