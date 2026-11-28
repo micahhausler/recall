@@ -183,8 +183,9 @@ type Mapper struct {
 	// Scoping limits a repo's own rules to the sessions that ran in that
 	// repo; nil judges every session against every rule.
 	Scoping *Scoping
-	// Redact, when set (archive-chats.redact), runs observation text and
-	// quotes through the redactor before they are written to the store.
+	// Redact, when set (archive-chats.redact), runs the session text the
+	// model reads, and observation text and quotes before they are written
+	// to the store, through the redactor.
 	Redact bool
 	// mu guards Usage; one Mapper may map several sessions at once.
 	mu    sync.Mutex
@@ -359,7 +360,7 @@ func (m *Mapper) MapSession(ctx context.Context, harnessName, session string, ev
 	observe := p.cached == nil
 	var partial *Partial
 	refused := false
-	out, err := m.call(ctx, m.input(p.rendered, observe, p.judge), &res.Usage)
+	out, err := m.call(ctx, m.input(sessionText(evs, p.rendered, m.Redact), observe, p.judge), &res.Usage)
 	if errors.Is(err, model.ErrRefusal) {
 		if observe {
 			out, partial, err = m.salvage(ctx, evs, p.judge, &res.Usage)
@@ -373,10 +374,14 @@ func (m *Mapper) MapSession(ctx context.Context, harnessName, session string, ev
 		return nil, fmt.Errorf("map %s/%s: %w", harnessName, session, err)
 	}
 	obs, hits := ParseObservations(out)
-	obs = verifyQuotes(obs, evs)
 	if m.Redact {
-		// After the quote check, which needs the words as typed; the quote
-		// stays owner-typed with the token replaced.
+		// The model read the redacted session, so its quotes match that.
+		obs = verifyQuotes(obs, redactEvents(evs))
+	} else {
+		obs = verifyQuotes(obs, evs)
+	}
+	if m.Redact {
+		// Catches a token the model wrote that the input didn't hold.
 		for i := range obs {
 			obs[i].Text, _ = redact.String(obs[i].Text)
 			obs[i].Quote, _ = redact.String(obs[i].Quote)
@@ -412,6 +417,17 @@ func (m *Mapper) MapSession(ctx context.Context, harnessName, session string, ev
 		}
 	}
 	return res, nil
+}
+
+// Owned reports whether the session has a prompt the owner typed, so a
+// session not yet observed would call the model, and the characters that
+// observing it fresh would send.
+func (m *Mapper) Owned(ctx context.Context, harnessName, session string, evs []events.Event) (owned bool, chars int, err error) {
+	p, err := m.plan(ctx, harnessName, session, evs)
+	if err != nil || !p.owner {
+		return false, 0, err
+	}
+	return true, utf8.RuneCountInString(m.input(p.rendered, true, nil)), nil
 }
 
 // WouldCall reports whether mapping the session would call the model, and
@@ -505,7 +521,7 @@ func (m *Mapper) salvage(ctx context.Context, evs []events.Event, judge []Rule, 
 	}
 	best, bestOut := 0, ""
 	try := func(k int) (bool, error) {
-		out, err := m.call(ctx, m.input(Render(prefix(k)), true, judge), session)
+		out, err := m.call(ctx, m.input(sessionText(prefix(k), "", m.Redact), true, judge), session)
 		if errors.Is(err, model.ErrRefusal) {
 			return false, nil
 		}

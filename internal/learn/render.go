@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/micahhausler/recall/internal/events"
+	"github.com/micahhausler/recall/internal/redact"
 )
 
 // assistantBudget is how much of an assistant message survives compression.
@@ -32,7 +33,10 @@ var codeBlockRE = regexp.MustCompile("(?s)```.*?```")
 // output, and owner messages stay whole.
 // A session whose events carry message ids renders as a tree, depth
 // first, with each fork marked.
-func Render(evs []events.Event) string {
+func Render(evs []events.Event) string { return render(evs, false) }
+
+// render is Render; with markers set, no cut splits a redaction marker.
+func render(evs []events.Event, markers bool) string {
 	evs, marks := linearize(evs)
 	var b strings.Builder
 	for i, e := range evs {
@@ -52,7 +56,11 @@ func Render(evs []events.Event) string {
 				budget = correctionAssistant
 			}
 			if len(text) > budget {
-				text = text[:budget] + " […]"
+				cut := budget
+				if k := markerAt(text, cut); markers && k >= 0 {
+					cut = k
+				}
+				text = text[:cut] + " […]"
 			}
 			fmt.Fprintf(&b, "[assistant] %s\n\n", strings.TrimSpace(text))
 		case events.ToolCall:
@@ -61,7 +69,11 @@ func Render(evs []events.Event) string {
 			if e.OK != nil && !*e.OK && !benignFailure(e.Tool, e.Input, e.Text) {
 				tail := strings.TrimSpace(e.Text)
 				if len(tail) > 200 {
-					tail = "…" + tail[len(tail)-200:]
+					start := len(tail) - 200
+					if k := markerAt(tail, start); markers && k >= 0 {
+						start = k
+					}
+					tail = "…" + tail[start:]
 				}
 				if e.Input != "" {
 					fmt.Fprintf(&b, "[tool %s FAILED on `%s`: %s]\n", e.Tool, e.Input, tail)
@@ -83,6 +95,57 @@ func Render(evs []events.Event) string {
 		b.WriteString(m)
 	}
 	return b.String()
+}
+
+// sessionText is the session as a model input carries it: rendered as is,
+// or, with redaction on, rendered from redacted events and redacted again.
+// rendered is Render(evs) when the caller has it, or empty.
+func sessionText(evs []events.Event, rendered string, redacted bool) string {
+	if !redacted {
+		if rendered == "" {
+			return Render(evs)
+		}
+		return rendered
+	}
+	// Before rendering, so a truncation can't cut a token past its shape.
+	out, _ := redact.String(render(redactEvents(evs), true))
+	return out
+}
+
+const markerOpen = "[REDACTED:"
+
+// markerAt is the start of the redaction marker a cut at i splits, or -1.
+func markerAt(text string, i int) int {
+	for k := 0; ; {
+		j := strings.Index(text[k:], markerOpen)
+		if j < 0 {
+			return -1
+		}
+		j += k
+		if j >= i {
+			return -1
+		}
+		end := strings.IndexByte(text[j:], ']')
+		if end < 0 {
+			return -1
+		}
+		end += j + 1
+		if i < end {
+			return j
+		}
+		k = end
+	}
+}
+
+// redactEvents copies evs with their text and tool inputs redacted.
+func redactEvents(evs []events.Event) []events.Event {
+	out := make([]events.Event, len(evs))
+	for i, e := range evs {
+		e.Text, _ = redact.String(e.Text)
+		e.Input, _ = redact.String(e.Input)
+		out[i] = e
+	}
+	return out
 }
 
 // Fork markers.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/events"
 	"github.com/micahhausler/recall/internal/model"
+	"github.com/micahhausler/recall/internal/redact"
 )
 
 //go:embed prompts/replay.md
@@ -53,6 +54,9 @@ type Replayer struct {
 	Model  string
 	Effort string
 	Load   SessionLoader
+	// Redact, when set (archive-chats.redact), redacts the session and
+	// mistake a replay reads.
+	Redact bool
 	// Cap bounds the moments replayed in one run; 0 means maxReplays.
 	Cap int
 	Out io.Writer
@@ -180,13 +184,25 @@ func mistakeText(text, quote string) string {
 	return out
 }
 
+// mistake is m's mistake text, redacted when rp.Redact is set.
+func (rp *Replayer) mistake(m moment) string {
+	out := mistakeText(m.text, m.quote)
+	if rp.Redact {
+		out, _ = redact.String(out)
+	}
+	return out
+}
+
 // momentPrefix returns the events up to and including the owner prompt the
 // agent was answering when it made the mistake: everything before the
 // prompt that holds the correction quote, so a replay re-decides that turn.
+// The quote matches a prompt raw or redacted, whichever setting stored it.
 func momentPrefix(evs []events.Event, quote string) ([]events.Event, bool) {
+	redacted := redactEvents(evs)
 	correction := -1
 	for i, e := range evs {
-		if e.Kind == events.UserPrompt && !e.Sidechain && ownerTyped(quote, []string{normalizeQuote(e.Text)}) {
+		if e.Kind == events.UserPrompt && !e.Sidechain &&
+			ownerTyped(quote, []string{normalizeQuote(e.Text), normalizeQuote(redacted[i].Text)}) {
 			correction = i
 			break
 		}
@@ -295,9 +311,9 @@ func (rp *Replayer) AddReplays(ctx context.Context, proposals []Proposal, cluste
 			rec.Error = fmt.Sprintf("replay cap reached (%d per run)", rp.limit())
 		default:
 			rec.Harness, rec.Session = m.harness, m.session
-			rendered := Render(m.prefix)
+			rendered := sessionText(m.prefix, "", rp.Redact)
 			rules := targetText(normTarget(p.Target, home))
-			mistake := mistakeText(m.text, m.quote)
+			mistake := rp.mistake(m)
 			var err error
 			rec.Without, err = rp.run(ctx, &rec, replayInput(rendered, rules, mistake))
 			if err == nil {
@@ -405,7 +421,7 @@ func (rp *Replayer) Ablation(ctx context.Context, outgrown []Rule, window []Sess
 				r.Error = fmt.Sprintf("replay cap reached (%d per run)", rp.limit())
 				avoided = false
 			} else {
-				verdict, err := rp.run(ctx, &rec, replayInput(Render(m.prefix), rules, mistakeText(m.text, m.quote)))
+				verdict, err := rp.run(ctx, &rec, replayInput(sessionText(m.prefix, "", rp.Redact), rules, rp.mistake(m)))
 				if err != nil {
 					r.Error = err.Error()
 					avoided = false

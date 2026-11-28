@@ -85,8 +85,11 @@ claude plugin install recall@recall
 
 The skills run in Claude Code (not the Claude desktop app) and drive the `recall` binary, which reads transcripts from every enabled harness.
 `recall init` is the short path for a new machine; the `recall-setup` skill walks you through every choice, including an S3 store and scheduled jobs.
-At the end, `recall init` offers to map the last 30 days of sessions now, with the number of map calls and their cost shown first, and on the store's reducer it runs the reduce and apply right after, so the first proposals arrive during setup rather than a week later.
-`recall init --backfill yes` maps without asking, and `--backfill no` skips the offer for a scripted install.
+Before it writes anything, `recall init` prints one screen: what turns on, what leaves the machine, redaction, the cost now and per week, the files it writes, and how to undo it.
+In a terminal it then asks "Good to go?", and `recall init --dry-run` prints the screen and changes nothing.
+Redaction is on by default: secret-shaped tokens are replaced in weekly archives, stored observations, and the session text sent to the model, and a secret in any other shape gets through ([`docs/store.md`](docs/store.md)).
+At the end, `recall init` offers to observe the last 30 days of sessions now, with the number of observe calls and their cost shown first, and on the store's proposing machine it proposes right after, so the first proposals arrive during setup rather than a week later.
+`recall init --backfill yes` observes without asking, and `--backfill no` skips the offer for a scripted install.
 The plugin also installs the session-end hook, which does nothing until `[hooks]` in your config turns a step on, and the session-start hook, which does nothing until `learn.repo_notes` names your notes for repos recall doesn't change ([`docs/learning.md`](docs/learning.md)).
 
 In Kiro CLI, `recall init` installs the `keep` and `recall-setup` skills as a Kiro power when the kiro harness is on (`recall config set harness.kiro.enabled true`), from files built into the binary, and rerunning it after an upgrade updates them.

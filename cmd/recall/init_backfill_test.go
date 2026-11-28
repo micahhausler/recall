@@ -144,13 +144,15 @@ func newInitHome(t *testing.T, sessions map[string]string) *initHome {
 		}
 		return strings.Join(out, "\n"), nil
 	}}
-	oldEnv, oldIn := initEnv, initStdin
-	t.Cleanup(func() { initEnv, initStdin = oldEnv, oldIn })
+	oldEnv, oldIn, oldTerm := initEnv, initStdin, initTerminal
+	t.Cleanup(func() { initEnv, initStdin, initTerminal = oldEnv, oldIn, oldTerm })
+	initTerminal = func() bool { return false }
 	initEnv = func() (*archiveEnv, error) {
 		env, err := loadArchiveEnv()
 		if err != nil {
 			return nil, err
 		}
+		env.settings.Host = "laptop-a"
 		for i := range env.harnesses {
 			env.harnesses[i] = stubInventoryHarness{env.harnesses[i]}
 		}
@@ -202,15 +204,15 @@ func TestInitBackfillMapsAndReduces(t *testing.T) {
 	out := h.runInit(t, "y\n")
 	t.Log(out)
 	for _, want := range []string{
-		"backfill: 6 session(s) from the last 30 days are unmapped; mapping them is 6 map call(s), about $0.14 (about 23k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27)",
-		"this machine is the store's reducer",
-		"Map them now? [Y/n]",
+		"backfill: 6 session(s) from the last 30 days are unobserved; observing them is 6 observe call(s), about $0.14 (about 23k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27)",
+		"this machine is the store's proposing machine",
+		"Observe them now? [Y/n]",
 		"/6] observed claude/",
 		"observe: 6 observed",
 		"proposals: ",
 		"apply: 1 change(s) for review",
 		"backfill: done in",
-		"2. The last 30 days are mapped",
+		"2. The last 30 days are observed",
 		"backfill: halfway there.",
 		"What recall noticed in 6 session(s) since ",
 		"  correction, in 5 sessions, ",
@@ -241,7 +243,7 @@ func TestInitBackfillMapsAndReduces(t *testing.T) {
 
 	// Running init again finds nothing left to map and asks nothing.
 	again := h.runInit(t, "")
-	if !strings.Contains(again, "backfill: no session from the last 30 days needs mapping") || strings.Contains(again, "Map them now?") {
+	if !strings.Contains(again, "backfill: no session from the last 30 days needs observing") || strings.Contains(again, "Observe them now?") {
 		t.Errorf("second init:\n%s", again)
 	}
 }
@@ -253,7 +255,7 @@ func TestInitBackfillDeclined(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newInitHome(t, vetSessions)
 			out := h.runInit(t, answer)
-			if !strings.Contains(out, "Map them now?") || !strings.Contains(out, "backfill: skipped") {
+			if !strings.Contains(out, "Observe them now?") || !strings.Contains(out, "backfill: skipped") {
 				t.Errorf("no offer or no skip:\n%s", out)
 			}
 			if h.runner.maps+h.runner.other != 0 {
@@ -271,13 +273,13 @@ func TestInitBackfillDeclined(t *testing.T) {
 func TestInitBackfillFlag(t *testing.T) {
 	h := newInitHome(t, vetSessions)
 	out := h.runInit(t, "y\n", "--backfill", "no")
-	if strings.Contains(out, "backfill") || h.runner.maps != 0 {
+	if strings.Contains(out, "backfill:") || h.runner.maps != 0 {
 		t.Errorf("--backfill no offered or mapped (%d calls):\n%s", h.runner.maps, out)
 	}
 
 	h = newInitHome(t, vetSessions)
 	out = h.runInit(t, "", "--backfill", "yes")
-	if strings.Contains(out, "Map them now?") || h.runner.maps != 6 {
+	if strings.Contains(out, "Observe them now?") || h.runner.maps != 6 {
 		t.Errorf("--backfill yes asked or didn't map (%d calls):\n%s", h.runner.maps, out)
 	}
 
@@ -298,7 +300,7 @@ func TestInitBackfillMapsOnlyOffTheReducer(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := h.runInit(t, "y\n")
-	if !strings.Contains(out, "another machine reduces for this store, so this one maps only") {
+	if !strings.Contains(out, "another machine proposes for this store, so this one observes only") {
 		t.Errorf("no maps-only note:\n%s", out)
 	}
 	if h.runner.maps != 6 || h.runner.other != 0 {
@@ -312,7 +314,7 @@ func TestInitBackfillMapsOnlyOffTheReducer(t *testing.T) {
 func TestMapEstimate(t *testing.T) {
 	s := kiroSettings(true)
 	s.Learn.Runner, s.Learn.MapModel, s.Learn.MapWorkers = "kiro", "auto", 4
-	if got, want := mapEstimate(s, 100, 1_000_000, 0), "100 map call(s), about 10.0 credits (0.1 credits each on auto, prices as of 2026-11-27) and 4 minute(s) at 4 at a time"; got != want {
+	if got, want := mapEstimate(s, 100, 1_000_000, 0), "100 observe call(s), about 10.0 credits (0.1 credits each on auto, prices as of 2026-11-27) and 4 minute(s) at 4 at a time"; got != want {
 		t.Errorf("kiro estimate = %q, want %q", got, want)
 	}
 	// 2M chars is 500k input tokens; each of 10 calls adds 4k chars of
@@ -321,16 +323,16 @@ func TestMapEstimate(t *testing.T) {
 	s.Learn.Runner, s.Learn.MapModel = "claude", "sonnet"
 	in := 500_000 + 10*(1000+config.CLIPromptTokens("claude"))
 	cost := float64(in)*2/1e6 + 10*config.ObserveOutputTokens*10/1e6
-	want := fmt.Sprintf("10 map call(s), about $%.2f (about %s input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time", cost, roundTokens(in))
+	want := fmt.Sprintf("10 observe call(s), about $%.2f (about %s input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time", cost, roundTokens(in))
 	if got := mapEstimate(s, 10, 2_000_000, 4000); got != want {
 		t.Errorf("claude estimate = %q, want %q", got, want)
 	}
 	s.Learn.MapModel = "sonnet-9"
-	if got, want := mapEstimate(s, 1, 100, 0), "1 map call(s), no price for model sonnet-9 in prices.json; about 1 minute(s) at 4 at a time"; got != want {
+	if got, want := mapEstimate(s, 1, 100, 0), "1 observe call(s), no price for model sonnet-9 in prices.json; about 1 minute(s) at 4 at a time"; got != want {
 		t.Errorf("unpriced model estimate = %q, want %q", got, want)
 	}
 	s.Learn.Runner = "unknown"
-	if got, want := mapEstimate(s, 1, 100, 0), "1 map call(s), no price for model sonnet-9 in prices.json; about 1 minute(s) at 4 at a time"; got != want {
+	if got, want := mapEstimate(s, 1, 100, 0), "1 observe call(s), no price for model sonnet-9 in prices.json; about 1 minute(s) at 4 at a time"; got != want {
 		t.Errorf("unknown runner estimate = %q, want %q", got, want)
 	}
 }

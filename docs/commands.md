@@ -55,31 +55,37 @@ The text below is each command's `recall <command> -h`.
 Usage:
   recall init [--dry-run] [--backfill ask|yes|no]
 
+Before it writes anything, init prints one screen: what turns on, what
+leaves the machine, redaction, the cost now and per week, the files it
+writes, and how to undo it. In a terminal it then asks "Good to go?" and
+changes nothing on a no; with no terminal on stdin it goes ahead.
+--dry-run prints the screen and changes nothing.
+
 Sets a new machine up with defaults that need nothing else: the store is a
 local directory, proposals are reviewed on a local branch, and the plugin's
-session hooks run the loop, so there is no bucket, no cron job or
-LaunchAgent, no git remote, and no TOML to write by hand.
+session hooks run the loop, so there is no bucket, no scheduled job, no git
+remote, and no TOML to write by hand.
 
 The session hooks are the default way to run the loop; recur jobs are the
 opt-in for a fixed schedule. It only sets keys no config file sets yet,
 through the same drop-in `recall config set` writes, and it leaves a hook
 step off when a recur job's command already runs that step, so nothing runs
-twice. The weekly reduce turns on only when no other machine has claimed it
-on the shared store. On a machine that already has config, review stays on
-pull requests, the default; init prints the command that moves it to a
-local branch. With harness.claude off, each step is a recur job instead,
-since Kiro's session-end hook kills the worker it would start; `recall recur sync` installs them. With
-harness.kiro on, it installs the keep and recall-setup skills into Kiro CLI
-as a power, from files built into this binary, so running it again after an
-upgrade updates them; a missing or failing kiro-cli is a warning. Safe to
-run again.
+twice. The weekly propose turns on only when no other machine is the
+store's proposing machine. On a machine that already has config, review
+stays on pull requests, the default; init prints the command that moves it
+to a local branch. With harness.claude off, each step is a recur job
+instead, since Kiro's session-end hook kills the worker it would start;
+`recall recur sync` installs them. With harness.kiro on, it installs the keep
+and recall-setup skills into Kiro CLI as a power, from files built into
+this binary, so running it again after an upgrade updates them; a missing
+or failing kiro-cli is a warning. Safe to run again.
 
-Init then offers to map the last 30 days of sessions now, showing how many
-map calls that is and what they cost before it asks. On the store's reducer
-the reduce and apply run right after, rather than in hooks.learn_every days;
-any other machine maps only. --backfill yes maps without asking, and
---backfill no skips the offer, for scripted installs; with no input to read,
-the offer is declined. Nothing else init does calls a model.
+Init then offers to observe the last 30 days of sessions now, showing how
+many observe calls that is and what they cost before it asks. On the
+store's proposing machine the propose runs right after, rather than a week
+later; any other machine observes only. --backfill yes observes without
+asking, and --backfill no skips the offer, for scripted installs; with no
+input to read, the offer is declined. Nothing else init does calls a model.
 ```
 
 ### recall sync

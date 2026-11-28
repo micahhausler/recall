@@ -51,19 +51,19 @@ func initBackfill(ctx context.Context, env *archiveEnv, in io.Reader, mode strin
 	}
 	observe, judge, chars := p.calls(ctx)
 	if observe+judge == 0 {
-		fmt.Printf("\nbackfill: no session from the last %d days needs mapping; recall report says what recall noticed\n", mapWindowDays)
+		fmt.Printf("\nbackfill: no session from the last %d days needs observing; recall report says what recall noticed\n", mapWindowDays)
 		return false
 	}
 	reduces := reducesHere(ctx, env)
-	fmt.Printf("\nbackfill: %d session(s) from the last %d days are unmapped; mapping them is %s.\n",
+	fmt.Printf("\nbackfill: %d session(s) from the last %d days are unobserved; observing them is %s.\n",
 		observe+judge, mapWindowDays, mapEstimate(env.settings, observe+judge, chars, loadedContextChars(env.settings.Learn.Runner, env.home)))
 	if reduces {
-		fmt.Println("backfill: this machine is the store's reducer, so the reduce and apply run right after, instead of in hooks.learn_every days.")
+		fmt.Println("backfill: this machine is the store's proposing machine, so the propose runs right after, instead of a week from now.")
 	} else {
-		fmt.Println("backfill: another machine reduces for this store, so this one maps only.")
+		fmt.Println("backfill: another machine proposes for this store, so this one observes only.")
 	}
 	if mode == backfillAsk {
-		fmt.Print("Map them now? [Y/n] ")
+		fmt.Print("Observe them now? [Y/n] ")
 		line, err := bufio.NewReader(in).ReadString('\n')
 		answer := strings.ToLower(strings.TrimSpace(line))
 		if err != nil && answer == "" {
@@ -80,7 +80,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, in io.Reader, mode strin
 	dir := hookStateDir(env)
 	release, ok := hook.Lock(filepath.Join(dir, "hook.lock"), workerStale, env.clk.Now())
 	if !ok {
-		fmt.Println("backfill: the session hook's worker is running; it maps these sessions instead")
+		fmt.Println("backfill: the session hook's worker is running; it observes these sessions instead")
 		return false
 	}
 	defer release()

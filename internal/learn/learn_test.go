@@ -989,6 +989,12 @@ func TestWouldCall(t *testing.T) {
 	if observe, judge, _ := m.WouldCall(ctx, "claude", "s2", []events.Event{ev(events.AssistantText, "hi")}); observe || judge {
 		t.Error("a session with no owner prompts would call the model")
 	}
+	if owned, chars, err := m.Owned(ctx, "claude", "s1", evs); err != nil || !owned || chars == 0 {
+		t.Errorf("a cached session with an owner prompt: owned=%v chars=%d err=%v", owned, chars, err)
+	}
+	if owned, chars, _ := m.Owned(ctx, "claude", "s2", []events.Event{ev(events.AssistantText, "hi")}); owned || chars != 0 {
+		t.Errorf("a session with no owner prompts counts as owned (%d chars)", chars)
+	}
 }
 
 // WouldSend sizes the very input the call then sends.

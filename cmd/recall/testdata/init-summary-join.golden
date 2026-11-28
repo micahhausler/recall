@@ -1,0 +1,34 @@
+recall init on laptop-a
+
+Turns on:
+  - review proposals on a local branch in each checkout; no git remote or gh needed
+  - observe each session from now on when it goes quiet, from the plugin's session-end hook
+  - keep a weekly archive of transcripts in the store, from the same hook
+  - laptop-b is this store's proposing machine; this machine observes and archives only
+  - kept: hooks.learn_every stays off: laptop-b is this store's proposing machine (this machine is laptop-a), and one proposing machine per store avoids duplicate proposals; if laptop-b is gone, `recall learn reducer --take` moves the claim here
+  - runner: claude, learn.runner's default for the enabled harnesses; observe, propose, and apply call claude
+
+Leaves this machine:
+  - each session observed sends its full text, redacted, to the model through claude
+  - not the store: it is the local directory ~/recall-store/
+
+Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
+  and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,
+  stored observations, and the session text sent to the model; a secret in any other shape gets
+  through. Turn it off: recall config set archive-chats.redact false
+
+Cost:
+  - now: 6 session(s) from the last 30 days to observe and 0 to judge against your rules: 6 observe call(s), about $0.13 (about 22k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time; init asks before it runs them
+  - per week: about 2 session(s) at your last 30 days' pace: 2 observe call(s), about $0.04 (about 7.4k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time
+
+Context files:
+  - ~/.claude/CLAUDE.md: in the git checkout ~/.claude
+
+Writes:
+  - ~/.config/recall/config.d/90-set.local.toml: learn.review, hooks.map, hooks.archive
+  - ~/.local/state/recall/ledger.json: the rules in your context files
+  - if you observe now: observations in ~/recall-store/, and state in ~/.local/state/recall/
+
+Undo:
+  - rm ~/.config/recall/config.d/90-set.local.toml
+  - rm -r ~/.local/state/recall

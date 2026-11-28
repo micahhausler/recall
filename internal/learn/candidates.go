@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/micahhausler/recall/internal/redact"
 	"github.com/micahhausler/recall/internal/review"
 )
 
@@ -381,7 +382,7 @@ const (
 // renderCandidates writes the CANDIDATES section of the reduce input.
 // byHarness names the harness a candidate's sessions came from, for a
 // window with more than one.
-func renderCandidates(b *strings.Builder, open []Cluster, used int, byHarness bool) {
+func renderCandidates(b *strings.Builder, open []Cluster, used int, byHarness, redacted bool) {
 	if len(open) == 0 {
 		b.WriteString("(none in the window)\n")
 	}
@@ -434,13 +435,19 @@ func renderCandidates(b *strings.Builder, open []Cluster, used int, byHarness bo
 			if (len(k.Repos) > 1 || k.Placed < k.Sessions) && ev.Scope.Key() != "" {
 				fmt.Fprintf(b, " in %s", ev.Scope.Key())
 			}
-			fmt.Fprintf(b, ": %s", ev.Text)
+			text, quote := ev.Text, ev.Quote
+			if redacted {
+				// A record stored with redaction off holds the words as typed.
+				text, _ = redact.String(text)
+				quote, _ = redact.String(quote)
+			}
+			fmt.Fprintf(b, ": %s", text)
 			switch {
-			case ev.Quote != "" && ev.Source == SourceOwner:
-				fmt.Fprintf(b, " Owner: %q", ev.Quote)
-			case ev.Quote != "":
+			case quote != "" && ev.Source == SourceOwner:
+				fmt.Fprintf(b, " Owner: %q", quote)
+			case quote != "":
 				// From before quotes were checked against the session.
-				fmt.Fprintf(b, " Unchecked quote: %q", ev.Quote)
+				fmt.Fprintf(b, " Unchecked quote: %q", quote)
 			}
 			b.WriteString("\n")
 		}

@@ -107,7 +107,10 @@ For one that only archives, use `recall archive-chats policy upload`.
 
 ## Redaction changes what an archive holds
 
-With `archive-chats.redact = true`, secret-shaped tokens in a week's transcripts are replaced with `[REDACTED:<kind>]` as the tarball is built; the files on disk are never changed.
+Redaction is on by default: secret-shaped tokens in a week's transcripts are replaced with `[REDACTED:<kind>]` as the tarball is built, and in each observation's text and quote before it is stored; the files on disk are never changed.
+The same redaction runs on the session text each observe and each replay send to the model, and on the observation text and quotes each propose sends.
+The cache key is computed from the session as it is, so turning redaction on or off observes no session again.
 `recall archive` and `recall archive build` print one line per week that says how many tokens were replaced.
-Redaction is pattern-based and lossy: it catches token shapes (cloud and API keys, private key blocks, bearer headers, JWTs), not every secret, and the archive no longer holds what it replaced.
-That is why it is off by default.
+Redaction is pattern-based and lossy: it catches token shapes (cloud and API keys, private key blocks, credential headers, JWTs, and passwords in URLs, command flags, and assignments), not every secret, and the archive no longer holds what it replaced.
+A secret in any other shape gets through.
+`recall config set archive-chats.redact false` turns it off, for an archive that must hold the transcripts byte for byte.
