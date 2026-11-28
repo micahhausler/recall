@@ -493,22 +493,22 @@ func TestTypeErrorsNameTheOrigin(t *testing.T) {
 	}
 }
 
-func TestArchiveRedactIsOffUnlessSet(t *testing.T) {
+func TestArchiveRedactIsOnUnlessOff(t *testing.T) {
 	b := base(t)
 	c, err := Load(b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s, err := c.Settings("/home/you", "laptop-a")
-	if err != nil || s.Archive.Redact {
-		t.Fatalf("default redact = %v, %v; want false", s.Archive.Redact, err)
+	if err != nil || !s.Archive.Redact {
+		t.Fatalf("default redact = %v, %v; want true", s.Archive.Redact, err)
 	}
-	write(t, b, "[archive-chats]\nredact = true\n")
+	write(t, b, "[archive-chats]\nredact = false\n")
 	if c, err = Load(b); err != nil {
 		t.Fatal(err)
 	}
-	if s, err = c.Settings("/home/you", "laptop-a"); err != nil || !s.Archive.Redact {
-		t.Fatalf("redact = %v, %v; want true", s.Archive.Redact, err)
+	if s, err = c.Settings("/home/you", "laptop-a"); err != nil || s.Archive.Redact {
+		t.Fatalf("redact = %v, %v; want false", s.Archive.Redact, err)
 	}
 	write(t, b, "[archive-chats]\nredact = \"yes\"\n")
 	if c, err = Load(b); err != nil {
@@ -709,6 +709,45 @@ func TestFreshLeavesRunnerUnset(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// With gives the settings a plan would leave, the same as writing it, and leaves c as it was.
+func TestWithMatchesSet(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "config.toml")
+	c, err := Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := []KV{{Key: "learn.review", Value: `"branch"`}, {Key: "hooks.learn_every", Value: "7"},
+		{Key: "recur.env", Value: `["PATH=/usr/bin"]`}}
+	in, err := c.With(plan).Settings("/home/you", "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := c.Settings("/home/you", "laptop-a"); err != nil || s.Learn.Review != "pr" || s.Hooks.LearnEvery != 0 {
+		t.Errorf("With changed c: %+v, %v", s, err)
+	}
+	if _, err := os.Stat(filepath.Dir(base)); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(base)); len(entries) != 0 {
+		t.Errorf("With wrote %v", entries)
+	}
+	for _, kv := range plan {
+		if _, err := Set(base, kv.Key, kv.Value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c, err = Load(base); err != nil {
+		t.Fatal(err)
+	}
+	written, err := c.Settings("/home/you", "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(in, written) {
+		t.Errorf("With = %+v\nSet = %+v", in, written)
 	}
 }
 

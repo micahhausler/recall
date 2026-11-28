@@ -1,7 +1,7 @@
 package main
 
 import (
-	"cmp"
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -18,44 +18,50 @@ import (
 	"github.com/micahhausler/recall/internal/harness/kiro"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/model/runners"
-	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
+	"golang.org/x/term"
 )
 
 const initUsage = `Usage:
   recall init [--dry-run] [--backfill ask|yes|no]
 
+Before it writes anything, init prints one screen: what turns on, what
+leaves the machine, redaction, the cost now and per week, the files it
+writes, and how to undo it. In a terminal it then asks "Good to go?" and
+changes nothing on a no; with no terminal on stdin it goes ahead.
+--dry-run prints the screen and changes nothing.
+
 Sets a new machine up with defaults that need nothing else: the store is a
 local directory, proposals are reviewed on a local branch, and the plugin's
-session hooks run the loop, so there is no bucket, no cron job or
-LaunchAgent, no git remote, and no TOML to write by hand.
+session hooks run the loop, so there is no bucket, no scheduled job, no git
+remote, and no TOML to write by hand.
 
 The session hooks are the default way to run the loop; recur jobs are the
 opt-in for a fixed schedule. It only sets keys no config file sets yet,
 through the same drop-in ` + "`recall config set`" + ` writes, and it leaves a hook
 step off when a recur job's command already runs that step, so nothing runs
-twice. The weekly reduce turns on only when no other machine has claimed it
-on the shared store. On a machine that already has config, review stays on
-pull requests, the default; init prints the command that moves it to a
-local branch. With harness.claude off, each step is a recur job instead,
-since Kiro's session-end hook kills the worker it would start; ` + "`recall recur sync`" + ` installs them. With
-harness.kiro on, it installs the keep and recall-setup skills into Kiro CLI
-as a power, from files built into this binary, so running it again after an
-upgrade updates them; a missing or failing kiro-cli is a warning. Safe to
-run again.
+twice. The weekly propose turns on only when no other machine is the
+store's proposing machine. On a machine that already has config, review
+stays on pull requests, the default; init prints the command that moves it
+to a local branch. With harness.claude off, each step is a recur job
+instead, since Kiro's session-end hook kills the worker it would start;
+` + "`recall recur sync`" + ` installs them. With harness.kiro on, it installs the keep
+and recall-setup skills into Kiro CLI as a power, from files built into
+this binary, so running it again after an upgrade updates them; a missing
+or failing kiro-cli is a warning. Safe to run again.
 
-Init then offers to map the last 30 days of sessions now, showing how many
-map calls that is and what they cost before it asks. On the store's reducer
-the reduce and apply run right after, rather than in hooks.learn_every days;
-any other machine maps only. --backfill yes maps without asking, and
---backfill no skips the offer, for scripted installs; with no input to read,
-the offer is declined. Nothing else init does calls a model.
+Init then offers to observe the last 30 days of sessions now, showing how
+many observe calls that is and what they cost before it asks. On the
+store's proposing machine the propose runs right after, rather than a week
+later; any other machine observes only. --backfill yes observes without
+asking, and --backfill no skips the offer, for scripted installs; with no
+input to read, the offer is declined. Nothing else init does calls a model.
 `
 
 func cmdInit(args []string) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	dryRun := fs.Bool("dry-run", false, "print what would be set; change nothing")
-	backfill := fs.String("backfill", backfillAsk, "map the last 30 days now: ask, yes, or no")
+	dryRun := fs.Bool("dry-run", false, "print the summary; change nothing")
+	backfill := fs.String("backfill", backfillAsk, "observe the last 30 days now: ask, yes, or no")
 	fs.Usage = func() { fmt.Fprint(os.Stderr, initUsage) }
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -86,49 +92,52 @@ func cmdInit(args []string) int {
 	ctx := context.Background()
 	// One machine per store runs the reduce: the first init on a store
 	// claims it under learn/reducer, and a later init on another machine
-	// sees the claim and leaves hooks.learn_every off. Asked only when the
-	// key would otherwise turn on.
+	// sees the claim and leaves hooks.learn_every off. Read only: nothing
+	// is written before the confirmation.
+	claim, claimErr := "", error(nil)
+	if st, err := initStore(ctx, env, true); err != nil {
+		claimErr = err
+	} else if st != nil {
+		claim, claimErr = storeReducer(ctx, st)
+	}
 	reducer := func() (string, error) {
-		st, err := initStore(ctx, env, *dryRun)
-		if st == nil || err != nil {
-			return "", err
+		if claimErr != nil || claim == env.settings.Host {
+			return "", claimErr // this machine's own claim doesn't hold it back
 		}
-		host, err := storeReducer(ctx, st)
-		if err != nil || host == env.settings.Host {
-			return "", err // this machine's own claim doesn't hold it back
-		}
-		return host, nil
+		return claim, nil
 	}
 	plan, notes := config.Fresh(c, len(files) > 0, env.settings.Host, reducer, os.Getenv("PATH"))
+	after, err := c.With(plan).Settings(env.home, env.settings.Host)
+	if err != nil {
+		return fail(err)
+	}
+	sum := gatherInitSummary(ctx, env, after, plan, notes, base, claim, *backfill)
+	_, sum.runnerSet = c.Get("learn.runner")
+	writeInitSummary(os.Stdout, sum)
+	if *dryRun {
+		return 0
+	}
+	in := bufio.NewReader(initStdin)
+	if initTerminal() {
+		fmt.Print("\nGood to go? [Y/n] ")
+		line, err := in.ReadString('\n')
+		answer := strings.ToLower(strings.TrimSpace(line))
+		if err != nil && answer == "" {
+			answer = "n" // end of input is not a yes
+		}
+		if answer != "" && answer != "y" && answer != "yes" {
+			fmt.Println("init: nothing changed")
+			return 0
+		}
+	}
+	fmt.Println()
 	for _, kv := range plan {
-		verb := "set"
-		if *dryRun {
-			verb = "would set"
-		}
-		fmt.Printf("%s %s = %s\n    %s\n", verb, kv.Key, kv.Value, kv.Why)
-		if *dryRun {
-			continue
-		}
 		if _, err := config.Set(base, kv.Key, kv.Value); err != nil {
 			return fail(err)
 		}
 	}
-	for _, note := range notes {
-		fmt.Printf("keep %s\n", note)
-	}
-	if len(plan) == 0 {
-		fmt.Println("config: nothing to set; every key init would choose is already set")
-	}
-	if r := env.settings.Learn.Runner; r != "" {
-		how := "learn.runner's default for the enabled harnesses"
-		if _, set := c.Get("learn.runner"); set {
-			how = "as configured"
-		}
-		fmt.Printf("runner: %s, %s; observe, propose, and apply call %s\n", r, how, cmp.Or(config.DefaultCLI(r), r))
-	}
-	if *dryRun {
-		initKiroPower(ctx, os.Stdout, env.settings, true)
-		return 0
+	if len(plan) > 0 {
+		fmt.Printf("config: set %d key(s) in %s\n", len(plan), tilde(filepath.Join(filepath.Dir(base), "config.d", config.SetFile), env.home))
 	}
 
 	// Reload: the plan above may have set keys.
@@ -147,11 +156,11 @@ func cmdInit(args []string) int {
 	}
 	// This machine runs the reduce, so claim it for the store; the first
 	// claim wins, and a re-run on the same host changes nothing.
-	if (s.Hooks.LearnEvery > 0 && !s.Recur.Covers(config.StepLearn)) || planned(plan, "recur.jobs.recall-learn.command") {
+	if claimsReduce(s, plan) {
 		if st, _, err := openStore(ctx, env); err != nil {
-			fmt.Printf("warning: couldn't record this host as the store's reducer: %v\n", err)
+			fmt.Printf("warning: couldn't record this host as the store's proposing machine: %v\n", err)
 		} else if err := claimReducer(ctx, st, s.Host); err != nil {
-			fmt.Printf("warning: couldn't record this host as the store's reducer: %v\n", err)
+			fmt.Printf("warning: couldn't record this host as the store's proposing machine: %v\n", err)
 		}
 	}
 	if bin := config.DefaultCLI(s.Learn.Runner); bin != "" {
@@ -165,19 +174,11 @@ func cmdInit(args []string) int {
 			fmt.Println(msg)
 		}
 	}
-	// Review stages edits in a git worktree, so every target has to sit in
-	// a checkout. Say which don't, and how to fix it; change nothing.
-	for _, target := range s.Learn.Targets {
-		if _, ok := review.RepoRoot(ctx, target); !ok {
-			fmt.Printf("warning: %s isn't in a git checkout, and review needs one; create it with: git init %s\n",
-				tilde(target, env.home), tilde(filepath.Dir(target), env.home))
-		}
-	}
-	power := initKiroPower(ctx, os.Stdout, s, false)
+	power := initKiroPower(ctx, os.Stdout, s)
 	if code := learnRulesSync(ctx, env); code != 0 {
 		return code
 	}
-	backfilled := initBackfill(ctx, env, initStdin, *backfill)
+	backfilled := initBackfill(ctx, env, in, *backfill)
 	hooks := s.Hooks.Map || s.Hooks.Archive || s.Hooks.LearnEvery > 0
 	fmt.Println("\nNext:")
 	switch {
@@ -196,7 +197,7 @@ func cmdInit(args []string) int {
 		fmt.Println("  1. Your scheduled jobs run the loop, so the session hook has nothing to do (recall recur list).")
 	}
 	if backfilled {
-		fmt.Printf("  2. The last %d days are mapped; the session hook maps each session from here on.\n", mapWindowDays)
+		fmt.Printf("  2. The last %d days are observed; the session hook observes each session from here on.\n", mapWindowDays)
 	} else {
 		fmt.Println("  2. See what a first pass over your sessions would cost, then run it:")
 		fmt.Printf("       recall observe --since %dd --dry-run\n", mapWindowDays)
@@ -209,11 +210,13 @@ func cmdInit(args []string) int {
 	return 0
 }
 
-// initEnv loads the config init works on, and initStdin is where the
-// backfill offer reads its answer; tests swap both.
+// initEnv loads the config init works on, initStdin is where init reads
+// its answers, and initTerminal says whether a person is there to give
+// them; tests swap all three.
 var (
-	initEnv             = loadArchiveEnv
-	initStdin io.Reader = os.Stdin
+	initEnv                = loadArchiveEnv
+	initStdin    io.Reader = os.Stdin
+	initTerminal           = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 )
 
 // kiroPowerCLI is the Kiro CLI initKiroPower installs through.
@@ -222,7 +225,7 @@ var kiroPowerCLI = config.DefaultCLI(config.HarnessKiro)
 // initKiroPower installs the skills built into the binary into Kiro as a
 // power when the kiro harness is on, and reports whether they are
 // installed. A missing or failing CLI is a warning: init never fails on it.
-func initKiroPower(ctx context.Context, w io.Writer, s *config.Settings, dryRun bool) bool {
+func initKiroPower(ctx context.Context, w io.Writer, s *config.Settings) bool {
 	if _, on := s.Harnesses[config.HarnessKiro]; !on {
 		return false
 	}
@@ -233,10 +236,6 @@ func initKiroPower(ctx context.Context, w io.Writer, s *config.Settings, dryRun 
 		return false
 	}
 	skills := strings.Join(names, " and ")
-	if dryRun {
-		fmt.Fprintf(w, "would install the %s skills into Kiro as a power (%s powers install)\n", skills, kiroPowerCLI)
-		return false
-	}
 	if _, err := exec.LookPath(kiroPowerCLI); err != nil {
 		fmt.Fprintf(w, "warning: %s isn't on PATH, so the %s skills aren't installed in Kiro; rerun recall init once it is\n", kiroPowerCLI, skills)
 		return false

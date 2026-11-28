@@ -155,7 +155,7 @@ func Fresh(c *Config, existing bool, host string, reducer func() (string, error)
 		if covered(StepMap) {
 			notes = append(notes, "hooks.map stays off: a recur job already runs `"+StepMap+"`")
 		} else {
-			plan = append(plan, KV{"hooks.map", "true", "observe each session from now on when it goes quiet, from the plugin's session-end hook, at a few cents of model use each; no cron"})
+			plan = append(plan, KV{"hooks.map", "true", "observe each session from now on when it goes quiet, from the plugin's session-end hook"})
 		}
 	}
 	if unset("hooks.archive") {
@@ -180,7 +180,7 @@ func Fresh(c *Config, existing bool, host string, reducer func() (string, error)
 			notes = append(notes, fmt.Sprintf("hooks.learn_every stays off: %s is this store's proposing machine (this machine is %s), "+
 				"and one proposing machine per store avoids duplicate proposals; if %s is gone, `recall learn reducer --take` moves the claim here", claim, host, claim))
 		default:
-			plan = append(plan, KV{"hooks.learn_every", "7", "propose changes once a week, from the same hook: one reduce and one apply model call"})
+			plan = append(plan, KV{"hooks.learn_every", "7", "propose changes once a week, from the same hook: one propose and one apply model call"})
 		}
 	}
 	return plan, notes
@@ -208,8 +208,8 @@ func (c *Config) hookRunsLoop() bool {
 // per loop step, under names a job the owner wrote is unlikely to use.
 var freshJobSteps = []struct{ name, schedule, step, command, why string }{
 	{"recall-archive", "0 12 * * 1", StepArchive, StepArchive, "keep a weekly archive of transcripts in the store, every Monday"},
-	{"recall-map", "0 */6 * * *", StepMap, StepMap + " --idle 6h", "observe sessions that have been quiet for six hours, every six hours, at a few cents of model use each"},
-	{"recall-learn", "0 13 * * 1", StepLearn, StepLearn, "propose changes once a week, every Monday after the archive: one reduce model call"},
+	{"recall-map", "0 */6 * * *", StepMap, StepMap + " --idle 6h", "observe sessions that have been quiet for six hours, every six hours"},
+	{"recall-learn", "0 13 * * 1", StepLearn, StepLearn, "propose changes once a week, every Monday after the archive: one propose and one apply model call"},
 }
 
 // freshJobs is Fresh for a machine with no usable session-end hook: the same three
@@ -268,4 +268,13 @@ func jobCommands(c *Config) []string {
 		}
 	}
 	return out
+}
+
+// With is c with plan's values set, in memory only.
+func (c *Config) With(plan []KV) *Config {
+	values := copyTree(c.values)
+	for _, kv := range plan {
+		setLeaf(values, strings.Split(kv.Key, "."), parseValue(kv.Value))
+	}
+	return &Config{Base: c.Base, values: values, origin: c.origin, tables: c.tables}
 }

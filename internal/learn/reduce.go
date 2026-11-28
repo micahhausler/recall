@@ -40,6 +40,9 @@ type Reducer struct {
 	// OwnerInstructions are the owner's extension text for the reduce
 	// (extensions.learn-reduce), appended to its input when set.
 	OwnerInstructions string
+	// Redact, when set (archive-chats.redact), redacts the observation text
+	// and quotes the input shows.
+	Redact bool
 	// Replay, when set (learn.replay), replays the moment that earned each
 	// add before it is proposed, and replays outgrown rules' moments
 	// without them; nil leaves replays off.
@@ -133,7 +136,7 @@ func (r *Reducer) BuildInput(window []SessionObservations) string {
 func (r *Reducer) CandidatesText(window []SessionObservations) string {
 	var b strings.Builder
 	open, used := r.clusters(window)
-	renderCandidates(&b, open, used, len(r.Readers) > 1)
+	renderCandidates(&b, open, used, len(r.Readers) > 1, r.Redact)
 	return b.String()
 }
 
@@ -228,7 +231,7 @@ func (r *Reducer) buildInput(open []Cluster, used int) string {
 	}
 
 	b.WriteString("\n# CANDIDATES\n\n")
-	renderCandidates(&b, open, used, len(r.Readers) > 1)
+	renderCandidates(&b, open, used, len(r.Readers) > 1, r.Redact)
 
 	retireDays := r.retireDays()
 	aging := r.Ledger.Age(r.Clock.Now(), retireDays)

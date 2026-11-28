@@ -20,7 +20,7 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
 - `internal/store`: the archive store interface, with `fs` and `s3` backends, an in-memory fake, and `Pending`, which keeps observe's `analysis/` writes on disk until `Upload`.
 - `internal/recur`: recurring jobs reconciled into cron (Linux) or LaunchAgents (macOS).
 - `internal/archive`: the weekly transcript archive.
-- `internal/redact`: the token-shape redaction the archive applies when `archive-chats.redact` is on.
+- `internal/redact`: the token-shape redaction `archive-chats.redact`, on by default, applies to weekly archives, stored observations, and the session and observation text every model call reads.
 - `internal/harness`: the `Harness` interface and what every adapter shares: week file selection and archive reading.
   Each coding agent's transcript format and native memory is a sub-package: `claude` and `kiro`, which also installs recall's Kiro power.
   `stored` reads recall's own normalized events, such as an import's stored sessions.

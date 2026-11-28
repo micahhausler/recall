@@ -1,0 +1,40 @@
+recall init on laptop-a
+
+Turns on:
+  - observe each session from now on when it goes quiet, from the plugin's session-end hook
+  - keep a weekly archive of transcripts in the store, from the same hook
+  - propose changes once a week, from the same hook: one propose and one apply model call
+  - this machine becomes the store's proposing machine; any other machine only uploads its sessions
+  - kept: learn.review = "pr" (the default, unchanged): proposals go up as pull requests; `recall config set learn.review '"branch"'` keeps them on a local branch instead
+  - runner: claude, learn.runner's default for the enabled harnesses; observe, propose, and apply call claude
+
+Leaves this machine:
+  - each session observed sends its full text, redacted, to the model through claude
+  - each proposal sends the stored observations and your context files to the model through claude
+  - archives and observations go to s3://chat-archive-123456789012-us-west-2-an/, with profile recall-run
+  - proposals go up as pull requests to each repo's remote
+
+Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
+  and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,
+  stored observations, and the session text sent to the model; a secret in any other shape gets
+  through. Turn it off: recall config set archive-chats.redact false
+
+Cost:
+  - now: 10 session(s) from the last 30 days to observe and 2 to judge against your rules: 12 observe call(s), about $0.25 (about 36k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time; init asks before it runs them
+  - per week: about 3 session(s) at your last 30 days' pace: 3 observe call(s), about $0.06 (about 9.0k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time
+  - per week, on this machine: one propose and one apply model call
+
+Context files:
+  - ~/.claude/CLAUDE.md: in the git checkout ~/.claude
+
+Writes:
+  - ~/.config/recall/config.d/90-set.local.toml: hooks.map, hooks.archive, hooks.learn_every
+  - s3://chat-archive-123456789012-us-west-2-an/learn/reducer: names this machine as the store's proposing machine
+  - ~/.local/state/recall/ledger.json: the rules in your context files
+  - if you observe now: observations in s3://chat-archive-123456789012-us-west-2-an/, and state in ~/.local/state/recall/
+  - if you observe now: ~/.claude/.git/: a review branch with the proposals
+
+Undo:
+  - rm ~/.config/recall/config.d/90-set.local.toml
+  - rm -r ~/.local/state/recall
+  - delete s3://chat-archive-123456789012-us-west-2-an/learn/reducer

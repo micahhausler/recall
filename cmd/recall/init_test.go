@@ -137,7 +137,7 @@ echo 'Installed power "recall"'
 func TestInitKiroPowerInstalls(t *testing.T) {
 	rec := fakeKiroCLI(t, recordingKiroCLI)
 	var out bytes.Buffer
-	if !initKiroPower(context.Background(), &out, kiroSettings(true), false) {
+	if !initKiroPower(context.Background(), &out, kiroSettings(true)) {
 		t.Fatalf("not installed: %s", out.String())
 	}
 	if want := `kiro power: Installed power "recall" (keep and recall-setup)`; strings.TrimSpace(out.String()) != want {
@@ -183,24 +183,10 @@ func TestInitKiroPowerInstalls(t *testing.T) {
 	}
 }
 
-func TestInitKiroPowerDryRun(t *testing.T) {
-	rec := fakeKiroCLI(t, recordingKiroCLI)
-	var out bytes.Buffer
-	if initKiroPower(context.Background(), &out, kiroSettings(true), true) {
-		t.Error("a dry run reported an install")
-	}
-	if !strings.HasPrefix(out.String(), "would install the keep and recall-setup skills into Kiro") {
-		t.Errorf("output = %q", out.String())
-	}
-	if _, err := os.Stat(filepath.Join(rec, "args")); !os.IsNotExist(err) {
-		t.Errorf("a dry run ran kiro-cli: %v", err)
-	}
-}
-
 func TestInitKiroPowerHarnessOff(t *testing.T) {
 	rec := fakeKiroCLI(t, recordingKiroCLI)
 	var out bytes.Buffer
-	if initKiroPower(context.Background(), &out, kiroSettings(false), false) || out.Len() != 0 {
+	if initKiroPower(context.Background(), &out, kiroSettings(false)) || out.Len() != 0 {
 		t.Errorf("harness off: installed or printed %q", out.String())
 	}
 	if _, err := os.Stat(filepath.Join(rec, "args")); !os.IsNotExist(err) {
@@ -212,7 +198,7 @@ func TestInitKiroPowerMissingCLI(t *testing.T) {
 	fakeKiroCLI(t, recordingKiroCLI)
 	kiroPowerCLI = "recall-test-no-such-kiro-cli"
 	var out bytes.Buffer
-	if initKiroPower(context.Background(), &out, kiroSettings(true), false) {
+	if initKiroPower(context.Background(), &out, kiroSettings(true)) {
 		t.Error("a missing CLI reported an install")
 	}
 	if !strings.HasPrefix(out.String(), "warning: recall-test-no-such-kiro-cli isn't on PATH") {
@@ -223,7 +209,7 @@ func TestInitKiroPowerMissingCLI(t *testing.T) {
 func TestInitKiroPowerFailingCLI(t *testing.T) {
 	fakeKiroCLI(t, "echo 'not logged in' >&2\nexit 3\n")
 	var out bytes.Buffer
-	if initKiroPower(context.Background(), &out, kiroSettings(true), false) {
+	if initKiroPower(context.Background(), &out, kiroSettings(true)) {
 		t.Error("a failing CLI reported an install")
 	}
 	for _, want := range []string{"warning: couldn't install the keep and recall-setup skills into Kiro", "exit status 3", "not logged in"} {

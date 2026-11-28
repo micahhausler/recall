@@ -819,6 +819,22 @@ type mapPass struct {
 // planMap lists the sessions a map over since would read, calling no model.
 func planMap(ctx context.Context, env *archiveEnv, runner model.Runner, since string, limit int, fromArchives bool,
 	idle time.Duration) (*mapPass, error) {
+	return planMapFrom(ctx, env, func() (store.Store, *store.Pending, *learn.Ledger, error) {
+		st, pending, err := openObserveStore(ctx, env)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		// The store's ledger first, so the rule ids this host shows the model
+		// are the reducer's, whichever host this is. A map only shows rules, so
+		// a failure folding other hosts' reviews degrades to a warning.
+		ledger, err := observeLedger(ctx, env, st, pending)
+		return st, pending, ledger, err
+	}, runner, since, limit, fromArchives, idle)
+}
+
+// planMapFrom is planMap with the store and ledger open supplies.
+func planMapFrom(ctx context.Context, env *archiveEnv, open func() (store.Store, *store.Pending, *learn.Ledger, error), runner model.Runner,
+	since string, limit int, fromArchives bool, idle time.Duration) (*mapPass, error) {
 	cutoffTime, err := parseSince(since, env.clk.Now())
 	if err != nil {
 		return nil, err
@@ -830,14 +846,7 @@ func planMap(ctx context.Context, env *archiveEnv, runner model.Runner, since st
 	cutoff := cutoffTime.UTC().Format("2006-01-02T15:04:05Z")
 	allWindow := cutoffTime.IsZero() // --since all
 	undatedSkipped := 0
-	st, pending, err := openObserveStore(ctx, env)
-	if err != nil {
-		return nil, err
-	}
-	// The store's ledger first, so the rule ids this host shows the model
-	// are the reducer's, whichever host this is. A map only shows rules, so
-	// a failure folding other hosts' reviews degrades to a warning.
-	ledger, err := observeLedger(ctx, env, st, pending)
+	st, pending, ledger, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -1066,7 +1075,7 @@ func mapEstimate(s *config.Settings, n, chars, contextChars int) string {
 	minutes := max((n+workers-1)/workers*mapCallSeconds/60, 1)
 	price, ok := config.Prices().Lookup(s.Learn.Runner, s.Learn.MapModel)
 	if !ok {
-		return fmt.Sprintf("%d map call(s), no price for model %s in prices.json; about %d minute(s) at %d at a time",
+		return fmt.Sprintf("%d observe call(s), no price for model %s in prices.json; about %d minute(s) at %d at a time",
 			n, s.Learn.MapModel, minutes, workers)
 	}
 	asOf := ""
@@ -1076,11 +1085,11 @@ func mapEstimate(s *config.Settings, n, chars, contextChars int) string {
 	perCall := contextChars + config.CLIPromptTokens(s.Learn.Runner)*config.CharsPerToken
 	cost, unit := price.Cost(n, chars+n*perCall)
 	if unit != "" {
-		return fmt.Sprintf("%d map call(s), about %.1f %s (%.1f %s each on %s%s) and %d minute(s) at %d at a time",
+		return fmt.Sprintf("%d observe call(s), about %.1f %s (%.1f %s each on %s%s) and %d minute(s) at %d at a time",
 			n, cost, unit, price.CreditsPerCall, unit, s.Learn.MapModel, asOf, minutes, workers)
 	}
 	tokens := (chars + n*perCall) / config.CharsPerToken
-	return fmt.Sprintf("%d map call(s), about $%.2f (about %s input tokens on %s at $%g in and $%g out per million%s) and %d minute(s) at %d at a time",
+	return fmt.Sprintf("%d observe call(s), about $%.2f (about %s input tokens on %s at $%g in and $%g out per million%s) and %d minute(s) at %d at a time",
 		n, cost, roundTokens(tokens), s.Learn.MapModel, price.InputUSDPerMTok, price.OutputUSDPerMTok, asOf, minutes, workers)
 }
 
@@ -1430,12 +1439,13 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 		Clock: env.clk, Out: os.Stdout,
 		Candidates:        candidates,
 		OwnerInstructions: extension.Read(env.settings.Extensions["learn-reduce"], os.Stderr),
+		Redact:            env.settings.Archive.Redact,
 	}
 	if runner != nil && env.settings.Learn.Replay {
 		// Replays run headless with no tools on the map model, the one that
 		// reads sessions, in the run's own directory under the state root.
 		r.Replay = &learn.Replayer{Runner: runner, Model: env.settings.Learn.MapModel, Effort: env.settings.Learn.MapEffort,
-			Load: sessionLoader(env), Out: os.Stderr}
+			Load: sessionLoader(env), Redact: env.settings.Archive.Redact, Out: os.Stderr}
 	}
 	return r, window, nil
 }

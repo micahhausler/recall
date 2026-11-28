@@ -40,8 +40,8 @@
 # store.s3.region = ""
 # The s3 store's bucket, required when store.kind is "s3". Default: unset.
 # store.s3.bucket = "chat-archive-123456789012-us-west-2-an"  # example
-# Replace secret-shaped tokens in each week's archive with [REDACTED:<kind>].
-# archive-chats.redact = false
+# Replace secret-shaped tokens in weekly archives, stored observations, and session text sent to the model with [REDACTED:<kind>]; docs/store.md says what it misses.
+# archive-chats.redact = true
 # Turn a harness off; claude is on unless off, and any other harness once its table exists.
 # harness.claude.enabled = false  # example
 # Where Claude Code keeps transcripts.

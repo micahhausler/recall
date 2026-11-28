@@ -60,7 +60,7 @@ The defaults below are a Claude Code machine's with no config file, whose host i
 | `store.s3.bucket` | unset |
 | `store.s3.endpoint` | unset |
 | `store.s3.retention_days` | `3650` |
-| `archive-chats.redact` | `false` |
+| `archive-chats.redact` | `true` |
 | `harness.<name>.source` | unset |
 | `harness.claude.source` | `"~/.claude/projects"` |
 | `harness.kiro.source` | `"~/.kiro/sessions"` |

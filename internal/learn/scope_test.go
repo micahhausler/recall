@@ -183,7 +183,7 @@ func TestCandidatesNameTheirRepos(t *testing.T) {
 	cl := &CandidateLedger{}
 	one, _ := Open(cl.Cluster(append(filler(), a), "2026-08-13", "2026-11-11"), nil)
 	var sb strings.Builder
-	renderCandidates(&sb, one, 0, false)
+	renderCandidates(&sb, one, 0, false, false)
 	if !strings.Contains(sb.String(), "; repo example.com/you/project)") {
 		t.Errorf("a one-repo candidate should name its repo:\n%s", sb.String())
 	}
@@ -191,13 +191,13 @@ func TestCandidatesNameTheirRepos(t *testing.T) {
 	unplaced := session("s3", "2026-11-04", zshB)
 	mixed, _ := Open(cl.Cluster(append(filler(), a, unplaced), "2026-08-13", "2026-11-11"), nil)
 	sb.Reset()
-	renderCandidates(&sb, mixed, 0, false)
+	renderCandidates(&sb, mixed, 0, false, false)
 	if !strings.Contains(sb.String(), "; 1 of them in repo example.com/you/project, the rest in no known repo)") {
 		t.Errorf("a partly placed candidate claims too much:\n%s", sb.String())
 	}
 	both, _ := Open(cl.Cluster(append(filler(), a, b), "2026-08-13", "2026-11-11"), nil)
 	sb.Reset()
-	renderCandidates(&sb, both, 0, false)
+	renderCandidates(&sb, both, 0, false, false)
 	for _, want := range []string{"; 2 repos)", "session s2 in ~/src/other:", "session s1 in example.com/you/project:"} {
 		if !strings.Contains(sb.String(), want) {
 			t.Errorf("a candidate across repos misses %q:\n%s", want, sb.String())

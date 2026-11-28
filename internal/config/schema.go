@@ -449,8 +449,8 @@ type S3Settings struct {
 }
 
 type ArchiveSettings struct {
-	// Redact replaces secret-shaped tokens in a week's text files as its
-	// tarball is built.
+	// Redact replaces secret-shaped tokens in weekly archives, stored
+	// observations, and the session and observation text model calls read.
 	Redact bool
 }
 
@@ -499,6 +499,7 @@ func (c *Config) Settings(home, hostname string) (*Settings, error) {
 			Path: filepath.Join(home, "recall-store"),
 			S3:   S3Settings{RetentionDays: 3650},
 		},
+		Archive:   ArchiveSettings{Redact: true},
 		Harnesses: map[string]HarnessSettings{},
 		Keep:      KeepSettings{Bin: filepath.Join(home, "bin")},
 		Recur:     RecurSettings{Jobs: map[string]Job{}},
