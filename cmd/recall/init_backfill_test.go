@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/model"
+	"github.com/micahhausler/recall/internal/prompt"
 )
 
 // initRunner stands in for the harness CLI during init: the map observes
@@ -79,10 +82,15 @@ func (r *initRunner) Run(ctx context.Context, _ model.Call, input string) (strin
 }
 
 // initHome is a fresh machine: a temp home with a ~/.claude checkout whose
-// CLAUDE.md holds rules, and claude sessions from the last few days.
+// CLAUDE.md holds rules, and claude sessions from the last few days. Its
+// crontab and gh are fakes on PATH, and its terminal a fake raw mode.
 type initHome struct {
 	home   string
 	runner *initRunner
+	raw    *prompt.FakeRaw
+	// tab is the fake crontab's file; gh and kiro are the fake gh's and
+	// kiro-cli's scripts, and tmp the test's temp root.
+	tab, gh, kiro, tmp string
 }
 
 func newInitHome(t *testing.T, sessions map[string]string) *initHome {
@@ -109,24 +117,21 @@ func newInitHome(t *testing.T, sessions map[string]string) *initHome {
 	gitIn(t, dot, "init", "-q")
 	gitIn(t, dot, "add", "-A")
 	gitIn(t, dot, "commit", "-q", "-m", "seed")
-	now := time.Now()
 	day := 0
 	for id, prompt := range sessions {
 		day++
-		when := now.Add(-time.Duration(day) * 24 * time.Hour)
-		ts := when.UTC().Format(time.RFC3339)
-		lines := fmt.Sprintf(`{"type":"user","timestamp":%q,"cwd":%q,"entrypoint":"cli","message":{"role":"user","content":%q}}
-{"type":"assistant","timestamp":%q,"message":{"model":"claude-sonnet-4-5","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}}
-`, ts, filepath.Join(home, "w"), prompt, ts)
-		path := filepath.Join(dot, "projects", "p", id+".jsonl")
-		if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(path, when, when); err != nil {
-			t.Fatal(err)
-		}
+		writeInitSession(t, home, id, prompt, filepath.Join(home, "w"), time.Duration(day)*24*time.Hour)
 	}
-	h := &initHome{home: home, runner: &initRunner{}}
+	h := &initHome{home: home, runner: &initRunner{}, raw: &prompt.FakeRaw{}}
+	h.tab = fakeStatusCrontab(t)
+	h.gh = filepath.Join(filepath.Dir(h.tab), "gh")
+	h.setGH(t, false)
+	// A fake kiro-cli beside the fake gh, so no init test runs a real one.
+	h.kiro = filepath.Join(filepath.Dir(h.tab), "kiro-cli")
+	if err := os.WriteFile(h.kiro, []byte("#!/bin/sh\nREC="+filepath.Dir(h.tab)+"\n"+recordingKiroCLI), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.tmp = filepath.Dir(filepath.Dir(h.tab))
 	editor := &model.FakeEditor{Apply: func(input string, dirs []string) (string, error) {
 		var out []string
 		for _, line := range strings.Split(input, "\n") {
@@ -144,9 +149,12 @@ func newInitHome(t *testing.T, sessions map[string]string) *initHome {
 		}
 		return strings.Join(out, "\n"), nil
 	}}
-	oldEnv, oldIn, oldTerm := initEnv, initStdin, initTerminal
-	t.Cleanup(func() { initEnv, initStdin, initTerminal = oldEnv, oldIn, oldTerm })
+	oldEnv, oldIn, oldTerm, oldRaw, oldSched, oldGH, oldKiro, oldGOOS := initEnv, initStdin, initTerminal, initRaw, initScheduler, initGH, kiroPowerCLI, initGOOS
+	t.Cleanup(func() {
+		initEnv, initStdin, initTerminal, initRaw, initScheduler, initGH, kiroPowerCLI, initGOOS = oldEnv, oldIn, oldTerm, oldRaw, oldSched, oldGH, oldKiro, oldGOOS
+	})
 	initTerminal = func() bool { return false }
+	initRaw, initScheduler, initGH, kiroPowerCLI, initGOOS = h.raw.Raw, "cron", "gh", "kiro-cli", "linux"
 	initEnv = func() (*archiveEnv, error) {
 		env, err := loadArchiveEnv()
 		if err != nil {
@@ -162,27 +170,111 @@ func newInitHome(t *testing.T, sessions map[string]string) *initHome {
 	return h
 }
 
-// runInit runs recall init with answer on its input and returns what it
-// printed.
-func (h *initHome) runInit(t *testing.T, answer string, args ...string) string {
+// setGH makes the fake gh's auth status pass or fail.
+func (h *initHome) setGH(t *testing.T, signedIn bool) {
 	t.Helper()
-	initStdin = strings.NewReader(answer)
-	out, err := os.CreateTemp(t.TempDir(), "out")
-	if err != nil {
+	code := "1"
+	if signedIn {
+		code = "0"
+	}
+	if err := os.WriteFile(h.gh, []byte("#!/bin/sh\nexit "+code+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	stdout := os.Stdout
-	os.Stdout = out
-	code := cmdInit(args)
-	os.Stdout = stdout
-	data, err := os.ReadFile(out.Name())
-	if err != nil {
+}
+
+// writeInitSession writes a claude session that ran in cwd, ago in the past.
+func writeInitSession(t *testing.T, home, id, prompt, cwd string, ago time.Duration) {
+	t.Helper()
+	when := time.Now().Add(-ago)
+	ts := when.UTC().Format(time.RFC3339)
+	lines := fmt.Sprintf(`{"type":"user","timestamp":%q,"cwd":%q,"entrypoint":"cli","message":{"role":"user","content":%q}}
+{"type":"assistant","timestamp":%q,"message":{"model":"claude-sonnet-4-5","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}}
+`, ts, cwd, prompt, ts)
+	path := filepath.Join(home, ".claude", "projects", "p", id+".jsonl")
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chtimes(path, when, when); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Keys for init's questions: Enter takes a default.
+const (
+	enter = "\r"
+	// freshDefaults answers every question on a fresh machine with no
+	// repos: proposes, branch, timer, 30 days, now, and confirms.
+	freshDefaults = enter + enter + enter + enter + enter + enter
+)
+
+// runInit runs recall init on a terminal with keys typed, and returns
+// what it printed; it fails the test on a nonzero exit.
+func (h *initHome) runInit(t *testing.T, keys string, args ...string) string {
+	t.Helper()
+	code, out, errText := h.runInitCode(t, true, keys, args...)
 	if code != 0 {
-		t.Fatalf("recall init exited %d:\n%s", code, data)
+		t.Fatalf("recall init exited %d:\n%s%s", code, out, errText)
 	}
-	return string(data)
+	return out
+}
+
+// dryRun runs recall init --dry-run with no terminal.
+func (h *initHome) dryRun(t *testing.T, args ...string) string {
+	t.Helper()
+	code, out, errText := h.runInitCode(t, false, "", append([]string{"--dry-run"}, args...)...)
+	if code != 0 {
+		t.Fatalf("recall init --dry-run exited %d:\n%s%s", code, out, errText)
+	}
+	return out
+}
+
+func (h *initHome) runInitCode(t *testing.T, terminal bool, keys string, args ...string) (code int, out, errText string) {
+	t.Helper()
+	h.checkKiroCLI(t)
+	initStdin = strings.NewReader(keys)
+	initTerminal = func() bool { return terminal }
+	dir := t.TempDir()
+	o, err := os.Create(filepath.Join(dir, "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := os.Create(filepath.Join(dir, "err"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = o, e
+	code = cmdInit(args)
+	os.Stdout, os.Stderr = stdout, stderr
+	o.Close()
+	e.Close()
+	data, _ := os.ReadFile(o.Name())
+	errData, _ := os.ReadFile(e.Name())
+	if in, restored := h.raw.Counts(); in != restored {
+		t.Errorf("raw mode entered %d times, restored %d", in, restored)
+	}
+	return code, strings.ReplaceAll(string(data), "\r\n", "\n"), string(errData)
+}
+
+// checkKiroCLI fails the test when init's kiro-cli would resolve outside
+// the test's temp dirs.
+func (h *initHome) checkKiroCLI(t *testing.T) {
+	t.Helper()
+	p, err := exec.LookPath(kiroPowerCLI)
+	if err != nil {
+		return
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(h.tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(real, root+string(filepath.Separator)) {
+		t.Fatalf("init would run %s, outside the test's temp dir %s", real, root)
+	}
 }
 
 // vetSessions has five sessions with the same correction and one without,
@@ -196,30 +288,29 @@ var vetSessions = map[string]string{
 	"sess-d": "an unrelated question about the weather",
 }
 
-// A fresh init offers the backfill with its cost, and on a yes maps the
-// last 30 days, then on the reducer runs the reduce and apply, with no
-// other command typed.
+// A fresh init, every answer its default, observes the last 30 days,
+// reports, and on the proposing machine proposes, with no other command.
 func TestInitBackfillMapsAndReduces(t *testing.T) {
 	h := newInitHome(t, vetSessions)
-	out := h.runInit(t, "y\n")
+	out := h.runInit(t, freshDefaults)
 	t.Log(out)
 	for _, want := range []string{
-		"backfill: 6 session(s) from the last 30 days are unobserved; observing them is 6 observe call(s), about $0.14 (about 23k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27)",
-		"this machine is the store's proposing machine",
-		"Observe them now? [Y/n]",
+		"See results now?",
+		"  2. the last 30 days: 6 observe call(s), about $0.13",
+		"Send proposals now, or at the next sync?",
+		"Good to go? [Y/n] ",
+		"backfill: observing 6 session(s) from the last 30 days",
 		"/6] observed claude/",
 		"observe: 6 observed",
 		"proposals: ",
 		"apply: 1 change(s) for review",
 		"backfill: done in",
-		"2. The last 30 days are observed",
 		"backfill: halfway there.",
 		"What recall noticed in 6 session(s) since ",
 		"  correction, in 5 sessions, ",
 		"    Run go vet before saying a change is done.",
 		`    you said: "run go vet before you say it's done"`,
-		`proposed 20`,
-		`as "Run go vet before done", waiting for review`,
+		"apply add: Run go vet before done",
 		"recall report shows this again any time.",
 		"Your rules, by what the same sessions show (3):",
 		"  broken (1):\n    r-0001 ~/.claude/CLAUDE.md: Ask before any force push.\n      broken in 1, followed in 0, of 1 relevant session(s)\n",
@@ -230,84 +321,117 @@ func TestInitBackfillMapsAndReduces(t *testing.T) {
 			t.Errorf("init output misses %q:\n%s", want, out)
 		}
 	}
+	// The report comes before the proposals.
+	if r, p := strings.Index(out, "recall report shows this again"), strings.Index(out, "proposals: "); r < 0 || p < r {
+		t.Errorf("report at %d, proposals at %d; want the report first", r, p)
+	}
 	if strings.Contains(out, "recall observe --since 30d --dry-run") {
-		t.Errorf("init still printed the map commands after the backfill:\n%s", out)
+		t.Errorf("init still printed the observe commands after the backfill:\n%s", out)
 	}
 	if h.runner.maps != 6 {
 		t.Errorf("map calls = %d, want 6", h.runner.maps)
 	}
-	// The reduce ran here, so the hook's next reduce is a period away.
 	if _, err := os.Stat(filepath.Join(h.home, ".local", "state", "recall", "hook-learn.stamp")); err != nil {
 		t.Errorf("learn stamp: %v", err)
 	}
 
-	// Running init again finds nothing left to map and asks nothing.
-	again := h.runInit(t, "")
-	if !strings.Contains(again, "backfill: no session from the last 30 days needs observing") || strings.Contains(again, "Observe them now?") {
+	// Again: the set keys' questions are skipped, and nothing is left to observe.
+	again := h.runInit(t, enter+enter+enter)
+	for _, skipped := range []string{"Will this machine", "How do you want", "Run automatically?"} {
+		if strings.Contains(again, skipped) {
+			t.Errorf("second init asked %q:\n%s", skipped, again)
+		}
+	}
+	if !strings.Contains(again, "backfill: no session from the last 30 days needs observing") {
 		t.Errorf("second init:\n%s", again)
 	}
 }
 
-// Declining, or having no input to read, leaves init as it was: nothing
-// mapped, and the map commands printed for later.
+// No to question 5 observes nothing and prints the commands for later.
 func TestInitBackfillDeclined(t *testing.T) {
-	for name, answer := range map[string]string{"no": "n\n", "no input": ""} {
-		t.Run(name, func(t *testing.T) {
-			h := newInitHome(t, vetSessions)
-			out := h.runInit(t, answer)
-			if !strings.Contains(out, "Observe them now?") || !strings.Contains(out, "backfill: skipped") {
-				t.Errorf("no offer or no skip:\n%s", out)
-			}
-			if h.runner.maps+h.runner.other != 0 {
-				t.Errorf("a declined backfill called the model %d time(s)", h.runner.maps+h.runner.other)
-			}
-			if !strings.Contains(out, "recall observe --since 30d && recall propose") {
-				t.Errorf("declined init dropped the map commands:\n%s", out)
-			}
-		})
+	h := newInitHome(t, vetSessions)
+	out := h.runInit(t, enter+enter+enter+"5"+enter+enter)
+	if strings.Contains(out, "Send proposals now") {
+		t.Errorf("asked the follow-up after a no:\n%s", out)
+	}
+	if h.runner.maps+h.runner.other != 0 {
+		t.Errorf("a declined backfill called the model %d time(s)", h.runner.maps+h.runner.other)
+	}
+	if !strings.Contains(out, "recall observe --since 30d && recall propose") {
+		t.Errorf("declined init dropped the observe commands:\n%s", out)
 	}
 }
 
-// --backfill no skips the offer outright, for a scripted install, and
-// --backfill yes maps without asking.
-func TestInitBackfillFlag(t *testing.T) {
+// The window question 5 picks is the one observed.
+func TestInitBackfillWindow(t *testing.T) {
 	h := newInitHome(t, vetSessions)
-	out := h.runInit(t, "y\n", "--backfill", "no")
-	if strings.Contains(out, "backfill:") || h.runner.maps != 0 {
-		t.Errorf("--backfill no offered or mapped (%d calls):\n%s", h.runner.maps, out)
+	writeInitSession(t, h.home, "sess-old", "run go vet before you say it's done", filepath.Join(h.home, "w"), 20*24*time.Hour)
+	out := h.runInit(t, enter+enter+enter+"1"+enter+"2"+enter+enter)
+	if !strings.Contains(out, "backfill: observing 6 session(s) from the last 7 days") || h.runner.maps != 6 {
+		t.Errorf("7 days observed %d:\n%s", h.runner.maps, out)
+	}
+	h = newInitHome(t, vetSessions)
+	writeInitSession(t, h.home, "sess-old", "run go vet before you say it's done", filepath.Join(h.home, "w"), 20*24*time.Hour)
+	h.runInit(t, enter+enter+enter+"4"+enter+"2"+enter+enter)
+	if h.runner.maps != 7 {
+		t.Errorf("every session observed %d, want 7", h.runner.maps)
+	}
+}
+
+// "At the next sync" stops after the report and writes no stamp, so the
+// first sync proposes; after "now", a sync an hour later doesn't.
+func TestInitProposalsNowOrNextSync(t *testing.T) {
+	stamp := func(h *initHome) bool {
+		_, err := os.Stat(filepath.Join(h.home, ".local", "state", "recall", "hook-learn.stamp"))
+		return err == nil
+	}
+	sync := func(t *testing.T, h *initHome) string {
+		env, err := initEnv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.clk = &clock.Fake{T: time.Now().Add(time.Hour)}
+		var res string
+		out := captureStdout(t, func() { res, _ = proposeStep(context.Background(), env, h.runner, false) })
+		return res + ": " + out
+	}
+
+	h := newInitHome(t, vetSessions)
+	out := h.runInit(t, enter+enter+enter+enter+"2"+enter+enter)
+	if h.runner.maps != 6 || h.runner.other != 0 || strings.Contains(out, "proposals: ") || stamp(h) {
+		t.Errorf("next sync: %d maps, %d other, stamp %v:\n%s", h.runner.maps, h.runner.other, stamp(h), out)
+	}
+	if got := sync(t, h); !strings.HasPrefix(got, resultOK) || h.runner.other == 0 {
+		t.Errorf("the sync after a next-sync init: %s", got)
 	}
 
 	h = newInitHome(t, vetSessions)
-	out = h.runInit(t, "", "--backfill", "yes")
-	if strings.Contains(out, "Observe them now?") || h.runner.maps != 6 {
-		t.Errorf("--backfill yes asked or didn't map (%d calls):\n%s", h.runner.maps, out)
+	h.runInit(t, freshDefaults)
+	if !stamp(h) {
+		t.Fatal("no stamp after proposing now")
 	}
-
-	if code := cmdInit([]string{"--backfill", "maybe"}); code != 2 {
-		t.Errorf("--backfill maybe exited %d, want 2", code)
+	other := h.runner.other
+	if got := sync(t, h); !strings.HasPrefix(got, resultNotDue) || h.runner.other != other {
+		t.Errorf("the sync an hour after a now init: %s", got)
 	}
 }
 
-// A machine whose store another host reduces for maps its own sessions
-// and leaves the reduce to that host.
+// A machine whose store another host proposes for observes its own
+// sessions, is never asked the follow-up, and never proposes.
 func TestInitBackfillMapsOnlyOffTheReducer(t *testing.T) {
 	h := newInitHome(t, vetSessions)
-	store := filepath.Join(h.home, "recall-store")
-	if err := os.MkdirAll(filepath.Join(store, "learn"), 0o755); err != nil {
-		t.Fatal(err)
+	claimStore(t, h.home, "laptop-b")
+	out := h.runInit(t, enter+enter+enter+enter)
+	for _, bad := range []string{"How do you want", "Send proposals now", "proposals: "} {
+		if strings.Contains(out, bad) {
+			t.Errorf("a machine under laptop-b's claim printed %q:\n%s", bad, out)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(store, "learn", "reducer"), []byte("laptop-b\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := h.runInit(t, "y\n")
-	if !strings.Contains(out, "another machine proposes for this store, so this one observes only") {
-		t.Errorf("no maps-only note:\n%s", out)
+	if !strings.Contains(out, "laptop-b is this store's proposing machine") {
+		t.Errorf("no claim line:\n%s", out)
 	}
 	if h.runner.maps != 6 || h.runner.other != 0 {
 		t.Errorf("map calls %d, other calls %d; want 6 and 0", h.runner.maps, h.runner.other)
-	}
-	if strings.Contains(out, "proposals: ") {
-		t.Errorf("a non-reducer reduced:\n%s", out)
 	}
 }
 
@@ -340,7 +464,7 @@ func TestMapEstimate(t *testing.T) {
 // Init's plan names the runner the loop will call, set or not.
 func TestInitNamesRunner(t *testing.T) {
 	h := newInitHome(t, nil)
-	out := h.runInit(t, "", "--dry-run")
+	out := h.dryRun(t)
 	if !strings.Contains(out, "runner: claude, learn.runner's default for the enabled harnesses; observe, propose, and apply call claude\n") {
 		t.Errorf("no default runner line:\n%s", out)
 	}
@@ -354,7 +478,7 @@ func TestInitNamesRunner(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[harness.kiro]\n[learn]\nrunner = \"kiro\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out := h.runInit(t, "", "--dry-run"); !strings.Contains(out, "runner: kiro, as configured; observe, propose, and apply call kiro-cli\n") {
+	if out := h.dryRun(t); !strings.Contains(out, "runner: kiro, as configured; observe, propose, and apply call kiro-cli\n") {
 		t.Errorf("no configured runner line:\n%s", out)
 	}
 }

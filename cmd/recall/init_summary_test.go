@@ -77,7 +77,7 @@ func writeConfig(t *testing.T, home, text string) {
 func TestInitSummaryFreshFS(t *testing.T) {
 	h := newInitHome(t, vetSessions)
 	before := snapshot(t, h.home)
-	out := h.runInit(t, "", "--dry-run")
+	out := h.dryRun(t)
 	checkGolden(t, "init-summary-fresh-fs.golden", out)
 	if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
 		t.Errorf("--dry-run wrote %v", got)
@@ -98,7 +98,7 @@ func TestInitSummaryJoinsClaimedStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := snapshot(t, h.home)
-	out := h.runInit(t, "", "--dry-run")
+	out := h.dryRun(t)
 	checkGolden(t, "init-summary-join.golden", out)
 	if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
 		t.Errorf("--dry-run wrote %v", got)
@@ -111,7 +111,7 @@ func TestInitSummaryKiroOnly(t *testing.T) {
 	rec := fakeKiroCLI(t, recordingKiroCLI)
 	writeConfig(t, h.home, "[harness.claude]\nenabled = false\n\n[harness.kiro]\n")
 	before := snapshot(t, h.home)
-	out := h.runInit(t, "", "--dry-run")
+	out := h.dryRun(t)
 	checkGolden(t, "init-summary-kiro.golden", out)
 	if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
 		t.Errorf("--dry-run wrote %v", got)
@@ -147,53 +147,68 @@ func TestWriteInitSummaryTouchesNothing(t *testing.T) {
 // On a terminal, init asks once; n writes nothing and y writes.
 func TestInitConfirms(t *testing.T) {
 	h := newInitHome(t, vetSessions)
-	initTerminal = func() bool { return true }
 	before := snapshot(t, h.home)
-	out := h.runInit(t, "n\n", "--backfill", "no")
+	answers := enter + enter + enter + "5" + enter
+	out := h.runInit(t, answers+"n"+enter)
 	if !strings.Contains(out, "Good to go? [Y/n] ") || !strings.Contains(out, "init: nothing changed") {
 		t.Errorf("no confirmation, or no refusal:\n%s", out)
 	}
 	if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
 		t.Errorf("an answer of n wrote %v", got)
 	}
-
-	if out = h.runInit(t, "", "--backfill", "no"); !strings.Contains(out, "init: nothing changed") {
-		t.Errorf("end of input went ahead:\n%s", out)
+	if code, out, _ := h.runInitCode(t, true, answers); code != 1 || !strings.Contains(out, "init: no answer; nothing changed") {
+		t.Errorf("end of input exited %d:\n%s", code, out)
 	}
 	if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
 		t.Errorf("end of input wrote %v", got)
 	}
-
-	out = h.runInit(t, "y\n", "--backfill", "no")
+	out = h.runInit(t, answers+"y"+enter)
 	if _, err := os.Stat(filepath.Join(h.home, ".config", "recall", "config.d", config.SetFile)); err != nil {
 		t.Errorf("an answer of y wrote no config: %v\n%s", err, out)
 	}
 }
 
-// Without a terminal init asks nothing and writes, as before.
-func TestInitWithoutTerminalProceeds(t *testing.T) {
+// Ctrl-C at a question restores the terminal and changes nothing.
+func TestInitInterrupted(t *testing.T) {
 	h := newInitHome(t, vetSessions)
-	out := h.runInit(t, "", "--backfill", "no")
-	if strings.Contains(out, "Good to go?") {
-		t.Errorf("asked with no terminal:\n%s", out)
+	before := snapshot(t, h.home)
+	code, out, _ := h.runInitCode(t, true, enter+"\x03")
+	if code != 130 || !strings.Contains(out, "init: interrupted; nothing changed") {
+		t.Errorf("Ctrl-C exited %d:\n%s", code, out)
 	}
-	if _, err := os.Stat(filepath.Join(h.home, ".config", "recall", "config.d", config.SetFile)); err != nil {
-		t.Errorf("no config written: %v", err)
+	if in, restored := h.raw.Counts(); in != 2 || restored != 2 {
+		t.Errorf("raw mode entered %d, restored %d; want 2 each", in, restored)
+	}
+	if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
+		t.Errorf("Ctrl-C wrote %v", got)
+	}
+}
+
+// With no terminal plain init says to run it in one, and writes nothing.
+func TestInitNeedsATerminal(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	before := snapshot(t, h.home)
+	code, out, errText := h.runInitCode(t, false, "")
+	if code == 0 || !strings.Contains(errText, "run `recall init` in a terminal") || strings.Contains(out, "Good to go?") {
+		t.Errorf("no terminal exited %d:\n%s%s", code, out, errText)
+	}
+	if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
+		t.Errorf("no terminal wrote %v", got)
 	}
 }
 
 // Every path a real init writes is one the summary's Writes section names,
 // or under a directory it names, and every path named is written.
 func TestInitSummaryNamesEveryFile(t *testing.T) {
-	for _, mode := range []string{backfillYes, backfillNo} {
-		t.Run(mode, func(t *testing.T) {
+	for name, keys := range map[string]string{"now": freshDefaults, "not now": enter + enter + enter + "5" + enter + enter} {
+		t.Run(name, func(t *testing.T) {
 			h := newInitHome(t, vetSessions)
 			before := snapshot(t, h.home)
-			out := h.runInit(t, "", "--backfill", mode)
+			out := h.runInit(t, keys)
 			named := writesNamed(t, out)
 			written := changed(before, snapshot(t, h.home))
-			if (mode == backfillYes) != (h.runner.maps > 0) {
-				t.Fatalf("--backfill %s made %d observe call(s)", mode, h.runner.maps)
+			if (name == "now") != (h.runner.maps > 0) {
+				t.Fatalf("%s made %d observe call(s)", name, h.runner.maps)
 			}
 			t.Logf("init wrote %d path(s); the summary names %v", len(written), named)
 			covers := func(n, rel string) bool {
@@ -225,6 +240,9 @@ func TestInitSummaryNamesEveryFile(t *testing.T) {
 					t.Errorf("the summary names %s, which init didn't write", n)
 				}
 			}
+			if !strings.Contains(out, "your crontab: adds the line for the timer") {
+				t.Errorf("the summary doesn't name the crontab:\n%s", out)
+			}
 		})
 	}
 }
@@ -253,7 +271,7 @@ func TestInitSummaryForeignClaimWithLearnEvery(t *testing.T) {
 	h := newInitHome(t, vetSessions)
 	claimStore(t, h.home, "laptop-b")
 	writeConfig(t, h.home, "[hooks]\nlearn_every = 7\n")
-	out := h.runInit(t, "", "--dry-run")
+	out := h.dryRun(t)
 	checkGolden(t, "init-summary-foreign-claim.golden", out)
 	for _, bad := range []string{"becomes the store's proposing machine", "review branch", "propose and one apply", "reducer: names"} {
 		if strings.Contains(out, bad) {
@@ -263,7 +281,7 @@ func TestInitSummaryForeignClaimWithLearnEvery(t *testing.T) {
 	if !strings.Contains(out, "laptop-b is this store's proposing machine") {
 		t.Errorf("summary doesn't name laptop-b:\n%s", out)
 	}
-	out = h.runInit(t, "", "--backfill", "yes")
+	out = h.runInit(t, enter+enter+enter+enter)
 	if h.runner.other != 0 || strings.Contains(out, "proposals: ") {
 		t.Errorf("a machine under laptop-b's claim proposed:\n%s", out)
 	}
@@ -287,15 +305,17 @@ func claimStore(t *testing.T, home, host string) {
 func TestInitSummaryS3(t *testing.T) {
 	home := t.TempDir()
 	c := loadText(t, "[store]\nkind = \"s3\"\n[store.s3]\nbucket = \"chat-archive-123456789012-us-west-2-an\"\nprofile = \"recall-run\"\n")
-	plan, notes := config.Fresh(c, true, "laptop-a", func() (string, error) { return "", nil }, "")
+	a := config.DefaultAnswers()
+	a.Store, a.Review = "", "pr"
+	plan, notes := config.Fresh(c, a, "")
 	s, err := c.With(plan).Settings(home, "laptop-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := &initSummary{home: home, s: s, plan: plan, notes: notes, backfill: backfillAsk,
-		setFile: filepath.Join(home, ".config", "recall", "config.d", config.SetFile), newClaim: true, proposes: true,
+	sum := &initSummary{home: home, s: s, plan: plan, notes: notes, window: "30d", sched: []schedChange{{"add", config.SyncJob}}, scheduler: "cron",
+		setFile: filepath.Join(home, ".config", "recall", "config.d", config.SetFile), newClaim: true, proposes: true, storeLater: true,
 		contexts: []initContext{{path: filepath.Join(home, ".claude", "CLAUDE.md"), root: filepath.Join(home, ".claude")}},
-		sessions: sessionEstimate{owned: 12, observe: 10, judge: 2}}
+		sessions: sessionEstimate{observe: 10, judge: 2}, pace: sessionEstimate{owned: 12, observe: 10, judge: 2}}
 	var b bytes.Buffer
 	writeInitSummary(&b, sum)
 	checkGolden(t, "init-summary-s3.golden", b.String())
@@ -324,7 +344,7 @@ func loadText(t *testing.T, text string) *config.Config {
 func TestInitSummaryRedactionOff(t *testing.T) {
 	h := newInitHome(t, vetSessions)
 	writeConfig(t, h.home, "[archive-chats]\nredact = false\n")
-	out := h.runInit(t, "", "--dry-run")
+	out := h.dryRun(t)
 	if !strings.Contains(out, "Redaction: off (archive-chats.redact = false)") || strings.Contains(out, "Redaction: on") {
 		t.Errorf("redaction off:\n%s", out)
 	}

@@ -55,7 +55,7 @@ func TestRemovedRecurPrefixPrintsCleanup(t *testing.T) {
 		t.Errorf("warnings = %v, want the cleanup for my.jobs", ws)
 	}
 	for goos, want := range map[string]string{
-		"linux":  `crontab -l | sed '/^# BEGIN recall-recur my\.jobs /,/^# END recall-recur my\.jobs$/d' | crontab -`,
+		"linux":  `crontab -l > ~/crontab.bak && sed '/^# BEGIN recall-recur my\.jobs /,/^# END recall-recur my\.jobs$/d' ~/crontab.bak > ~/crontab.new && crontab ~/crontab.new`,
 		"darwin": `for f in ~/Library/LaunchAgents/my.jobs.*.plist; do launchctl bootout gui/$(id -u) "$f"; rm "$f"; done`,
 	} {
 		got := recurPrefixCleanup("my.jobs", goos)

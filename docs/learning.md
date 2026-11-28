@@ -197,11 +197,16 @@ A proposal the owner closes is a judgment, and the loop keeps it.
 - **A rejection sticks.** A rejected proposal can come back only reworded and on evidence from later sessions.
 - **A slow review never gets a duplicate.** Apply holds back a proposal that matches a pending review.
 
-## Session hooks: the default way to run the loop
+## A timer, weekly by default, runs the loop, and session hooks are optional
 
-The plugin carries two harness hooks, on session start and session end, so a machine needs no cron job.
-Session end does nothing until `recall init` turns its steps on under `[hooks]`, and session start prints nothing for a repo with no notes.
-`recall recur` installs scheduled jobs in place of the session-end work.
+`recall init` installs one timer, weekly by default, that runs `recall sync`, which is how a machine runs the loop by default.
+Weekly, Monday at noon, is the default schedule, not a requirement: `recall init --advanced` asks for any five-field cron schedule, and `--reconfigure` keeps a schedule already set.
+`recall config set recur.jobs.recall-sync.schedule '<cron>'` changes it later, and `recall config doctor` then reinstalls the timer; `recall recur sync` does too.
+On macOS, init refuses a schedule that expands to more than 500 launchd calendar intervals, which launchd can't install.
+Each step of a sync runs only when it is due, so a timer that fires more often than weekly never archives a week twice or proposes more than once a week, though the imports run on every firing.
+The plugin also carries two harness hooks, on session start and session end.
+Session start prints the notes for the session's repo, and nothing for a repo with no notes.
+Session end does nothing until `[hooks]` turns a step on, and `recall init` turns none on.
 
 `recall sync` is the scheduled form of the same steps ([commands.md](commands.md)): one command a weekly timer runs on every machine.
 Every machine archives, observes, and uploads its observations; only the proposing machine runs the imports and proposes; each step runs only when it is due.
@@ -213,9 +218,23 @@ Sync proposes once a week whatever `hooks.learn_every` says; that key paces only
 - **Session end returns at once.** It starts a detached worker that archives at most once a day, maps sessions quiet for six hours, and runs the reduce and apply every `hooks.learn_every` days.
 - **A failing step waits a day,** so a reduce that keeps failing can't become a paid model call per session.
 - **No recursion.** Every harness run recall starts carries `RECALL_HOOK=1`, and recall's hooks do nothing when they see it.
-- **One reducer per store.** A reduce on every machine would send duplicate proposals, so the first `recall init` claims the store. `recall learn reducer --take` moves the claim.
-- **Init backfills on request.** `recall init` offers to map the last 30 days at once, under the worker's lock, with the map calls and their cost shown before it asks. On the store's reducer the reduce and apply follow, and the learn step counts as run, so the hook's next reduce is `hooks.learn_every` days out. Another machine maps only.
-- **Kiro's session-end hook can't run the loop.** It fires when an interactive session exits, but Kiro kills every process the hook started, detached or not, so the worker never finishes. With `harness.claude` off, `recall init` declares the same three steps as recur jobs, and copies its `PATH` into `recur.env` so the scheduler finds `recall` and `kiro-cli`.
+- **One reducer per store.** A reduce on every machine would send duplicate proposals, so the first `recall init` that answers that this machine writes proposals claims the store.
+  `recall init --claim` moves the claim after naming the machine that holds it, and `recall learn reducer --take` still works.
+  On a store that isn't a local directory, init and `--claim` read the claim and the stored observations only after the confirmation, and `--dry-run` never reaches the store.
+- **Init backfills on request.** `recall init` asks whether to map the last 7, 30, or 90 days or every session, with each window's map calls and their cost beside it.
+  It runs the map after the confirmation, under the worker's lock, then prints the report.
+  On the store's reducer it then asks whether to send proposals now or at the next sync.
+  Choosing now runs the sync's own upload and propose steps without the weekly wait, and a propose that settles writes `hook-learn.stamp`, so the first sync waits a week.
+  Another machine maps only.
+- **Init installs one timer.** A yes to "Run automatically?" declares the recur job `recall-sync` (`0 12 * * 1`, `recall sync`) and installs it into cron or launchd.
+  Init sets `PATH` in `recur.env` to its own, without empty, relative, or temporary-directory entries, and keeps the other entries, so the scheduler finds `recall` and the harness CLI.
+  When that leaves out the directory the runner's CLI is in, the summary warns and names it.
+  A `recall-sync` job a config file already declares, such as one shared from another machine, is installed after the confirmation when this machine's scheduler lacks it or is out of date, and init sets `PATH` in `recur.env` for it when no file sets `recur.env`.
+  Init and `recall recur sync` never write a crontab they couldn't read.
+  A `crontab -l` that fails reads as an empty crontab only when it says so, as cron's "no crontab for you" or busybox's "can't open 'you': No such file or directory".
+  Any other failure shows on the summary, `recall status`, and `recall config doctor`, and init installs no timer.
+  On `recall init --reconfigure`, a yes turns off each older recur job that runs a loop step, so no step runs twice.
+  Kiro's session-end hook can't run the loop, since Kiro kills every process the hook started, so the timer is the same on every harness.
 
 ## Observe-call cost estimates come from a price table
 
@@ -312,6 +331,16 @@ Hosts that must stay separate use separate stores.
 An adapter emits the schema in `docs/events.md`, and the map and reduce never see raw transcripts.
 Claude Code reads `CLAUDE.md` and skills, and Kiro reads steering files under `~/.kiro/steering/`.
 Rules in both ride the same ledger, and the targets stay per harness so each file keeps its native conventions.
+
+## Status and doctor: when a setup breaks after init
+
+`recall status` reports what is on, when each step last ran, and what is failing, and changes nothing.
+`recall config doctor` checks each setting against the machine and the store and prints the fix for each problem it finds: a timer that doesn't match the declared jobs, a context file outside a git checkout, a `host` that drifted, a key the schema doesn't know, observations waiting more than 8 days to upload, a `gh` that isn't signed in, a runner CLI missing from `PATH` or from the `PATH` in `recur.env` the timer runs with, and the stale paths and commands `recall lint` finds.
+In a terminal it asks before it writes config or reinstalls the timer, `--yes` applies those fixes without asking, and `--dry-run` only prints.
+A key recall removed is offered for removal with a default of yes, and a key recall has never heard of defaults to no and `--yes` leaves it, since a newer recall on another machine may use it.
+Doctor never edits a context file, never moves the proposing machine, and never changes a key `recall init` asks about; `recall init --reconfigure` and `recall init --claim` do those.
+With `learn.review` set to `pr`, doctor checks that `gh` is installed and that `gh auth status` passes, and prints none of `gh`'s output.
+Doctor never runs `review.credentials.command`, so it doesn't check the credential that command supplies; with the command set, it checks only that `gh` is installed.
 
 ## Tune the loop once it runs
 

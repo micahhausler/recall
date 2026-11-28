@@ -80,7 +80,7 @@ func TestArchivesMapThisHostsSessionsGoneFromDisk(t *testing.T) {
 	cutoff := cutoffTime.UTC().Format("2006-01-02T15:04:05Z")
 	mapperFn := func(host string) *learn.Mapper { return &learn.Mapper{Host: host} }
 	skipped := 0
-	jobs, err := archiveJobs(ctx, f.env, st, f.env.harnesses[0], cutoffTime, cutoff, mapperFn,
+	jobs, err := archiveJobs(ctx, st, f.env.harnesses[0], cutoffTime, cutoff, mapperFn,
 		map[string]bool{"sess-on-disk": true}, &skipped)
 	if err != nil {
 		t.Fatal(err)

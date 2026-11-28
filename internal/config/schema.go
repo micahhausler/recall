@@ -128,7 +128,7 @@ func recurPrefixCleanup(prefix, goos string) string {
 		return s + `: for f in ~/Library/LaunchAgents/` + prefix + `.*.plist; do launchctl bootout gui/$(id -u) "$f"; rm "$f"; done`
 	}
 	re := strings.ReplaceAll(prefix, ".", `\.`)
-	return s + `: crontab -l | sed '/^# BEGIN recall-recur ` + re + ` /,/^# END recall-recur ` + re + `$/d' | crontab -`
+	return s + `: crontab -l > ~/crontab.bak && sed '/^# BEGIN recall-recur ` + re + ` /,/^# END recall-recur ` + re + `$/d' ~/crontab.bak > ~/crontab.new && crontab ~/crontab.new`
 }
 
 // Warning is a key the schema doesn't know, which the load ignored.
@@ -245,7 +245,7 @@ func (c *Config) validate() ([]Warning, error) {
 			origin = c.tables[key]
 		}
 		if removedEncryptKey(key) {
-			return nil, fmt.Errorf("%s: %q sets client-side encryption of the archive, a feature recall removed; the bucket's own encryption and access policy protect the store, so delete the key", origin, key)
+			return nil, &RemovedEncryptError{Key: key, Origin: origin}
 		}
 		if n.table && knownTable(key) {
 			continue

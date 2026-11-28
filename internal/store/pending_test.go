@@ -339,3 +339,34 @@ func TestPendingUploadWarnsOnADifferentRemoteBody(t *testing.T) {
 		t.Errorf("waiting after a mismatch = %d, want it marked", n)
 	}
 }
+
+func TestOldestWaiting(t *testing.T) {
+	root := t.TempDir()
+	dir, marks := filepath.Join(root, "pending"), filepath.Join(root, "uploaded")
+	if when, err := OldestWaiting(dir, marks); err != nil || !when.IsZero() {
+		t.Errorf("missing dir = %v, %v", when, err)
+	}
+	old := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for key, at := range map[string]time.Time{"analysis/a.json": old.Add(time.Hour), "analysis/b.json": old, "analysis/c.json": old.Add(-time.Hour)} {
+		path := filepath.Join(dir, filepath.FromSlash(key))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// c is uploaded already.
+	if err := os.MkdirAll(filepath.Join(marks, "analysis"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(marks, "analysis", "c.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if when, err := OldestWaiting(dir, marks); err != nil || !when.Equal(old) {
+		t.Errorf("oldest = %v, %v; want %v", when, err, old)
+	}
+}

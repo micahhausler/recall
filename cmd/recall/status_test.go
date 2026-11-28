@@ -37,7 +37,7 @@ type statusFixture struct {
 func fakeStatusCrontab(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	script := "#!/bin/sh\nF=\"$(dirname \"$0\")/tab\"\nif [ \"$1\" = \"-l\" ]; then [ -f \"$F\" ] && exec cat \"$F\"; echo \"no crontab\" >&2; exit 1; fi\ncat > \"$F\"\n"
+	script := "#!/bin/sh\nF=\"$(dirname \"$0\")/tab\"\nif [ \"$1\" = \"-l\" ]; then [ -f \"$F\" ] && exec cat \"$F\"; echo \"crontab: no crontab for you\" >&2; exit 1; fi\ncat > \"$F\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "crontab"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -475,4 +475,21 @@ func TestStatusImports(t *testing.T) {
 	)
 	f.deps.openStore = func(context.Context, *archiveEnv) (store.Store, error) { return nil, errors.New("no route to host") }
 	wantLines(t, f.run(t), "           chat: unknown; the store is unreachable")
+}
+
+// An unreadable crontab shows on status and doctor.
+func TestStatusDoctorUnreadableCrontab(t *testing.T) {
+	f := newStatusFixture(t, "[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n")
+	script := "#!/bin/sh\nif [ \"$1\" = \"-l\" ]; then echo 'crontab: Permission denied' >&2; exit 1; fi\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.tab), "crontab"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.run(t); !strings.Contains(out, "crontab -l: crontab: Permission denied") {
+		t.Errorf("status:\n%s", out)
+	}
+	got := doctorTimer(f.env, doctorDeps{home: f.home, scheduler: "cron", self: statusSelf})
+	if len(got) != 1 || !strings.Contains(got[0].problem, "crontab -l: crontab: Permission denied") ||
+		got[0].fix != "recall changes the crontab only once `crontab -l` succeeds: fix what it says; with no crontab, `crontab /dev/null` creates an empty one" {
+		t.Errorf("doctor = %+v", got)
+	}
 }

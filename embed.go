@@ -7,10 +7,10 @@ import (
 	"io/fs"
 )
 
-// The power ships only keep and recall-setup; the other skills wrap one
-// subcommand each and aren't worth a Kiro install.
+// The power ships only keep; the other skills wrap one subcommand each and
+// aren't worth a Kiro install.
 //
-//go:embed plugin.json skills/keep skills/recall-setup
+//go:embed plugin.json skills/keep
 var kiroPower embed.FS
 
 // KiroPower is the Kiro power `recall init` installs: plugin.json, the

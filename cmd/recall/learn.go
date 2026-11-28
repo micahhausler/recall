@@ -516,7 +516,7 @@ func publishStoreLedger(ctx context.Context, env *archiveEnv, st store.Store, le
 			note = fmt.Sprintf("proposals recorded by this run were written to %s, and the proposing machine folds them into the shared ledger at its next sync", key)
 		}
 		fmt.Fprintf(os.Stderr, "recall: note: %s is this store's proposing machine and this machine is %s, so this host didn't write the store ledger; %s; "+
-			"if %s is gone, `recall learn reducer --take` moves the claim here\n", claim, host, note, claim)
+			"if %s is gone, `recall init --claim` moves the claim here\n", claim, host, note, claim)
 		return nil
 	}
 	if _, err := learn.PutStoreLedger(ctx, st, ledger, env.clk.Now()); err != nil {
@@ -909,7 +909,7 @@ func planMapFrom(ctx context.Context, env *archiveEnv, open func() (store.Store,
 			}
 		}
 		if fromArchives {
-			archived, err := archiveJobs(ctx, env, st, h, cutoffTime, cutoff,
+			archived, err := archiveJobs(ctx, st, h, cutoffTime, cutoff,
 				func(host string) *learn.Mapper { return mapper(host, h) }, onDisk, &undatedSkipped)
 			if err != nil {
 				return nil, err
@@ -1125,7 +1125,7 @@ func roundTokens(n int) string {
 // are gone from disk (onDisk lists the session ids still there, which keep
 // reading from disk). A session archived in more than one week is read from
 // its latest week, which holds the whole file.
-func archiveJobs(ctx context.Context, env *archiveEnv, st store.Store, h harness.Harness, cutoffTime time.Time,
+func archiveJobs(ctx context.Context, st store.Store, h harness.Harness, cutoffTime time.Time,
 	cutoff string, mapper func(host string) *learn.Mapper, onDisk map[string]bool, undatedSkipped *int) ([]mapJob, error) {
 	keys, err := st.List(ctx, h.Name()+"/")
 	if err != nil {
@@ -1567,7 +1567,7 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 			fmt.Printf("reducer: %s (this machine)\n", claim)
 		default:
 			fmt.Printf("reducer: %s; this machine is %s\n", claim, host)
-			fmt.Printf("if %s is gone, `recall learn reducer --take` moves the claim here\n", claim)
+			fmt.Printf("if %s is gone, `recall init --claim` moves the claim here\n", claim)
 		}
 		return 0
 	}
@@ -1600,7 +1600,7 @@ func reducerGate(ctx context.Context, env *archiveEnv, st store.Store, force boo
 		return nil
 	}
 	return fmt.Errorf("%s is this store's proposing machine and this machine is %s, so proposing here would assign rule ids the store ledger never learns; "+
-		"propose there, run `recall learn reducer --take` here if %s is gone, or pass --force to propose anyway (the store ledger stays unwritten)",
+		"propose there, run `recall init --claim` here if %s is gone, or pass --force to propose anyway (the store ledger stays unwritten)",
 		claim, env.settings.Host, claim)
 }
 

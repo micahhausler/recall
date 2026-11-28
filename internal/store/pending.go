@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // AnalysisPrefix holds what observe writes: observations, rule hits,
@@ -291,6 +292,26 @@ func (p *Pending) Waiting() (int, error) { return Waiting(p.local.root, p.marks)
 func Waiting(dir, marks string) (int, error) {
 	keys, err := waitingKeys(dir, marks)
 	return len(keys), err
+}
+
+// OldestWaiting is the modification time of the oldest object Waiting
+// counts; zero when none waits.
+func OldestWaiting(dir, marks string) (time.Time, error) {
+	keys, err := waitingKeys(dir, marks)
+	if err != nil {
+		return time.Time{}, err
+	}
+	var oldest time.Time
+	for _, key := range keys {
+		fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(key)))
+		if err != nil {
+			continue
+		}
+		if oldest.IsZero() || fi.ModTime().Before(oldest) {
+			oldest = fi.ModTime()
+		}
+	}
+	return oldest, nil
 }
 
 func waitingKeys(dir, marks string) ([]string, error) {

@@ -1,10 +1,9 @@
 recall init on laptop-a
 
 Turns on:
-  - observe each session from now on when it goes quiet, from the plugin's session-end hook
-  - keep a weekly archive of transcripts in the store, from the same hook
-  - laptop-b is this store's proposing machine; this machine observes and archives only
-  - kept: learn.review = "pr" (the default, unchanged): proposals go up as pull requests; `recall config set learn.review '"branch"'` keeps them on a local branch instead
+  - keep archives and observations in ~/recall-store, a local directory
+  - run `recall sync` every Monday at noon: archive and observe
+  - laptop-b is this store's proposing machine; this machine observes and archives only; if laptop-b is gone, `recall init --claim` moves the claim here
   - runner: claude, learn.runner's default for the enabled harnesses; observe, propose, and apply call claude
 
 Leaves this machine:
@@ -17,17 +16,19 @@ Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, crede
   through. Turn it off: recall config set archive-chats.redact false
 
 Cost:
-  - now: 6 session(s) from the last 30 days to observe and 0 to judge against your rules: 6 observe call(s), about $0.13 (about 22k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time; init asks before it runs them
+  - now: 6 session(s) from the last 30 days to observe and 0 to judge against your rules: 6 observe call(s), about $0.13 (about 22k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time; init runs them once you confirm
   - per week: about 2 session(s) at your last 30 days' pace: 2 observe call(s), about $0.04 (about 7.4k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time
 
 Context files:
   - ~/.claude/CLAUDE.md: in the git checkout ~/.claude
 
 Writes:
-  - ~/.config/recall/config.d/90-set.local.toml: hooks.map, hooks.archive
+  - ~/.config/recall/config.d/90-set.local.toml: store.kind, store.path, recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command, recur.env
   - ~/.local/state/recall/ledger.json: the rules in your context files
-  - if you observe now: observations in ~/recall-store/, and state in ~/.local/state/recall/
+  - your crontab: adds the line for the timer, which runs `recall recur run recall-sync`
+  - observations in ~/recall-store/, and state in ~/.local/state/recall/
 
 Undo:
   - rm ~/.config/recall/config.d/90-set.local.toml
   - rm -r ~/.local/state/recall
+  - then recall recur sync, which removes the timer

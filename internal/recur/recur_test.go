@@ -1,7 +1,9 @@
 package recur
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -100,7 +102,7 @@ func fakeCrontabAt(t *testing.T, initial string) (func() (string, bool), string)
 	tab := filepath.Join(dir, "tab")
 	fakeBin(t, dir, "crontab", `#!/bin/sh
 F="$(dirname "$0")/tab"
-if [ "$1" = "-l" ]; then [ -f "$F" ] && exec cat "$F"; echo "no crontab" >&2; exit 1; fi
+if [ "$1" = "-l" ]; then [ -f "$F" ] && exec cat "$F"; echo "crontab: no crontab for you" >&2; exit 1; fi
 cat > "$F"
 `)
 	if initial != "" {
@@ -589,5 +591,100 @@ func TestImportJobPlansAndRuns(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(StateDir(home), "import-chat.log"))
 	if err != nil || !strings.Contains(string(data), "recall import chat") {
 		t.Errorf("log = %q, %v", data, err)
+	}
+}
+
+// The timer init installs has a schedule every backend takes.
+func TestSyncDefaultScheduleValid(t *testing.T) {
+	if _, err := ValidateSchedule(config.SyncDefaultSchedule); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only launchd refuses a schedule for its interval count.
+func TestCheckSchedule(t *testing.T) {
+	if err := CheckSchedule("cron", "*/2 0-23 * * *"); err != nil {
+		t.Errorf("cron: %v", err)
+	}
+	if err := CheckSchedule("launchd", "*/2 0-23 * * *"); err == nil || !strings.Contains(err.Error(), "720 launchd intervals") {
+		t.Errorf("launchd: %v", err)
+	}
+	for _, s := range []string{config.SyncDefaultSchedule, "0 9 * * *"} {
+		if err := CheckSchedule("launchd", s); err != nil {
+			t.Errorf("launchd %q: %v", s, err)
+		}
+	}
+	if err := CheckSchedule("cron", "every day"); err == nil {
+		t.Error("cron took every day")
+	}
+}
+
+// A crontab -l that fails for any reason but "no crontab for" stops the
+// sync before it writes, so the user's own lines stay.
+func TestCronUnreadableCrontab(t *testing.T) {
+	dir := t.TempDir()
+	tab := filepath.Join(dir, "tab")
+	mine := "MAILTO=x\n0 8 * * * echo mine\n"
+	if err := os.WriteFile(tab, []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeBin(t, dir, "crontab", `#!/bin/sh
+if [ "$1" = "-l" ]; then echo "crontab: Permission denied" >&2; exit 1; fi
+cat > "$(dirname "$0")/tab"
+`)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, check := range []bool{true, false} {
+		_, err := (&cron{testSetup(t.TempDir())}).Sync(jobs("a"), check, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "crontab -l: crontab: Permission denied") {
+			t.Errorf("check %v: err = %v", check, err)
+		}
+	}
+	if got, _ := os.ReadFile(tab); string(got) != mine {
+		t.Errorf("crontab rewritten:\n%s", got)
+	}
+}
+
+// cron's and busybox's messages for no crontab, in any case, read as empty.
+func TestCronNoCrontabForUser(t *testing.T) {
+	for _, msg := range []string{"no crontab for you", "crontab: No crontab for you", "crontab: can't open 'you': No such file or directory"} {
+		dir := t.TempDir()
+		fakeBin(t, dir, "crontab", `#!/bin/sh
+if [ "$1" = "-l" ]; then echo "`+msg+`" >&2; exit 1; fi
+cat > "$(dirname "$0")/tab"
+`)
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if _, err := (&cron{testSetup(t.TempDir())}).Sync(jobs("a"), false, io.Discard); err != nil {
+			t.Fatalf("%q: %v", msg, err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, "tab")); !strings.Contains(string(got), "recall recur run a") {
+			t.Errorf("%q: crontab = %q", msg, got)
+		}
+	}
+}
+
+// With no crontab command, the error says so.
+func TestCronMissingBinary(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, err := (&cron{testSetup(t.TempDir())}).Sync(jobs("a"), true, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), `crontab -l: exec: "crontab": executable file not found`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// busybox's missing spool directory stays an error.
+func TestCronBusyboxNoSpool(t *testing.T) {
+	dir := t.TempDir()
+	fakeBin(t, dir, "crontab", `#!/bin/sh
+if [ "$1" = "-l" ]; then echo "crontab: can't change directory to '/var/spool/cron/crontabs': No such file or directory" >&2; exit 1; fi
+cat > "$(dirname "$0")/tab"
+`)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, err := (&cron{testSetup(t.TempDir())}).Sync(jobs("a"), false, io.Discard)
+	var ce *CrontabError
+	if !errors.As(err, &ce) || !strings.Contains(err.Error(), "can't change directory") {
+		t.Errorf("err = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "tab")); statErr == nil {
+		t.Error("wrote the crontab")
 	}
 }

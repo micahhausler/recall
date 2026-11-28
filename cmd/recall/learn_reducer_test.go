@@ -57,12 +57,12 @@ func TestReduceRefusesOffTheReducer(t *testing.T) {
 	if err == nil {
 		t.Fatal("a reduce off the reducer ran")
 	}
-	for _, want := range []string{"old-laptop", "laptop-a", "recall learn reducer --take", "proposing machine"} {
+	for _, want := range []string{"old-laptop", "laptop-a", "recall init --claim", "proposing machine"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q doesn't name %q", err, want)
 		}
 	}
-	if rest := strings.ReplaceAll(err.Error(), "recall learn reducer --take", ""); strings.Contains(rest, "reduce") {
+	if rest := strings.ReplaceAll(err.Error(), "recall init --claim", ""); strings.Contains(rest, "reduce") {
 		t.Errorf("refusal %q says reduce outside the take hint", err)
 	}
 	if _, _, err := reduce(ctx, f.env, f.runner, "", false, reduceWindow{}, true); err != nil {

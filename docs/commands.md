@@ -10,12 +10,14 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 
 | Command | For | What it does |
 | --- | --- | --- |
-| `recall init [--dry-run]` | people | set a new machine up with defaults: no bucket, scheduler, or git remote |
+| `recall init [--dry-run]` | people | set this machine up: a few questions, one summary, one confirmation |
+| `recall init --reconfigure` | people | ask every question again |
+| `recall init --claim` | people | make this machine the proposing machine |
 | `recall sync [--force]` | people | run each step that's due: imports, archive, observe, propose on the proposing machine |
 | `recall report [--since 30d\|all]` | people | say what recall noticed; no model call |
 | `recall status` | people | what is on, the timer and its last run, the proposing machine, pending proposals |
 | `recall proposals` | people | list sent proposals and what became of them |
-| `recall config show\|get\|set` | people | read and write the layered TOML config |
+| `recall config show\|get\|set\|doctor` | people | read, write, and repair the layered TOML config |
 | `recall observe [--since 30d\|all]` | the timer, skills, hooks, and scripts | observe new or changed sessions, one model call each |
 | `recall archive [--lookback N]` | the timer, skills, hooks, and scripts | upload each finished week missing from the store |
 | `recall archive build WEEK OUT` | the timer, skills, hooks, and scripts | write one week's tarball locally |
@@ -53,39 +55,33 @@ The text below is each command's `recall <command> -h`.
 
 ```text
 Usage:
-  recall init [--dry-run] [--backfill ask|yes|no]
+  recall init [--dry-run] [--reconfigure] [--advanced] [--claim]
+
+Sets this machine up in a terminal. Init asks a few questions, and Enter
+takes each default: whether this machine writes proposals, how to review
+them, which repos may get them, whether to run automatically, and how much
+past history to observe now. On the proposing machine it then asks whether
+to propose now or at the next sync.
 
 Before it writes anything, init prints one screen: what turns on, what
 leaves the machine, redaction, the cost now and per week, the files it
-writes, and how to undo it. In a terminal it then asks "Good to go?" and
-changes nothing on a no; with no terminal on stdin it goes ahead.
---dry-run prints the screen and changes nothing.
+writes, and how to undo it, then asks "Good to go?" and changes nothing on
+a no. It never changes a key a config file already sets, and skips the
+question that key answers. On macOS it pins host to the short hostname
+when no file sets it, since that hostname drifts. A store that isn't a
+local directory is read only after "Good to go?", so the counts before it
+come from this machine's copies and --dry-run never reaches the store.
+With the kiro harness on, it installs the keep skill into Kiro CLI as a
+power, replacing any installed recall power. Safe to run again.
 
-Sets a new machine up with defaults that need nothing else: the store is a
-local directory, proposals are reviewed on a local branch, and the plugin's
-session hooks run the loop, so there is no bucket, no scheduled job, no git
-remote, and no TOML to write by hand.
-
-The session hooks are the default way to run the loop; recur jobs are the
-opt-in for a fixed schedule. It only sets keys no config file sets yet,
-through the same drop-in `recall config set` writes, and it leaves a hook
-step off when a recur job's command already runs that step, so nothing runs
-twice. The weekly propose turns on only when no other machine is the
-store's proposing machine. On a machine that already has config, review
-stays on pull requests, the default; init prints the command that moves it
-to a local branch. With harness.claude off, each step is a recur job
-instead, since Kiro's session-end hook kills the worker it would start;
-`recall recur sync` installs them. With harness.kiro on, it installs the keep
-and recall-setup skills into Kiro CLI as a power, from files built into
-this binary, so running it again after an upgrade updates them; a missing
-or failing kiro-cli is a warning. Safe to run again.
-
-Init then offers to observe the last 30 days of sessions now, showing how
-many observe calls that is and what they cost before it asks. On the
-store's proposing machine the propose runs right after, rather than a week
-later; any other machine observes only. --backfill yes observes without
-asking, and --backfill no skips the offer, for scripted installs; with no
-input to read, the offer is declined. Nothing else init does calls a model.
+  --dry-run      print the screen and change nothing; with no terminal it
+                 shows the defaults
+  --reconfigure  ask every question again, and write the answers to the
+                 config.d/90-set.local.toml drop-in only
+  --advanced     also ask about what nearly everyone leaves at its default
+  --claim        make this machine the store's proposing machine, after
+                 naming the machine that is and asking; takes neither
+                 --advanced nor --reconfigure
 ```
 
 ### recall sync
@@ -139,6 +135,7 @@ Usage:
   recall config show --defaults    every key with the value recall uses on this machine, marking the keys a file sets
   recall config get <dotted.key>   print one value (exit 1 if unset)
   recall config set <dotted.key> <value>   write one key to config.d/90-set.local.toml
+  recall config doctor [--yes] [--dry-run]   check the setup, say what broke, and fix it
 ```
 
 ### recall observe

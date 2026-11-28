@@ -1,16 +1,22 @@
-# recall config: what `recall init` writes on a Claude Code machine with no config yet.
+# recall config: what `recall init` writes on a new machine when Enter takes every default.
 # config.reference.toml lists every key.
 
+# The store is a local directory; "s3" is a bucket every machine shares.
+store.kind = "fs"
+store.path = "~/recall-store"
 # Proposals stay on a local branch in each checkout; the default is "pr".
 learn.review = "branch"
+# Checkouts whose own context files a proposal may change; init lists the ones your sessions ran in.
+learn.repos = []
 # Model calls go through the primary harness's CLI, and the models default to that runner's.
 # learn.runner = "claude"
 # learn.map_model = "sonnet"
 # learn.reduce_model = "opus"
 # learn.apply_model = "sonnet"
-# Observe each session once it goes quiet, from the session-end hook; the default is false.
-hooks.map = true
-# Archive transcripts to the store weekly, from the same hook; the default is false.
-hooks.archive = true
-# Propose changes this many days apart, from the same hook; the default is 0, never.
-hooks.learn_every = 7
+# The PATH init ran with, so the timer finds recall and the agent's CLI.
+recur.env = ["PATH=/usr/local/bin:/usr/bin:/bin"]
+
+# The weekly timer: archive, observe, and propose, each when due.
+[recur.jobs.recall-sync]
+schedule = "0 12 * * 1"
+command = "recall sync"
