@@ -47,9 +47,9 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 The earlier spelling takes the same flags and runs the same step.
 The other `learn` verbs keep their one spelling.
 `recall archive-chats setup`, `policy`, `estimate`, `check`, and `info` print what replaced each and run nothing: `recall init` sets the bucket up, prints its policies, and shows the cost, `recall status` shows the store's settings, the account its config names, and this machine's uploads, and `recall config doctor` checks the run profile can write.
-When recur jobs already run every step a machine needs under either spelling (archive and observe, plus propose on the proposing machine), `recall init` adds no timer.
+When recur jobs already run every step a machine needs under either spelling (archive and observe, plus propose on the proposing machine, plus the upload on a store that isn't `fs`, which only `recall sync` runs), `recall init` adds no timer.
 Otherwise a yes to its timer question turns off each recur job that runs a step, since `recall sync` replaces it.
-On `recall init --reconfigure`, a no turns those jobs off too, unless they already run every step the machine needs; then they stay on.
+On `recall init --reconfigure`, a no turns those jobs off too, unless they already run every step the machine needs or the timer is already off; then they stay on.
 
 ## Usage
 
@@ -147,7 +147,7 @@ Usage:
 ```text
 Usage:
   recall observe [--since 30d|all] [--limit N] [--idle 6h] [--archives] [--dry-run]
-        observe new or changed sessions with learn.map_model; cached in the store.
+        observe new or changed sessions with learn.observe_model; cached in the store.
         --idle skips a session active more recently than that, 6h by
         default; --idle 0 turns it off.
         --archives also observes archived weeks from the store.
@@ -273,7 +273,7 @@ never aborts.
 ```text
 Usage:
   recall learn map [--since 30d|all] [--limit N] [--idle 6h] [--archives] [--dry-run]
-        observe new or changed sessions with learn.map_model; cached in the store.
+        observe new or changed sessions with learn.observe_model; cached in the store.
         --idle skips a session active more recently than that, so one still
         going isn't observed now and again when it grows.
         --archives also observes archived weeks from the store: other hosts'

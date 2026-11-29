@@ -467,21 +467,21 @@ func TestInitBackfillMapsOnlyOffTheReducer(t *testing.T) {
 
 func TestMapEstimate(t *testing.T) {
 	s := kiroSettings(true)
-	s.Learn.Runner, s.Learn.MapModel, s.Learn.MapWorkers = "kiro", "auto", 4
+	s.Learn.Runner, s.Learn.ObserveModel, s.Learn.ObserveWorkers = "kiro", "auto", 4
 	if got, want := mapEstimate(s, 100, 1_000_000, 0), "100 observe call(s), about 10.0 credits (0.1 credits each on auto, prices as of 2026-11-27) and 4 minute(s) at 4 at a time"; got != want {
 		t.Errorf("kiro estimate = %q, want %q", got, want)
 	}
 	// 2M chars is 500k input tokens; each of 10 calls adds 4k chars of
 	// context (1k tokens) and the CLI's prompt; all at $2, plus 10 calls'
 	// output allowance at $10.
-	s.Learn.Runner, s.Learn.MapModel = "claude", "sonnet"
+	s.Learn.Runner, s.Learn.ObserveModel = "claude", "sonnet"
 	in := 500_000 + 10*(1000+config.CLIPromptTokens("claude"))
 	cost := float64(in)*2/1e6 + 10*config.ObserveOutputTokens*10/1e6
 	want := fmt.Sprintf("10 observe call(s), about $%.2f (about %s input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time", cost, roundTokens(in))
 	if got := mapEstimate(s, 10, 2_000_000, 4000); got != want {
 		t.Errorf("claude estimate = %q, want %q", got, want)
 	}
-	s.Learn.MapModel = "sonnet-9"
+	s.Learn.ObserveModel = "sonnet-9"
 	if got, want := mapEstimate(s, 1, 100, 0), "1 observe call(s), no price for model sonnet-9 in prices.json; about 1 minute(s) at 4 at a time"; got != want {
 		t.Errorf("unpriced model estimate = %q, want %q", got, want)
 	}

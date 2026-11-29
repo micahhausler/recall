@@ -235,3 +235,29 @@ func TestAskEOFAndLineEndings(t *testing.T) {
 	}
 	balanced(t, raw, 1)
 }
+
+// Asked hears each question once, with its kind, however often a bad
+// answer repeats it.
+func TestAskedHearsEachQuestion(t *testing.T) {
+	p, _, _ := newFake("9\r\r\ry\rx\r\r")
+	var got []string
+	p.Asked = func(k Kind, q string) {
+		got = append(got, map[Kind]string{Choice: "choice", YesNo: "yesno", Text: "text", Checklist: "checklist"}[k]+" "+q)
+	}
+	if _, err := p.Choose("Pick?", "", opts, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Confirm("Sure?", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Ask("Name?", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Pick("Which?", "", []Item{{Label: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"choice Pick?", "yesno Sure?", "text Name?", "checklist Which?"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("asked = %q, want %q", got, want)
+	}
+}

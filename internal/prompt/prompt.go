@@ -97,11 +97,27 @@ func (f *FakeRaw) Counts() (entered, restored int) {
 	return f.entered, f.restored
 }
 
+// Kind is the kind of answer a question takes.
+type Kind int
+
+const (
+	// Choice picks one numbered option.
+	Choice Kind = iota
+	// YesNo is a yes or no.
+	YesNo
+	// Text is a typed line.
+	Text
+	// Checklist checks items in a list.
+	Checklist
+)
+
 // Prompter asks questions on in and out.
 type Prompter struct {
 	in  *bufio.Reader
 	out io.Writer
 	raw Raw
+	// Asked, when set, hears each question as it is asked.
+	Asked func(k Kind, question string)
 	// afterCR: the last key was \r, so a \n right after it is the same Enter.
 	afterCR bool
 }
@@ -246,9 +262,16 @@ func (p *Prompter) readLine() (string, error) {
 	}
 }
 
+func (p *Prompter) asked(k Kind, question string) {
+	if p.Asked != nil {
+		p.Asked(k, question)
+	}
+}
+
 // Choose asks question with numbered options and returns the index picked;
 // Enter takes def.
 func (p *Prompter) Choose(question, help string, opts []Option, def int) (int, error) {
+	p.asked(Choice, question)
 	pick := def
 	err := p.withRaw(func() error {
 		p.printf("\n%s\n", question)
@@ -291,6 +314,7 @@ func (p *Prompter) Choose(question, help string, opts []Option, def int) (int, e
 // Confirm asks a yes or no question; Enter takes def, and any answer but
 // y or yes is no.
 func (p *Prompter) Confirm(question string, def bool) (bool, error) {
+	p.asked(YesNo, question)
 	yes := def
 	err := p.withRaw(func() error {
 		hint := "[y/N]"
@@ -317,6 +341,7 @@ func (p *Prompter) Confirm(question string, def bool) (bool, error) {
 // Ask asks for a line of text; Enter takes def, and an answer check
 // refuses is asked again with its reason.
 func (p *Prompter) Ask(question, help, def string, check func(string) error) (string, error) {
+	p.asked(Text, question)
 	answer := def
 	err := p.withRaw(func() error {
 		p.printf("\n%s\n", question)
@@ -356,6 +381,7 @@ const pickRows = 10
 // Pick shows items to check: typing filters, Up and Down move, Space
 // checks or unchecks, and Enter returns the checked indexes in order.
 func (p *Prompter) Pick(question, help string, items []Item) ([]int, error) {
+	p.asked(Checklist, question)
 	k := &picker{p: p, items: items, checked: make([]bool, len(items))}
 	for i, it := range items {
 		k.checked[i] = it.Checked

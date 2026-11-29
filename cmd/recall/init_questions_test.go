@@ -323,6 +323,28 @@ func TestInitReconfigureNoTurnsOffStepJob(t *testing.T) {
 	}
 }
 
+// With the timer off, Enter on --reconfigure keeps step jobs that run
+// only part of the loop, so it never leaves nothing running.
+func TestInitReconfigureDefaultNoKeepsPartialJobs(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	writeConfig(t, h.home, "[learn]\nreview = \"branch\"\n[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive\"\n"+
+		"[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\nenabled = false\n")
+	self, _ := os.Executable()
+	if _, err := recurMain("sync", nil, true, "cron", self); err != nil {
+		t.Fatal(err)
+	}
+	out := h.runInit(t, enter+enter+enter+"5"+enter+enter, "--reconfigure")
+	if !strings.Contains(out, "2. no: keep archive-chats, and I'll run `recall sync` myself") || strings.Contains(out, "turn off the recur job archive-chats") {
+		t.Errorf("Enter doesn't keep archive-chats:\n%s", out)
+	}
+	if s := setKeys(t, h.home); s.Recur.Jobs["archive-chats"].Command == "" {
+		t.Errorf("jobs = %v", s.Recur.Jobs)
+	}
+	if tab, _ := os.ReadFile(h.tab); !strings.Contains(string(tab), "recur run archive-chats") {
+		t.Errorf("crontab:\n%s", tab)
+	}
+}
+
 // A no on --reconfigure keeps jobs that already run the whole loop, and
 // is the default once the timer is off.
 func TestInitReconfigureNoKeepsLoopJobs(t *testing.T) {
@@ -545,7 +567,7 @@ func TestInitReadsSharedStoreOnlyAfterConfirm(t *testing.T) {
 
 	out := h.dryRun(t)
 	none("init --dry-run")
-	for _, want := range []string{"init reads the claim from ~/recall-store/learn/reducer once you confirm",
+	for _, want := range []string{"init reads the claim from ~/recall-store/learn/reducer and ~/recall-store/learn/proposer once you confirm",
 		"counted from this machine's copies of the observations; init reads the ones in ~/recall-store/ once you confirm",
 		"unless another machine claimed it first"} {
 		if !strings.Contains(out, want) {
@@ -684,7 +706,7 @@ func TestInitUnreadableCrontab(t *testing.T) {
 	denyCrontabList(t, h.tab)
 	out := h.runInit(t, enter+enter+enter+"5"+enter+enter)
 	for _, want := range []string{"your crontab: couldn't read it (crontab -l: crontab: Permission denied), so init installs no timer",
-		"The timer isn't installed: recall changes your crontab only once `crontab -l` succeeds. Fix the error above; if you have no crontab, `crontab /dev/null` creates an empty one. Then run `recall recur sync`."} {
+		"The timer isn't installed: recall changes your crontab only once `crontab -l` succeeds, and it said \"crontab: Permission denied\". Fix that; only if `crontab -l` says you have none, `crontab /dev/null` creates an empty one. Then run `recall recur sync`."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q:\n%s", want, out)
 		}
@@ -732,13 +754,29 @@ func TestInitListsCrontabRewrite(t *testing.T) {
 	}
 }
 
+// A CRON_TZ change alone is listed before init rewrites the crontab.
+func TestInitListsCronTZChange(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	job := "[recur.jobs.recall-sync]\nschedule = \"0 9 * * *\"\ncommand = \"recall sync\"\n"
+	writeSharedConfig(t, h.home, job)
+	h.runInit(t, enter+enter+"5"+enter+enter)
+	writeSharedConfig(t, h.home, "[recur]\ncron_tz = \"America/Chicago\"\n\n"+job)
+	out := h.runInit(t, enters(6))
+	if !strings.Contains(out, "your crontab: runs recall's lines in CRON_TZ=America/Chicago") || strings.Contains(out, "recall config doctor, which  when") {
+		t.Errorf("summary misses the CRON_TZ change:\n%s", out)
+	}
+	if got, _ := os.ReadFile(h.tab); !strings.Contains(string(got), "CRON_TZ=America/Chicago") {
+		t.Errorf("crontab = %q", got)
+	}
+}
+
 // A setup error that isn't the crontab is named as itself.
 func TestInitTimerSetupError(t *testing.T) {
 	h := newInitHome(t, vetSessions)
 	writeSharedConfig(t, h.home, "[recur]\nenv = [\"bad\"]\n\n[recur.jobs.recall-sync]\nschedule = \"0 9 * * *\"\ncommand = \"recall sync\"\n")
 	out := h.runInit(t, enter+enter+"5"+enter+enter)
 	for _, want := range []string{"init installs no timer: recur.env wants NAME=value, got \"bad\"",
-		"The timer isn't installed; fix the error above, then run `recall recur sync`."} {
+		"The timer isn't installed (recur.env wants NAME=value, got \"bad\"); fix that, then run `recall recur sync`."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q:\n%s", want, out)
 		}
@@ -837,5 +875,31 @@ func TestInitWarnsCLIOffTimerPath(t *testing.T) {
 	fakeCLIUnder(t, filepath.Join(root, "keep", "bin"))
 	if out := h.runInit(t, enter+enter+enter+"5"+enter+enter); strings.Contains(out, "timer's PATH") {
 		t.Errorf("warned about a kept directory:\n%s", out)
+	}
+}
+
+// On a shared store, jobs that run archive, observe, and propose still
+// leave the upload to `recall sync`, so init offers the timer, and a yes
+// turns those jobs off.
+func TestInitSharedStoreStepJobsAskForTimer(t *testing.T) {
+	sharedStore = store.NewMem()
+	h := newInitHome(t, vetSessions)
+	writeConfig(t, h.home, "[store]\nkind = \"sharedtest\"\n"+
+		"[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive-chats run\"\n"+
+		"[recur.jobs.learn]\nschedule = \"0 10 * * 1\"\ncommand = \"recall learn map && recall learn run\"\n")
+	out := h.runInit(t, enter+enter+"5"+enter+enter)
+	for _, want := range []string{"Run automatically?", "turns off archive-chats, learn, which it replaces"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output misses %q:\n%s", want, out)
+		}
+	}
+	s := setKeys(t, h.home)
+	if _, ok := s.Recur.Jobs[config.SyncJob]; !ok {
+		t.Errorf("no %s job: %v", config.SyncJob, s.Recur.Jobs)
+	}
+	for _, name := range []string{"archive-chats", "learn"} {
+		if _, on := s.Recur.Jobs[name]; on {
+			t.Errorf("%s is still on", name)
+		}
 	}
 }

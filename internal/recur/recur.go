@@ -56,6 +56,15 @@ func ForOS() string {
 	return "cron"
 }
 
+// DefaultPATH is the PATH a scheduler gives a job that sets none: cron's
+// /usr/bin:/bin, and launchd's with the sbin directories.
+func DefaultPATH(scheduler string) string {
+	if scheduler == "launchd" {
+		return "/usr/bin:/bin:/usr/sbin:/sbin"
+	}
+	return "/usr/bin:/bin"
+}
+
 // New opens a registered backend.
 func New(name string, s Setup) (Scheduler, error) {
 	f, ok := registry[name]

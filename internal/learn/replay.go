@@ -49,8 +49,8 @@ type SessionLoader func(harness, session string) ([]events.Event, bool)
 // add back; a replay that fails is logged and blocks nothing.
 type Replayer struct {
 	Runner model.Runner
-	// Model is the model the replay runs as the agent, learn.map_model, and
-	// Effort its level, learn.map_effort.
+	// Model is the model the replay runs as the agent, learn.observe_model, and
+	// Effort its level, learn.observe_effort.
 	Model  string
 	Effort string
 	Load   SessionLoader

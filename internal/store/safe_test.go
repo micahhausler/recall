@@ -128,3 +128,51 @@ func TestCheckCreds(t *testing.T) {
 		t.Errorf("mem store: %v", err)
 	}
 }
+
+// Two configs for one profile share its credential cache, so the
+// credential_process runs once.
+func TestAWSConfigSharesCredsPerProfile(t *testing.T) {
+	isolateAWS(t)
+	counter := filepath.Join(t.TempDir(), "runs")
+	script := filepath.Join(t.TempDir(), "creds.sh")
+	body := "#!/bin/sh\necho run >> " + counter + "\n" +
+		`echo '{"Version": 1, "AccessKeyId": "AKIDEXAMPLE", "SecretAccessKey": "` + fakeSecret + `"}'` + "\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := "[profile recall-run]\nregion = us-west-2\ncredential_process = " + script + "\n"
+	if err := os.WriteFile(os.Getenv("AWS_CONFIG_FILE"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, region := range []string{"", "us-west-2"} {
+		cfg, err := AWSConfig(ctx, config.S3Settings{Profile: "recall-run", Region: region})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cfg.Credentials.Retrieve(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := os.ReadFile(counter); strings.Count(string(got), "run") != 1 {
+		t.Errorf("credential_process ran %d times, want once", strings.Count(string(got), "run"))
+	}
+}
+
+// A failure to get credentials inside an S3 call, such as an AssumeRole
+// 403, prints as the fixed line naming the profile.
+func TestSafeCredsRetrieval(t *testing.T) {
+	for _, msg := range []string{
+		"operation error S3: GetObject, get identity: get credentials: failed to refresh cached credentials, operation error STS: AssumeRole, https response error StatusCode: 403, api error AccessDenied: not authorized",
+		"failed to refresh cached credentials, no EC2 IMDS role found",
+	} {
+		err := Safe(errors.New(msg), "recall-run")
+		if !CredsFailure(err) || err.Error() != CredsFailed("recall-run") {
+			t.Errorf("%q: %v", msg, err)
+		}
+	}
+	plain := errors.New("operation error S3: GetObject, https response error StatusCode: 403, api error AccessDenied: Access Denied")
+	if err := Safe(plain, "recall-run"); err != plain {
+		t.Errorf("an S3 refusal changed: %v", err)
+	}
+}

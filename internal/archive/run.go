@@ -68,7 +68,7 @@ func (r *Runner) Run(ctx context.Context, lookback int, dryRun, offline bool) (i
 				fmt.Fprintf(r.Out, "%s: already in the store as %s, encrypted by a feature recall removed; the age CLI still reads it\n", w, r.Dest(sealed))
 				continue
 			}
-			n, up, err := r.one(ctx, h, w, key, dryRun, offline)
+			n, up, err := r.one(ctx, h, w, key, dryRun)
 			switch {
 			case err != nil:
 				fmt.Fprintf(r.Err, "%s: upload failed: %v\n", w, err)
@@ -84,7 +84,7 @@ func (r *Runner) Run(ctx context.Context, lookback int, dryRun, offline bool) (i
 	return failed, nil
 }
 
-func (r *Runner) one(ctx context.Context, h harness.Harness, w Week, key string, dryRun, offline bool) (msg string, uploaded bool, err error) {
+func (r *Runner) one(ctx context.Context, h harness.Harness, w Week, key string, dryRun bool) (msg string, uploaded bool, err error) {
 	start, end := w.Bounds(r.Loc)
 	files, err := h.WeekFiles(start, end)
 	if err != nil {

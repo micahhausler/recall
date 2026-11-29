@@ -564,7 +564,7 @@ func TestMapWorkersBounds(t *testing.T) {
 		b := base(t)
 		text := "host = \"laptop-a\"\n"
 		if tc.value != "" {
-			text += "[learn]\nmap_workers = " + tc.value + "\n"
+			text += "[learn]\nobserve_workers = " + tc.value + "\n"
 		}
 		write(t, b, text)
 		c, err := Load(b)
@@ -573,13 +573,13 @@ func TestMapWorkersBounds(t *testing.T) {
 		}
 		s, err := c.Settings("/home/you", "laptop-a")
 		if !tc.ok {
-			if err == nil || !strings.Contains(err.Error(), "learn.map_workers must be 1 to 32") || !strings.Contains(err.Error(), "config.toml:3") {
-				t.Errorf("map_workers = %s: err = %v, want the bounds with file and line", tc.value, err)
+			if err == nil || !strings.Contains(err.Error(), "learn.observe_workers must be 1 to 32") || !strings.Contains(err.Error(), "config.toml:3") {
+				t.Errorf("observe_workers = %s: err = %v, want the bounds with file and line", tc.value, err)
 			}
 			continue
 		}
-		if err != nil || s.Learn.MapWorkers != tc.want {
-			t.Errorf("map_workers = %q: got %v, %v; want %d", tc.value, s, err, tc.want)
+		if err != nil || s.Learn.ObserveWorkers != tc.want {
+			t.Errorf("observe_workers = %q: got %v, %v; want %d", tc.value, s, err, tc.want)
 		}
 	}
 }
@@ -749,14 +749,14 @@ func TestKiroDefaults(t *testing.T) {
 	if strings.Join(s.Learn.Targets, ",") != strings.Join(want, ",") {
 		t.Errorf("targets = %v, want %v", s.Learn.Targets, want)
 	}
-	if s.Learn.MapModel != "auto" || s.Learn.ReduceModel != "auto" {
-		t.Errorf("models = %q, %q; want auto for kiro", s.Learn.MapModel, s.Learn.ReduceModel)
+	if s.Learn.ObserveModel != "auto" || s.Learn.ProposeModel != "auto" {
+		t.Errorf("models = %q, %q; want auto for kiro", s.Learn.ObserveModel, s.Learn.ProposeModel)
 	}
 }
 
 func TestKiroOnlyTargetsAndExplicitModels(t *testing.T) {
 	b := base(t)
-	write(t, b, "[harness.claude]\nenabled = false\n\n[harness.kiro]\n\n[learn]\nrunner = \"kiro\"\nmap_model = \"claude-sonnet-5.5\"\n")
+	write(t, b, "[harness.claude]\nenabled = false\n\n[harness.kiro]\n\n[learn]\nrunner = \"kiro\"\nobserve_model = \"claude-sonnet-5.5\"\n")
 	c, err := Load(b)
 	if err != nil {
 		t.Fatal(err)
@@ -768,8 +768,22 @@ func TestKiroOnlyTargetsAndExplicitModels(t *testing.T) {
 	if strings.Join(s.Learn.Targets, ",") != "/home/you/.kiro/steering/AGENTS.md" {
 		t.Errorf("targets = %v", s.Learn.Targets)
 	}
-	if s.Learn.MapModel != "claude-sonnet-5.5" || s.Learn.ReduceModel != "auto" {
-		t.Errorf("models = %q, %q", s.Learn.MapModel, s.Learn.ReduceModel)
+	if s.Learn.ObserveModel != "claude-sonnet-5.5" || s.Learn.ProposeModel != "auto" {
+		t.Errorf("models = %q, %q", s.Learn.ObserveModel, s.Learn.ProposeModel)
+	}
+}
+
+// A dry run or help runs no step.
+func TestRunsStepSkipsDryRun(t *testing.T) {
+	for _, cmd := range []string{"recall propose --dry-run", "recall observe --since 7d --dry-run", "recall sync --help", "recall propose -h"} {
+		for _, step := range LoopSteps {
+			if RunsStep(cmd, step) {
+				t.Errorf("%q runs %s", cmd, step)
+			}
+		}
+	}
+	if !RunsStep("recall propose --dry-run; recall propose", "propose") {
+		t.Error("a real propose after a dry run doesn't count")
 	}
 }
 
@@ -804,7 +818,7 @@ func TestRunsStep(t *testing.T) {
 		{"recall archive-chats", "archive", true},
 		{"recall archive-chats --lookback 4", "archive", true},
 		{"recall archive", "archive", true},
-		{"recall archive --dry-run", "archive", true},
+		{"recall archive --dry-run", "archive", false},
 		{"recall archive-chats check", "archive", false},
 		{"recall archive-chats info", "archive", false},
 		{"recall archive-chats build 2026-W45 out.tar.zst", "archive", false},
@@ -970,9 +984,9 @@ func TestPrimaryHarnessDefaults(t *testing.T) {
 		if l.EvidenceTrailer != wantTrailer {
 			t.Errorf("%s: evidence trailer = %q, want %q", tc.name, l.EvidenceTrailer, wantTrailer)
 		}
-		if l.Runner != tc.runner || l.Skills != tc.skills || l.MapModel != tc.model || l.ApplyModel != tc.model {
+		if l.Runner != tc.runner || l.Skills != tc.skills || l.ObserveModel != tc.model || l.ApplyModel != tc.model {
 			t.Errorf("%s: runner, skills, map model, apply model = %q, %q, %q, %q; want %q, %q, %q, %q",
-				tc.name, l.Runner, l.Skills, l.MapModel, l.ApplyModel, tc.runner, tc.skills, tc.model, tc.model)
+				tc.name, l.Runner, l.Skills, l.ObserveModel, l.ApplyModel, tc.runner, tc.skills, tc.model, tc.model)
 		}
 	}
 }
@@ -1099,7 +1113,7 @@ func TestHarnessImportErrors(t *testing.T) {
 func TestEffortLevels(t *testing.T) {
 	for _, level := range []string{"low", "medium", "high", "xhigh", "max"} {
 		b := base(t)
-		write(t, b, fmt.Sprintf("[learn]\nmap_effort = %q\nreduce_effort = %q\napply_effort = %q\n", level, level, level))
+		write(t, b, fmt.Sprintf("[learn]\nobserve_effort = %q\npropose_effort = %q\napply_effort = %q\n", level, level, level))
 		c, err := Load(b)
 		if err != nil {
 			t.Fatal(err)
@@ -1108,8 +1122,8 @@ func TestEffortLevels(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", level, err)
 		}
-		if l := s.Learn; l.MapEffort != level || l.ReduceEffort != level || l.ApplyEffort != level {
-			t.Errorf("%s: efforts = %q, %q, %q", level, l.MapEffort, l.ReduceEffort, l.ApplyEffort)
+		if l := s.Learn; l.ObserveEffort != level || l.ProposeEffort != level || l.ApplyEffort != level {
+			t.Errorf("%s: efforts = %q, %q, %q", level, l.ObserveEffort, l.ProposeEffort, l.ApplyEffort)
 		}
 	}
 	b := base(t)
@@ -1122,8 +1136,8 @@ func TestEffortLevels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := s.Learn; l.MapEffort != "" || l.ReduceEffort != "" || l.ApplyEffort != "" {
-		t.Errorf("default efforts = %q, %q, %q; want empty", l.MapEffort, l.ReduceEffort, l.ApplyEffort)
+	if l := s.Learn; l.ObserveEffort != "" || l.ProposeEffort != "" || l.ApplyEffort != "" {
+		t.Errorf("default efforts = %q, %q, %q; want empty", l.ObserveEffort, l.ProposeEffort, l.ApplyEffort)
 	}
 }
 
@@ -1135,7 +1149,7 @@ func TestEffortUnknownLevel(t *testing.T) {
 		{"claude", "none", "claude runner takes"},
 		{"kiro", "minimal", "kiro runner takes; want one of none, low, medium, high, xhigh, max"},
 	} {
-		for _, key := range []string{"map_effort", "reduce_effort", "apply_effort"} {
+		for _, key := range []string{"observe_effort", "propose_effort", "apply_effort"} {
 			b := base(t)
 			write(t, b, fmt.Sprintf("[learn]\nrunner = %q\n%s = %q\n", c.runner, key, c.level))
 			cfg, err := Load(b)
@@ -1149,13 +1163,13 @@ func TestEffortUnknownLevel(t *testing.T) {
 		}
 	}
 	b := base(t)
-	write(t, b, "[learn]\nrunner = \"kiro\"\nmap_effort = \"none\"\n")
+	write(t, b, "[learn]\nrunner = \"kiro\"\nobserve_effort = \"none\"\n")
 	cfg, err := Load(b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, err := cfg.Settings("/home/you", "laptop-a"); err != nil || s.Learn.MapEffort != "none" {
-		t.Errorf("kiro map_effort none: %v", err)
+	if s, err := cfg.Settings("/home/you", "laptop-a"); err != nil || s.Learn.ObserveEffort != "none" {
+		t.Errorf("kiro observe_effort none: %v", err)
 	}
 }
 
@@ -1344,6 +1358,13 @@ func TestFreshTimer(t *testing.T) {
 	if got := planKeys(plan); !strings.Contains(got, "recur.jobs.archive-chats.enabled=false") || strings.Contains(got, "backup") || strings.Contains(got, "recall-sync") {
 		t.Errorf("reconfigure no with an old step job = %s", got)
 	}
+	// Reconfigured to a no that keeps them, the step jobs stay.
+	keep := a
+	keep.KeepJobs = true
+	plan, notes = Fresh(c, keep, "")
+	if got := planKeys(plan); strings.Contains(got, "archive-chats") || !strings.Contains(strings.Join(notes, "\n"), "stay on: archive-chats") {
+		t.Errorf("reconfigure no keeping jobs = %s, %v", got, notes)
+	}
 	// Reconfigured to no, jobs that run the whole loop stay, and only the timer turns off.
 	loop := "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"recall archive; recall observe; recall propose\"\n"
 	c = loadText(t, loop+"[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\nenabled = false\n")
@@ -1368,6 +1389,35 @@ func TestFreshTimer(t *testing.T) {
 
 // Weekly is the timer's default, not a requirement: --reconfigure keeps a
 // schedule a file sets without copying it, and an answer replaces it.
+// A timer another file declares turns off the step jobs it replaces, as
+// one init installs does; one that file turned off doesn't.
+func TestFreshDeclaredTimerReplacesStepJobs(t *testing.T) {
+	sync := "[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n"
+	step := "[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive\"\n"
+	plan, _ := Fresh(loadText(t, sync+step), DefaultAnswers(), "/usr/bin")
+	if got := planKeys(plan); !strings.Contains(got, "recur.jobs.archive-chats.enabled=false") || strings.Contains(got, "recall-sync.enabled") {
+		t.Errorf("declared timer: plan = %s", got)
+	}
+	plan, _ = Fresh(loadText(t, sync+"enabled = false\n"+step), DefaultAnswers(), "/usr/bin")
+	if got := planKeys(plan); strings.Contains(got, "archive-chats") {
+		t.Errorf("declared timer turned off: plan = %s", got)
+	}
+}
+
+// A declared recall-sync whose command runs only some steps turns off
+// only the jobs whose steps it runs.
+func TestFreshCustomTimerKeepsOtherSteps(t *testing.T) {
+	sync := "[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall archive\"\n"
+	jobs := "[recur.jobs.obs]\nschedule = \"0 9 * * *\"\ncommand = \"recall observe\"\n" +
+		"[recur.jobs.arch]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive\"\n" +
+		"[recur.jobs.both]\nschedule = \"0 9 * * 2\"\ncommand = \"recall archive; recall observe\"\n"
+	plan, _ := Fresh(loadText(t, sync+jobs), DefaultAnswers(), "/usr/bin")
+	got := planKeys(plan)
+	if !strings.Contains(got, "recur.jobs.arch.enabled=false") || strings.Contains(got, "recur.jobs.obs.") || strings.Contains(got, "recur.jobs.both.") {
+		t.Errorf("custom timer: plan = %s", got)
+	}
+}
+
 func TestFreshTimerSchedule(t *testing.T) {
 	a := DefaultAnswers()
 	a.Reconfigure = true
@@ -1511,7 +1561,7 @@ func TestFreshAdvanced(t *testing.T) {
 	a.Credentials = []string{"recall-github-app", "token"}
 	a.Assignees = []string{"you"}
 	a.RedactOff = true
-	a.Models = map[string]string{"map": "haiku", "reduce": "opus"}
+	a.Models = map[string]string{"observe": "haiku", "propose": "opus"}
 	a.Efforts = map[string]string{"apply": "low"}
 	a.Check = "gitleaks stdin --redact --no-banner"
 	plan, _ := Fresh(loadText(t, ""), a, "")
@@ -1519,7 +1569,7 @@ func TestFreshAdvanced(t *testing.T) {
 	want := `harness.claude.enabled=false harness.kiro.enabled=true store.kind="fs" store.path="~/recall-store" learn.review="branch" learn.repos=[] ` +
 		`recur.jobs.recall-sync.schedule="0 12 * * 1" recur.jobs.recall-sync.command="recall sync" ` +
 		`review.credentials.command=["recall-github-app", "token"] review.assignees=["you"] archive-chats.redact=false ` +
-		`learn.map_model="haiku" learn.reduce_model="opus" learn.apply_effort="low" learn.check="gitleaks stdin --redact --no-banner"`
+		`learn.observe_model="haiku" learn.propose_model="opus" learn.apply_effort="low" learn.check="gitleaks stdin --redact --no-banner"`
 	if got != want {
 		t.Errorf("plan:\n got %s\nwant %s", got, want)
 	}
@@ -1541,13 +1591,13 @@ func TestFreshAdvanced(t *testing.T) {
 	a.Detected = []string{HarnessKiro}
 	a.Off = []string{HarnessKiro}
 	a.Assignees = []string{"other"}
-	a.Models = map[string]string{"map": "haiku"}
-	plan, notes := Fresh(loadText(t, "[review]\nassignees = [\"you\"]\n[learn]\nmap_model = \"sonnet\"\n"), a, "")
+	a.Models = map[string]string{"observe": "haiku"}
+	plan, notes := Fresh(loadText(t, "[review]\nassignees = [\"you\"]\n[learn]\nobserve_model = \"sonnet\"\n"), a, "")
 	got = planKeys(plan)
-	if !strings.HasPrefix(got, "harness.kiro.enabled=false ") || strings.Contains(got, "assignees") || strings.Contains(got, "map_model") {
+	if !strings.HasPrefix(got, "harness.kiro.enabled=false ") || strings.Contains(got, "assignees") || strings.Contains(got, "observe_model") {
 		t.Errorf("plan = %s", got)
 	}
-	if all := strings.Join(notes, "\n"); !strings.Contains(all, `review.assignees = ["you"], as configured`) || !strings.Contains(all, `learn.map_model = "sonnet", as configured`) {
+	if all := strings.Join(notes, "\n"); !strings.Contains(all, `review.assignees = ["you"], as configured`) || !strings.Contains(all, `learn.observe_model = "sonnet", as configured`) {
 		t.Errorf("notes = %v", notes)
 	}
 }
@@ -1574,5 +1624,78 @@ func TestCleanRecurPath(t *testing.T) {
 	in := strings.Join([]string{"/usr/local/bin", "", ".", "bin", tmp, "/usr/bin", "./x", os.TempDir(), "/opt/bin"}, sep)
 	if got, want := cleanRecurPath(in), strings.Join([]string{"/usr/local/bin", "/usr/bin", "/opt/bin"}, sep); got != want {
 		t.Errorf("cleanRecurPath = %q, want %q", got, want)
+	}
+}
+
+// A warning's value is the one its own file sets.
+func TestWarningValueIsItsFiles(t *testing.T) {
+	b := base(t)
+	write(t, b, "[learn]\nmap_model = \"haiku\"\n")
+	drop := filepath.Join(filepath.Dir(b), "config.d", "10.toml")
+	write(t, drop, "[learn]\nmap_model = \"opus\"\n")
+	c, err := Load(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := c.Warnings()
+	if len(ws) != 1 || ws[0].Origin.File != drop || ws[0].Value != "opus" {
+		t.Fatalf("warnings = %v, value %v", ws, ws[0].Value)
+	}
+	if err := os.Remove(drop); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = Load(b); err != nil {
+		t.Fatal(err)
+	}
+	if ws := c.Warnings(); len(ws) != 1 || ws[0].Origin.File != b || ws[0].Value != "haiku" {
+		t.Errorf("warnings = %v", ws)
+	}
+}
+
+// On a shared store the loop also uploads, which only `recall sync` runs,
+// so step jobs without it don't skip the timer; on fs they do.
+func TestFreshTimerSharedStore(t *testing.T) {
+	steps := "[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive-chats run\"\n" +
+		"[recur.jobs.learn]\nschedule = \"0 10 * * 1\"\ncommand = \"recall learn map && recall learn run\"\n"
+	s3 := "[store]\nkind = \"s3\"\n[store.s3]\nbucket = \"example-bucket\"\n"
+	keep := DefaultAnswers()
+	keep.Store = ""
+	plan, _ := Fresh(loadText(t, s3+steps), keep, "/usr/bin")
+	got := planKeys(plan)
+	for _, want := range []string{"recur.jobs.recall-sync.command", "recur.jobs.archive-chats.enabled=false", "recur.jobs.learn.enabled=false"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("s3 step jobs: plan misses %s: %s", want, got)
+		}
+	}
+	a := DefaultAnswers()
+	a.Store = "s3"
+	if got := planKeys(func() []KV { p, _ := Fresh(loadText(t, steps), a, "/usr/bin"); return p }()); !strings.Contains(got, "recur.jobs.recall-sync.command") {
+		t.Errorf("s3 answered, step jobs: plan = %s", got)
+	}
+	plan, notes := Fresh(loadText(t, steps), keep, "/usr/bin")
+	if got := planKeys(plan); strings.Contains(got, "recur.") || !strings.Contains(strings.Join(notes, "\n"), "no recall-sync job") {
+		t.Errorf("fs step jobs: plan = %s, notes = %v", got, notes)
+	}
+}
+
+func TestRunsLoopSharedStore(t *testing.T) {
+	steps := RecurSettings{Jobs: map[string]Job{
+		"archive-chats": {Command: "recall archive-chats run"},
+		"learn":         {Command: "recall learn map; recall learn run"},
+	}}
+	if !steps.RunsLoop(true, false) || steps.RunsLoop(true, true) || steps.OwnJobsRunLoop(true, true) {
+		t.Errorf("step jobs: fs %v, shared %v", steps.RunsLoop(true, false), steps.RunsLoop(true, true))
+	}
+	sync := RecurSettings{Jobs: map[string]Job{SyncJob: {Command: SyncCommand}}}
+	if !sync.RunsLoop(true, true) || sync.OwnJobsRunLoop(true, true) {
+		t.Errorf("sync job on a shared store doesn't run the loop")
+	}
+	for _, cmd := range []string{"recall observe", "recall archive", "recall propose", "recall learn run"} {
+		if RunsStep(cmd, UploadStep) {
+			t.Errorf("%q runs the upload", cmd)
+		}
+	}
+	if SharedStore("fs") || SharedStore("") || !SharedStore("s3") {
+		t.Error("SharedStore")
 	}
 }

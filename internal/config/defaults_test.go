@@ -19,8 +19,8 @@ var noDefault = map[string]bool{
 	"recur.cron_tz":                 true,
 	"recur.jobs.<name>.schedule":    true,
 	"recur.jobs.<name>.command":     true,
-	"learn.map_effort":              true,
-	"learn.reduce_effort":           true,
+	"learn.observe_effort":          true,
+	"learn.propose_effort":          true,
 	"learn.apply_effort":            true,
 	"learn.repos":                   true,
 	"learn.repo_notes":              true,
@@ -87,7 +87,7 @@ func TestDefaultsFollowSettings(t *testing.T) {
 		"store.kind":                    `"fs"`,
 		"store.path":                    `"~/recall-store"`,
 		"store.s3.profile":              Unset,
-		"learn.map_workers":             "4",
+		"learn.observe_workers":         "4",
 		"learn.budget":                  "0",
 		"learn.review":                  `"pr"`,
 		"learn.targets":                 `["~/.claude/CLAUDE.md"]`,
@@ -115,20 +115,20 @@ func TestDefaultsFollowLoadedConfig(t *testing.T) {
 		want       map[string]string
 	}{
 		{"kiro only", "[harness.claude]\nenabled = false\n[harness.kiro]\n", map[string]string{
-			"learn.runner":       `"kiro"`,
-			"learn.targets":      `["~/.kiro/steering/AGENTS.md"]`,
-			"keep.targets":       `["~/.kiro/steering/AGENTS.md"]`,
-			"learn.map_model":    `"auto"`,
-			"learn.reduce_model": `"auto"`,
-			"learn.apply_model":  `"auto"`,
+			"learn.runner":        `"kiro"`,
+			"learn.targets":       `["~/.kiro/steering/AGENTS.md"]`,
+			"keep.targets":        `["~/.kiro/steering/AGENTS.md"]`,
+			"learn.observe_model": `"auto"`,
+			"learn.propose_model": `"auto"`,
+			"learn.apply_model":   `"auto"`,
 		}},
 		{"two harnesses", "[harness.kiro]\n", map[string]string{
 			"learn.runner":  `"claude"`,
 			"learn.targets": `["~/.claude/CLAUDE.md", "~/.kiro/steering/AGENTS.md"]`,
 		}},
 		{"kiro runner", "learn.runner = \"kiro\"\n", map[string]string{
-			"learn.map_model":    `"auto"`,
-			"learn.reduce_model": `"auto"`,
+			"learn.observe_model": `"auto"`,
+			"learn.propose_model": `"auto"`,
 		}},
 	} {
 		got := defaultsOf(t, loadText(t, c.text), "/home/you")

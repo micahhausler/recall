@@ -53,15 +53,15 @@
 # The harness CLI model calls go through: "claude" or "kiro". Default: the primary harness.
 # learn.runner = "claude"
 # The model that observes one session; kiro's default is "auto".
-# learn.map_model = "sonnet"
+# learn.observe_model = "sonnet"
 # The model that folds observations into proposals; kiro's default is "auto".
-# learn.reduce_model = "opus"
+# learn.propose_model = "opus"
 # The model that applies reviewed proposals; kiro's default is "auto".
 # learn.apply_model = "sonnet"
 # The observe step's effort; unset passes no --effort, and a change observes every session again.
-# learn.map_effort = "high"  # example
+# learn.observe_effort = "high"  # example
 # The propose step's effort; unset passes no --effort.
-# learn.reduce_effort = "high"  # example
+# learn.propose_effort = "high"  # example
 # The apply step's effort; unset passes no --effort.
 # learn.apply_effort = "high"  # example
 # The tracked harness settings file a graduated rule may become a hook or deny rule in. Default: unset.
@@ -84,7 +84,7 @@
 # Token cap per context file; 0 is no cap.
 # learn.budget = 0
 # Sessions observed at once, 1 to 32.
-# learn.map_workers = 4
+# learn.observe_workers = 4
 # Replay the moment behind each new rule and hold back one that changes nothing.
 # learn.replay = false
 # Sessions of the same counted repeat that let a new rule rest on repeats alone; 0 is off.

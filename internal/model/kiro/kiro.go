@@ -30,7 +30,7 @@ func New() model.Runner { return &Runner{} }
 // Kiro saves every run as a session, so the runner deletes it afterward;
 // otherwise recall would read its own runs back as transcripts. The cleanup
 // deletes only the session the stream named, the one session known to be
-// this run's: other runners run beside this one (learn.map_workers), and
+// this run's: other runners run beside this one (learn.observe_workers), and
 // the owner may open Kiro during a scheduled run, so a session that merely
 // appeared meanwhile is never touched. A run that crashes before the stream
 // names its session leaks it instead, with a log line; the map's self-input

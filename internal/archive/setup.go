@@ -156,9 +156,10 @@ func checkHost(host string) error {
 	return nil
 }
 
-// IsDenied reports a 403 or AccessDenied.
+// IsDenied reports a 403 or AccessDenied from S3; a failure to get
+// credentials, such as an AssumeRole 403, isn't one.
 func IsDenied(err error) bool {
-	if err == nil {
+	if err == nil || store.CredsFailure(err) || store.Safe(err, "") != err {
 		return false
 	}
 	var ae smithy.APIError

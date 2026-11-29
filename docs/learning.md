@@ -26,7 +26,7 @@ proposed edits -> apply (worktree per repo) -> a pull request or branch per repo
 ```
 
 - **Model calls go through the harness's own CLI.** recall runs it headless with no tools, text in on stdin and text out on stdout, as `claude -p --disallowedTools '*'` or `kiro-cli chat --no-interactive --trust-tools=`. No API client lives in the binary, so existing auth, billing, and model selection work unchanged. The session Kiro saves for such a run is deleted.
-- **Each step's effort is pinned by config, or left to the harness.** `learn.map_effort`, `learn.reduce_effort`, and `learn.apply_effort` set the effort level each step's model runs at, from the runner's own levels, and replays run at the map's.
+- **Each step's effort is pinned by config, or left to the harness.** `learn.observe_effort`, `learn.propose_effort`, and `learn.apply_effort` set the effort level each step's model runs at, from the runner's own levels, and replays run at observe's.
   Through claude the level is `--effort`, and `CLAUDE_CODE_EFFORT_LEVEL`, which outranks the flag, is dropped from the run's environment.
   Through kiro the level is `--effort`, which holds for that run only, and `none` is a level too; which levels a given model honors is Kiro's to decide.
   An unset level passes nothing, and the harness default applies.
@@ -46,7 +46,7 @@ The structured output lines, the fingerprint cache, the compression before the m
 The prompts live in `internal/learn/prompts` and are compiled into the binary, so each release pins the wording every step runs on.
 Each prompt describes its input and fixes the shape of its output, which the binary parses.
 `apply-text.md` is a variant of `apply.md`, so the table counts it with apply. Changing `map.md` or either rule-hit prompt changes every session's fingerprint, so the next map reads each session again.
-The map model and `learn.map_effort` are part of the fingerprint too, so changing either maps every session again; an unset effort adds nothing to it.
+`learn.observe_model` and `learn.observe_effort` are part of the fingerprint too, so changing either observes every session again; an unset effort adds nothing to it.
 
 | Prompt | Step | What it asks for | What comes back |
 | --- | --- | --- | --- |
@@ -202,13 +202,14 @@ A proposal the owner closes is a judgment, and the loop keeps it.
 
 `recall init` installs one timer, weekly by default, that runs `recall sync`, the same on every harness.
 Weekly, Monday at noon, is the default schedule, not a requirement: `recall init --advanced` asks for any five-field cron schedule, and `--reconfigure` keeps a schedule already set.
-`recall config set recur.jobs.recall-sync.schedule '<cron>'` changes it later, and `recall config doctor` then reinstalls the timer; `recall recur sync` does too.
+`recall config set recur.jobs.recall-sync.schedule '<cron>'` changes it later, and `recall config doctor` then updates the timer; `recall recur sync` does too.
 On macOS, init refuses a schedule that expands to more than 500 launchd calendar intervals, which launchd can't install.
 Each step of a sync runs only when it is due, so a timer that fires more often than weekly never archives a week twice or proposes more than once a week, though the imports run on every firing.
 `recall sync` is the scheduled form of the loop's steps ([commands.md](commands.md)).
 Every machine archives, observes, and uploads its observations; only the proposing machine runs the imports and proposes.
 Sync takes a lock under `~/.local/state/recall`, so two syncs never run at once.
 Propose runs a week after its last settled run, and a failed propose waits a day, so a reduce that keeps failing can't become a paid model call per sync.
+Propose runs at most once a week whatever the timer's schedule: the week is fixed, not a key, so a daily timer still proposes weekly, and a monthly one proposes monthly.
 The plugin carries one harness hook, on session start, which prints the notes for the session's repo and nothing for a repo with no notes.
 
 - **Session start only reads a file.** `recall hook session-start` looks up the origin of the checkout the session starts in and prints that repo's notes as added context: no store, no network, and no model. A session that moves into a repo after it starts gets no repo note.
@@ -225,13 +226,14 @@ The plugin carries one harness hook, on session start, which prints the notes fo
 - **`recall init` installs one timer.** A yes to "Run automatically?" declares the recur job `recall-sync` (`recall sync`, on `0 12 * * 1` unless `--advanced` picks another schedule) and installs it into cron or launchd.
   Init sets `PATH` in `recur.env` to its own, without empty, relative, or temporary-directory entries, and keeps the other entries, so the scheduler finds `recall` and the harness CLI.
   When that leaves out the directory the runner's CLI is in, the summary warns and names it.
-  A `recall-sync` job a config file already declares, such as one shared from another machine, is installed after the confirmation when this machine's scheduler lacks it or is out of date, and init sets `PATH` in `recur.env` for it when no file sets `recur.env`.
+  A `recall-sync` job a config file already declares, such as one shared from another machine, is installed after the confirmation when this machine's scheduler lacks it or is out of date, and init sets `PATH` in `recur.env` for it when no file sets `recur.env`; init turns off the recur jobs on this machine it replaces.
   Init and `recall recur sync` never write a crontab they couldn't read.
-  A `crontab -l` that fails reads as an empty crontab only when it says so, as cron's "no crontab for you" or busybox's "can't open 'you': No such file or directory".
+  A `crontab -l` that fails reads as an empty crontab only when it says so, as cron's "no crontab for you" or busybox's "can't open 'you': No such file or directory" naming the current user.
   Any other failure shows on the summary, `recall status`, and `recall config doctor`, and init installs no timer.
-  `recall init` skips the question when older recur jobs already run every step the machine needs: archive and observe, plus propose on the proposing machine.
+  `recall init` skips the question when older recur jobs already run every step the machine needs: archive and observe, plus propose on the proposing machine, plus the upload on a store that isn't `fs`.
+  Only `recall sync` uploads the observations in `~/.local/state/recall/pending/`, so on an S3 store, step jobs such as `recall archive` and `recall learn run` never cover the loop without a job that runs `recall sync`; `recall status` shows upload as off, and `recall config doctor` names the jobs.
   Otherwise, and always on `recall init --reconfigure`, a yes turns off each older recur job that runs a loop step, so no step runs twice.
-  On `recall init --reconfigure`, a no turns those jobs off too, unless they already run every step the machine needs; then they stay on.
+  On `recall init --reconfigure`, a no turns those jobs off too, unless they already run every step the machine needs or the timer is already off; then they stay on.
 
 ## Observe-call cost estimates come from a price table
 
@@ -332,9 +334,9 @@ Rules in both ride the same ledger, and the targets stay per harness so each fil
 ## Status and doctor: when a setup breaks after init
 
 `recall status` reports what is on, when each step last ran, and what is failing, and changes nothing.
-`recall config doctor` checks each setting against the machine and the store and prints the fix for each problem it finds: a timer that doesn't match the declared jobs, a context file outside a git checkout, a `host` that drifted, a key the schema doesn't know, observations waiting more than 8 days to upload, a `gh` that isn't signed in, a runner CLI missing from `PATH` or from the `PATH` in `recur.env` the timer runs with, and the stale paths and commands `recall lint` finds.
+`recall config doctor` checks each setting against the machine and the store and prints the fix for each problem it finds: a timer that doesn't match the declared jobs, a context file outside a git checkout, a `host` that drifted, a key the schema doesn't know, observations waiting more than 8 days to upload, a `gh` that isn't signed in, a runner CLI missing from `PATH` or from the `PATH` the timer runs with, and the stale paths and commands `recall lint` finds.
 In a terminal it asks before it writes config or changes the timer, `--yes` applies those fixes without asking, and `--dry-run` only prints.
-A key recall removed is offered for removal with a default of yes, and a key recall has never heard of defaults to no and `--yes` leaves it, since a newer recall on another machine may use it.
+A key recall renamed moves to its new name with its value, and a key recall removed is offered for removal with a default of yes, and a key recall has never heard of defaults to no and `--yes` leaves it, since a newer recall on another machine may use it.
 Doctor never edits a context file, never moves the proposing machine, and never changes a key `recall init` asks about; `recall init --reconfigure` and `recall init --claim` do those.
 With `learn.review` set to `pr`, doctor checks that `gh` is installed and that `gh auth status` passes, and prints none of `gh`'s output.
 Doctor never runs `review.credentials.command`, so it doesn't check the credential that command supplies; with the command set, it checks only that `gh` is installed.

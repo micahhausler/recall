@@ -17,6 +17,9 @@ recall's config is layered TOML.
 - A key the schema doesn't know warns on stderr with its file and line and is ignored, so an older binary runs with a newer config.
 - A removed key's warning names what replaces it.
 - `recall config doctor` offers to remove each key the schema doesn't know: a removed key defaults to yes, and a key recall has never heard of defaults to no.
+- A renamed key, such as `learn.map_model`, keeps the value that wins by file rank, with an old name counting as its new one and the new name winning within one file.
+  In `config.d/90-set.local.toml`, doctor moves the old key to its new name when the new name is unset or set only in a file that drop-in outranks, and deletes it when the new name is set in that drop-in or a later file.
+  In any other file, doctor deletes the old key only beside its new name, and otherwise prints the move or the delete to make by hand.
 - The removed `store.encrypt.*` keys, a known key with a bad value or the wrong shape, and `recall config set` of a key the schema doesn't know still fail.
 
 ## Keys whose behavior isn't obvious from their name
@@ -29,7 +32,7 @@ recall's config is layered TOML.
 - `learn.runner` defaults to the primary harness: `kiro` when `harness.claude.enabled` is false and a `[harness.kiro]` table is declared, and `claude` otherwise.
 - `learn.repos` lets a lesson whose every session ran in a listed repo land in that repo's `CLAUDE.md`, `.claude/CLAUDE.md`, or `AGENTS.md`, a path-scoped rule under `.claude/rules`, or a directory's own `CLAUDE.md`.
 - `learn.targets` and `learn.repos` count only files git tracks, so a checkout at `~` skips the untracked and ignored context files under it.
-- `learn.map_model`, `learn.reduce_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "kiro"`, and `kiro-cli chat --list-models` lists the IDs Kiro accepts.
+- `learn.observe_model`, `learn.propose_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "kiro"`, and `kiro-cli chat --list-models` lists the IDs Kiro accepts.
 - `learn.budget` left at 0 caps nothing, and the reduce still reports what each file and each rule costs in tokens.
 - `learn.retire_days` is also how far back the reduce reads observations, and `recall propose --window 365d` or `--window all` sets the window for one run.
 - `learn.repo_notes` must sit inside a git checkout, and config load refuses a directory under a `keep.public` path, since repo notes describe other people's repos.
@@ -40,7 +43,8 @@ recall's config is layered TOML.
 - `learn.repeat_evidence_sessions` never counts an expected nonzero exit, such as a `grep` that matched nothing or a `diff` that found differences.
 - `learn.evidence` sources are scanned on every `recall sync` and every `recall observe`.
 - `recur.cron_tz` is written as `CRON_TZ` at the top of the generated crontab block; launchd always uses the Mac's timezone.
-- `recur.env` expands `$HOME` and `~` at run time.
+- `recur.env` expands `$HOME` and `~` at run time, and its last `PATH` entry is the one a job runs with.
+- `recall config doctor` checks the runner CLI on the `PATH` the scheduler gives a job that runs the loop: `recur.env`'s, with `$PATH` as the scheduler's default, or that default when `recur.env` sets none; cron's default is `/usr/bin:/bin`, and launchd's adds `/usr/sbin:/sbin`.
 - An import that `recall sync` runs on a timer finds a bare-named plugin on `recur.env`'s `PATH`, so the plugin must be on it; an import run by hand uses your shell's `PATH`.
 - `lint.ignore` lets a drop-in skip a context file that sparse checkout keeps off this machine.
 - `extensions.<name>` keys a list of files by skill name (`keep`, `recur`, `report-issue`), `learn-reduce`, or `learn-apply`; a missing file is skipped with a warning, and a later file replaces the list.

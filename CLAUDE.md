@@ -55,8 +55,8 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
   `keys` turns a `<kind>:<path>` reference into a signer: `file`, `tpm` (only `device_linux.go` touches a real TPM; tests use a simulator), and `ssh-agent` (`agenttest.Fake` is an in-process agent); `config` is the per-machine config file.
 - `examples/import-example`: an example import plugin built on `api/imports/v1/command`, which maps a synthetic source file of flat turns and of a message tree; `cmd/recall`'s end-to-end import test builds and runs it.
   CI builds and tests it, and GoReleaser never ships it.
-- `hack/gendocs`: renders `docs/commands.md` from the built binary's help and `docs/config.md` from its template and the schema's defaults; prose lives only in its templates.
-  `go generate ./hack/gendocs` rewrites both, and its test fails when either differs from what it renders.
+- `hack/gendocs`: renders `docs/commands.md` from the built binary's help, `docs/config.md` from its template and the schema's defaults, and `docs/store.md` from its template and the policy JSON in `docs/policies/`; prose lives only in its templates.
+  `go generate ./hack/gendocs` rewrites `docs/policies/` from `internal/archive`'s policy builders, then all three docs, and its test fails when a doc differs from what it renders; `internal/archive`'s `TestPolicyFiles` fails when a policy file differs from its builder.
 - `hack/prices`: refreshes `internal/config/prices.json` from each provider's pricing page with one model call through `internal/model`, writing only an answer that passes the table's checks; its tests use a fake runner.
   GoReleaser ships neither `hack` command.
 - `internal/prompt`: the terminal prompter `recall init` and `recall config doctor` ask through, on `golang.org/x/term`: choose, pick, ask, and confirm, driven through an `io.Reader` and `io.Writer`, with `FakeRaw` standing in for raw mode in tests.
@@ -88,7 +88,7 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
   Every key is in the schema and in `config.reference.toml`: a decision most owners make gets a comment of at most three lines, and everything else goes under "Advanced" with one line.
   The README names a key only when a new owner must choose its value in the first week.
   Mechanics belong in `docs/`, never in a config comment.
-  Removing a key means adding a row for it, with the text that replaces it, to `removedKeys` in `internal/config/schema.go`; a key the schema doesn't know warns and is ignored.
+  Removing a key means adding a row for it, with the text that replaces it, to `removedKeys` in `internal/config/removed.go`; a key the schema doesn't know warns and is ignored.
   A config key never changes between a value and a table; a new shape takes a new key name.
 - A command meant for people goes in `recall --help`, and a command called by the timer, skills, hooks, or scripts goes in `recall --help --all`.
   Leaving a command out of `--help` removes it from the README and top-level help, never from the binary, and a hidden command stays callable across releases.

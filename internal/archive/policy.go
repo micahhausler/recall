@@ -39,7 +39,7 @@ func RunPolicy(bucket, region string, harnesses []string) policy.Policy {
 	for _, h := range harnesses {
 		objects = append(objects, arn+"/"+h+"/*")
 	}
-	objects = append(objects, arn+"/analysis/*", arn+"/ledger/*", arn+"/learn/reducer")
+	objects = append(objects, arn+"/analysis/*", arn+"/ledger/*", arn+"/learn/reducer", arn+"/learn/proposer")
 	return policy.Policy{
 		Version: policy.VersionLatest,
 		Statements: policy.NewStatementOrSlice(

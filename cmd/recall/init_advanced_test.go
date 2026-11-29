@@ -73,8 +73,8 @@ func TestInitAdvancedDefaults(t *testing.T) {
 	if got := strings.Join(s.Review.Credentials.Command, " "); got != "recall-github-app-fake token" {
 		t.Errorf("credentials command = %q", got)
 	}
-	if strings.Join(s.Review.Assignees, ",") != "you" || !s.Archive.Redact || s.Learn.MapModel != "sonnet" || s.Learn.MapEffort != "" || s.Learn.Check != "" {
-		t.Errorf("assignees %v, redact %v, map %q %q, check %q", s.Review.Assignees, s.Archive.Redact, s.Learn.MapModel, s.Learn.MapEffort, s.Learn.Check)
+	if strings.Join(s.Review.Assignees, ",") != "you" || !s.Archive.Redact || s.Learn.ObserveModel != "sonnet" || s.Learn.ObserveEffort != "" || s.Learn.Check != "" {
+		t.Errorf("assignees %v, redact %v, map %q %q, check %q", s.Review.Assignees, s.Archive.Redact, s.Learn.ObserveModel, s.Learn.ObserveEffort, s.Learn.Check)
 	}
 	if _, on := s.Harnesses[config.HarnessClaude]; !on {
 		t.Error("claude turned off")
@@ -129,7 +129,7 @@ func TestInitAdvancedAnswers(t *testing.T) {
 		t.Errorf("command %v, assignees %v, redact %v", s.Review.Credentials.Command, s.Review.Assignees, s.Archive.Redact)
 	}
 	l := s.Learn
-	if l.MapModel != "sonnet-9" || l.MapEffort != "low" || l.ReduceModel != "haiku" || l.ReduceEffort != "" ||
+	if l.ObserveModel != "sonnet-9" || l.ObserveEffort != "low" || l.ProposeModel != "haiku" || l.ProposeEffort != "" ||
 		l.ApplyModel != "sonnet" || l.ApplyEffort != "max" || l.Check != "gitleaks stdin --redact --no-banner" {
 		t.Errorf("learn = %+v", l)
 	}
@@ -137,7 +137,7 @@ func TestInitAdvancedAnswers(t *testing.T) {
 		t.Errorf("timer schedule = %q", got)
 	}
 	data, _ := os.ReadFile(filepath.Join(h.home, ".config", "recall", "config.d", config.SetFile))
-	if strings.Contains(string(data), "apply_model") || strings.Contains(string(data), "reduce_effort") {
+	if strings.Contains(string(data), "apply_model") || strings.Contains(string(data), "propose_effort") {
 		t.Errorf("Enter wrote a default:\n%s", data)
 	}
 }
@@ -171,7 +171,7 @@ func TestInitAdvancedTurnsAgentOff(t *testing.T) {
 // A key a file sets isn't asked; --reconfigure asks it again.
 func TestInitAdvancedSkipsSetKeys(t *testing.T) {
 	h := newInitHome(t, vetSessions)
-	writeConfig(t, h.home, "[learn]\nmap_model = \"haiku\"\n")
+	writeConfig(t, h.home, "[learn]\nobserve_model = \"haiku\"\n")
 	out := h.runInit(t, enters(3)+enters(9)+noNow+enter, "--advanced")
 	if strings.Contains(out, "Model for observe?") || !strings.Contains(out, "Model for propose?") {
 		t.Errorf("asked a set key:\n%s", out)
@@ -179,6 +179,45 @@ func TestInitAdvancedSkipsSetKeys(t *testing.T) {
 	out = h.runInit(t, enters(3)+enters(10)+noNow+enter, "--advanced", "--reconfigure")
 	if !strings.Contains(out, "Model for observe?\n") || !strings.Contains(out, "Answer [haiku]: ") {
 		t.Errorf("--reconfigure didn't ask the model again:\n%s", out)
+	}
+}
+
+// A value under a renamed key is the default --advanced offers, so Enter
+// keeps it under the new name.
+func TestInitAdvancedOffersRenamedValue(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	writeConfig(t, h.home, "[learn]\nmap_model = \"haiku\"\nreduce_effort = \"high\"\n")
+	out := h.runInit(t, enters(3)+enters(10)+noNow+enter, "--advanced", "--reconfigure")
+	if !strings.Contains(out, "Model for observe?\n") || !strings.Contains(out, "Answer [haiku]: ") {
+		t.Errorf("didn't offer the renamed key's value:\n%s", out)
+	}
+	if s := setKeys(t, h.home); s.Learn.ObserveModel != "haiku" || s.Learn.ProposeEffort != "high" {
+		t.Errorf("observe model %q, propose effort %q:\n%s", s.Learn.ObserveModel, s.Learn.ProposeEffort, out)
+	}
+}
+
+// The default --advanced offers is the value that wins by file rank,
+// under either name.
+func TestInitAdvancedOffersRankedRenamedValue(t *testing.T) {
+	for name, tc := range map[string]struct{ base, drop, want string }{
+		"old name outranks": {"[learn]\nobserve_model = \"opus\"\n", "[learn]\nmap_model = \"haiku\"\n", "haiku"},
+		"new name outranks": {"[learn]\nmap_model = \"haiku\"\n", "[learn]\nobserve_model = \"opus\"\n", "opus"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newInitHome(t, vetSessions)
+			writeConfig(t, h.home, tc.base)
+			drop := filepath.Join(h.home, ".config", "recall", "config.d", config.SetFile)
+			if err := os.MkdirAll(filepath.Dir(drop), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(drop, []byte(tc.drop), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out := h.runInit(t, enters(3)+enters(10)+noNow+enter, "--advanced", "--reconfigure")
+			if !strings.Contains(out, "Model for observe?\n") || !strings.Contains(out, "Answer ["+tc.want+"]: ") {
+				t.Errorf("didn't offer %s:\n%s", tc.want, out)
+			}
+		})
 	}
 }
 

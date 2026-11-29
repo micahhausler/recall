@@ -32,8 +32,6 @@ type Input struct {
 	TranscriptPath string `json:"transcript_path"`
 	CWD            string `json:"cwd"`
 	Event          string `json:"hook_event_name"`
-	// Reason is why a session ended.
-	Reason string `json:"reason"`
 }
 
 // ReadInput reads a hook's stdin. Input that isn't the expected JSON is an
@@ -65,11 +63,11 @@ func Touch(stamp string, now time.Time) error {
 	return os.Chtimes(stamp, now, now)
 }
 
-// Lock takes a lock directory so one background worker runs at a time. ok
-// is false when another holds it. A lock older than stale was left by a
-// worker that died, and is taken over. release gives the lock up only if
-// this worker still holds it: a worker that outlived stale and was taken
-// over must not free the lock of the worker that replaced it.
+// Lock takes a lock directory so one run of a sync, backfill, or import
+// holds it at a time. ok is false when another holds it. A lock older than
+// stale was left by a run that died, and is taken over. release gives the
+// lock up only if this run still holds it: a run that outlived stale and
+// was taken over must not free the lock of the run that replaced it.
 func Lock(dir string, stale time.Duration, now time.Time) (release func(), ok bool) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, false

@@ -40,6 +40,8 @@ type Config struct {
 	// tables is where each table was first declared.
 	tables   map[string]Origin
 	warnings []Warning
+	// trees is each file's own values, by path.
+	trees map[string]map[string]any
 }
 
 // EnvVar names the base config file, overriding the default path; the
@@ -79,7 +81,7 @@ func Load(base string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Config{Base: base, values: map[string]any{}, origin: map[string]Origin{}, tables: map[string]Origin{}}
+	c := &Config{Base: base, values: map[string]any{}, origin: map[string]Origin{}, tables: map[string]Origin{}, trees: map[string]map[string]any{}}
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -94,6 +96,7 @@ func Load(base string) (*Config, error) {
 			}
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
+		c.trees[f] = tree
 		lines := keyLines(data)
 		recordTables(tree, c.tables, f, lines, "")
 		mergeInto(c.values, tree, c.origin, f, lines, "")

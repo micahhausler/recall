@@ -1,0 +1,15 @@
+{
+  "Statement": [
+    {
+      "Action": [
+        "s3:CreateBucket",
+        "s3:PutBucketPolicy",
+        "s3:ListBucket"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an",
+      "Sid": "RecallBucketSetup"
+    }
+  ],
+  "Version": "2012-10-17"
+}

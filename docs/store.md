@@ -24,7 +24,8 @@ Init never prints credentials or tokens.
 | `analysis/<harness>/…` | every learning host, never overwritten | every learning host | map observations, pull-request evidence, and native memory notes |
 | `analysis/hits/<harness>/…` | every learning host, never overwritten | every learning host | rule hits |
 | `analysis/reviews/<host>/…` | a host that isn't the reducer, after a forced reduce and apply | the reducer, which deletes each one once it's folded into the ledger | reviews the store ledger doesn't carry yet |
-| `learn/reducer` | `recall init` on an unclaimed store, a reduce on an unclaimed store, and `recall init --claim` | every learning host | the one host that reduces |
+| `learn/reducer` | `recall init` on an unclaimed store, a reduce on an unclaimed store, and `recall init --claim` | every learning host | the proposing machine |
+| `learn/proposer` | the same writes, beside `learn/reducer` | a learning host, when `learn/reducer` is absent | the proposing machine, under its new name |
 | `ledger/<timestamp>Z` | the reducer, never overwritten | every learning host, newest first | versions of the rule ledger |
 | `learn/write-check/<host>` | `recall init` and `recall config doctor`, which delete it at once | nothing | an empty object that proves the run profile can write |
 
@@ -32,6 +33,9 @@ On an S3 store, a host writes its observations, rule hits, memory notes, and evi
 `<harness>` is `claude`, `kiro`, or the name of a `[harness.<name>]` table read through a `format`, such as an import's ([import.md](import.md)).
 Each is its own prefix, so the run policy needs `<name>/*` beside `claude/*`, and the policy `recall init` prints names every agent init turns on, including those `--advanced` keeps or turns on.
 A joining machine prints the run policy its own agents need, and the policy the run profile carries must include each of their prefixes.
+`learn/proposer` is the claim's new name, and this release writes it beside `learn/reducer`, which older releases read and write.
+`learn/reducer` holds the claim while both exist, since an older release that moves the claim writes only that one.
+A run policy from an older release grants only `learn/reducer`, and recall skips the refused write of `learn/proposer`.
 Uploads that never overwrite use `If-None-Match: *`; IAM can't require that header, so the policy can't enforce it.
 
 ## IAM actions follow from the calls recall makes
@@ -50,18 +54,23 @@ Uploads that never overwrite use `If-None-Match: *`; IAM can't require that head
 A joining machine, through `--join` or "no, join an existing store", prints only the run policy its agents need.
 Init prints neither when it keeps the shared store the config already names, and this page has both.
 The setup profile creates the bucket and puts its policy, once, and recall never writes it to config.
+[policies/](policies/) holds each of the three policies on this page as a JSON file, for this page's placeholder bucket.
 
 ```json
 {
-  "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "RecallBucketSetup",
+      "Action": [
+        "s3:CreateBucket",
+        "s3:PutBucketPolicy",
+        "s3:ListBucket"
+      ],
       "Effect": "Allow",
-      "Action": ["s3:CreateBucket", "s3:PutBucketPolicy", "s3:ListBucket"],
-      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an"
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an",
+      "Sid": "RecallBucketSetup"
     }
-  ]
+  ],
+  "Version": "2012-10-17"
 }
 ```
 
@@ -72,9 +81,10 @@ Init reads the account ID without calling STS for it, so the setup policy needs 
 Before the confirmation it reads only the config files and the environment, in the SDK's own order.
 With no profile chosen, environment access keys come first, and only with both a key ID and a secret; then an environment web identity role; then the profile `AWS_PROFILE` or `default` names.
 In a profile, `role_arn` wins, since the SDK assumes that role after resolving the profile's own credentials; then static keys, with their `aws_account_id` or the account the access key ID encodes; then `sso_account_id`.
-After the confirmation, init retrieves each profile's credentials once before its first bucket or store call, which for a `role_arn` profile is `sts:AssumeRole`, for SSO a token call, and for `credential_process` runs the process; `--dry-run` never retrieves them.
+After the confirmation, init retrieves each profile's credentials once before its first bucket or store call, and once in all when the run and setup profiles are the same one, which for a `role_arn` profile is `sts:AssumeRole`, for SSO a token call, and for `credential_process` runs the process; `--dry-run` never retrieves them.
 When none of the config's sources names the account, the setup profile's credentials name it.
 A failure to retrieve them stops init with one line, "the AWS profile <name>'s credentials didn't work", so it never reads as a refused call or a missing bucket; `recall config doctor`'s write check does the same for the run profile.
+Every other command that calls S3 prints the same line when the SDK fails to get credentials, such as an `sts:AssumeRole` that answers 403, instead of a refused bucket call.
 When the credentials don't carry it either, init stops and asks for `recall config set store.s3.bucket <name>`.
 A bucket name in the namespace form carries its region, which init uses over the profile's.
 A `store.s3.bucket` set before init names the bucket, and the profile, region, and bucket init used replace any set before.
@@ -87,51 +97,56 @@ Its `s3:ListBucket` has no prefix condition, so a missing key answers 404 rather
 
 ```json
 {
-  "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ListRecallBucket",
-      "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an"
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an",
+      "Sid": "ListRecallBucket"
     },
     {
-      "Sid": "ReadRecallObjects",
-      "Effect": "Allow",
       "Action": "s3:GetObject",
+      "Effect": "Allow",
       "Resource": [
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer"
-      ]
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/proposer"
+      ],
+      "Sid": "ReadRecallObjects"
     },
     {
-      "Sid": "WriteRecallObjects",
-      "Effect": "Allow",
       "Action": "s3:PutObject",
+      "Effect": "Allow",
       "Resource": [
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer"
-      ]
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/proposer"
+      ],
+      "Sid": "WriteRecallObjects"
     },
     {
-      "Sid": "ProposingMachinePrunesFoldedReviews",
-      "Effect": "Allow",
       "Action": "s3:DeleteObject",
-      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/reviews/*"
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/reviews/*",
+      "Sid": "ProposingMachinePrunesFoldedReviews"
     },
     {
-      "Sid": "InitWriteCheck",
+      "Action": [
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
       "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/write-check/*"
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/write-check/*",
+      "Sid": "InitWriteCheck"
     }
-  ]
+  ],
+  "Version": "2012-10-17"
 }
 ```
 
@@ -145,6 +160,30 @@ The probe repeats the newest ledger version's upload, with its own bytes and `If
 ## A new bucket gets S3's defaults, and init adds only the HTTPS-only policy
 
 After the confirmation, init calls `HeadBucket` with the setup profile, and only when no bucket answers does it call `CreateBucket` and `PutBucketPolicy` with a policy that denies every request not made over HTTPS.
+
+```json
+{
+  "Statement": [
+    {
+      "Action": "s3:*",
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": [
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/*"
+      ],
+      "Sid": "DenyInsecureTransport"
+    }
+  ],
+  "Version": "2012-10-17"
+}
+```
+
 A name in the namespace form, such as the default `chat-archive-<account id>-<region>-an`, is created in the account regional namespace; a configured name outside that form is created in the global namespace.
 A bucket that already exists keeps its own policy: `PutBucketPolicy` replaces a bucket's whole policy, so init prints the HTTPS-only statement for the owner to merge.
 When `CreateBucket` succeeds and `PutBucketPolicy` is refused, init says the bucket exists without its HTTPS-only policy, names the grant, and prints the `aws s3api put-bucket-policy` command that applies it.

@@ -20,8 +20,27 @@ type KV struct {
 // user-facing names.
 var LoopSteps = []string{"archive", "observe", "propose"}
 
+// UploadStep copies a machine's observations from pending/ to a store
+// that isn't fs; only `recall sync` runs it.
+const UploadStep = "upload"
+
+// SharedStore reports whether a store kind holds observations in pending/
+// until an upload, as every kind but fs does.
+func SharedStore(kind string) bool {
+	return kind != "" && kind != "fs"
+}
+
+// LoopStepsOn are the steps a machine runs on a store: LoopSteps, plus
+// UploadStep when shared.
+func LoopStepsOn(shared bool) []string {
+	if shared {
+		return append(slices.Clone(LoopSteps), UploadStep)
+	}
+	return LoopSteps
+}
+
 // JobRuns reports whether an enabled recur job's command runs step, one of
-// LoopSteps.
+// LoopStepsOn's.
 func (r RecurSettings) JobRuns(step string) bool {
 	for _, j := range r.Jobs {
 		if RunsStep(j.Command, step) {
@@ -32,13 +51,14 @@ func (r RecurSettings) JobRuns(step string) bool {
 }
 
 // RunsLoop reports whether enabled recur jobs run every step a machine
-// needs: archive and observe, plus propose when it proposes.
-func (r RecurSettings) RunsLoop(proposes bool) bool {
-	return runsLoop(r.JobRuns, proposes)
+// needs: archive and observe, plus propose when it proposes, plus upload
+// on a shared store.
+func (r RecurSettings) RunsLoop(proposes, shared bool) bool {
+	return runsLoop(r.JobRuns, proposes, shared)
 }
 
 // OwnJobsRunLoop is RunsLoop without the timer.
-func (r RecurSettings) OwnJobsRunLoop(proposes bool) bool {
+func (r RecurSettings) OwnJobsRunLoop(proposes, shared bool) bool {
 	return runsLoop(func(step string) bool {
 		for name, j := range r.Jobs {
 			if name != SyncJob && RunsStep(j.Command, step) {
@@ -46,11 +66,11 @@ func (r RecurSettings) OwnJobsRunLoop(proposes bool) bool {
 			}
 		}
 		return false
-	}, proposes)
+	}, proposes, shared)
 }
 
-func runsLoop(runs func(step string) bool, proposes bool) bool {
-	for _, step := range LoopSteps {
+func runsLoop(runs func(step string) bool, proposes, shared bool) bool {
+	for _, step := range LoopStepsOn(shared) {
 		if (step != "propose" || proposes) && !runs(step) {
 			return false
 		}
@@ -60,7 +80,7 @@ func runsLoop(runs func(step string) bool, proposes bool) bool {
 
 // RunsStep reports whether command runs step under its new or old spelling,
 // matched on whole words in each shell command it chains; `recall sync`
-// runs every step.
+// runs every step, and is the only command that runs UploadStep.
 func RunsStep(command, step string) bool {
 	for _, line := range strings.Split(command, "\n") {
 		for _, part := range strings.FieldsFunc(stripComment(line), func(r rune) bool { return strings.ContainsRune(";&|()", r) }) {
@@ -108,6 +128,9 @@ func wordsRunStep(words []string, step string) bool {
 		if w != "recall" && !strings.HasSuffix(w, "/recall") {
 			continue
 		}
+		if changesNothing(words[i+1:]) {
+			continue
+		}
 		w1, w2 := word(i+1), word(i+2)
 		if w1 == "sync" {
 			return true // runs every step
@@ -123,6 +146,22 @@ func wordsRunStep(words []string, step string) bool {
 			}
 		case "propose":
 			if (w1 == "learn" && w2 == "run") || w1 == "propose" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// changesNothing: a recall invocation's flags make it a dry run or help.
+func changesNothing(args []string) bool {
+	for _, a := range args {
+		if a == "recall" || strings.HasSuffix(a, "/recall") {
+			return false
+		}
+		switch strings.TrimLeft(a, "-") {
+		case "dry-run", "dry-run=true", "help", "h":
+			if strings.HasPrefix(a, "-") {
 				return true
 			}
 		}
@@ -169,6 +208,8 @@ type Answers struct {
 	Repos []string
 	// Schedule: install the `recall sync` timer.
 	Schedule bool
+	// KeepJobs: a reconfigured no keeps the recur jobs that run loop steps.
+	KeepJobs bool
 	// Cron is the timer's five-field schedule; "" keeps the configured
 	// one, or SyncDefaultSchedule when none is.
 	Cron string
@@ -189,7 +230,7 @@ type Answers struct {
 	// RedactOff turns archive-chats.redact off.
 	RedactOff bool
 	// Models and Efforts are learn.<step>_model and learn.<step>_effort by
-	// step: map, reduce, apply.
+	// step: observe, propose, apply.
 	Models, Efforts map[string]string
 	// Check is learn.check.
 	Check string
@@ -202,10 +243,7 @@ type S3Answer struct {
 }
 
 // Steps are the loop's model steps, in the order init asks about them.
-var Steps = []string{"map", "reduce", "apply"}
-
-// stepNames are the steps as user-facing text says them.
-var stepNames = map[string]string{"map": "observe", "reduce": "propose", "apply": "apply"}
+var Steps = []string{"observe", "propose", "apply"}
 
 // DefaultAnswers are what Enter gives on a new machine with no repos picked.
 func DefaultAnswers() Answers {
@@ -356,8 +394,11 @@ func (f *fresh) timer(path string) {
 		} else {
 			f.note("%s.command is already set; left as it is", base)
 			f.recurEnv(path)
+			if cmd, ok := c.Get(base + ".command"); ok {
+				f.replaceStepJobs(fmt.Sprint(cmd))
+			}
 		}
-	case !a.Reconfigure && jobsRunLoop(c, a.Proposes):
+	case !a.Reconfigure && jobsRunLoop(c, a):
 		f.note("no %s job: recur jobs already run every step this machine needs", SyncJob)
 	case a.Schedule:
 		f.timerOn(path)
@@ -365,8 +406,12 @@ func (f *fresh) timer(path string) {
 		if f.set(base + ".command") {
 			f.add(KV{base + ".enabled", "false", "turn the timer off"})
 		}
-		if jobsRunLoop(c, a.Proposes) {
+		if jobsRunLoop(c, a) {
 			f.note("the recur jobs that already run every step this machine needs stay on")
+			return
+		}
+		if a.KeepJobs {
+			f.note("the recur jobs that run loop steps stay on: %s", strings.Join(ownJobs(c), ", "))
 			return
 		}
 		for _, name := range jobsCovering(c) {
@@ -400,16 +445,29 @@ func (f *fresh) timerOn(path string) {
 	if on, ok := c.Get(base + ".enabled"); ok && on == false {
 		f.add(KV{base + ".enabled", "true", "turn the timer back on"})
 	}
-	for _, name := range jobsCovering(c) {
-		if name != SyncJob {
-			f.add(KV{"recur.jobs." + name + ".enabled", "false",
-				"turn off the recur job " + name + ", since `" + SyncCommand + "` runs its step"})
-		}
-	}
+	f.replaceStepJobs(SyncCommand)
 	if a.Reconfigure {
 		f.setRecurEnv(path)
 	} else {
 		f.recurEnv(path)
+	}
+}
+
+// replaceStepJobs turns off the recur jobs the timer's command replaces:
+// those whose every loop step it runs.
+func (f *fresh) replaceStepJobs(command string) {
+	for _, name := range ownJobs(f.c) {
+		job, _ := f.c.Get("recur.jobs." + name + ".command")
+		replaced := true
+		for _, step := range LoopSteps {
+			if RunsStep(fmt.Sprint(job), step) && !RunsStep(command, step) {
+				replaced = false
+			}
+		}
+		if replaced {
+			f.add(KV{"recur.jobs." + name + ".enabled", "false",
+				"turn off the recur job " + name + ", since `" + command + "` runs its step"})
+		}
 	}
 }
 
@@ -455,7 +513,7 @@ func advanced(a Answers, ask func(string) bool) []KV {
 		for _, step := range Steps {
 			key := "learn." + step + "_" + kind
 			if v := values[step]; v != "" && ask(key) {
-				plan = append(plan, KV{key, strconv.Quote(v), stepNames[step] + " with " + kind + " " + v})
+				plan = append(plan, KV{key, strconv.Quote(v), step + " with " + kind + " " + v})
 			}
 		}
 	}
@@ -463,6 +521,17 @@ func advanced(a Answers, ask func(string) bool) []KV {
 		plan = append(plan, KV{"learn.check", strconv.Quote(a.Check), "run `" + a.Check + "` on each staged diff; nonzero holds that repo back"})
 	}
 	return plan
+}
+
+// ownJobs is jobsCovering without the timer.
+func ownJobs(c *Config) []string {
+	var out []string
+	for _, name := range jobsCovering(c) {
+		if name != SyncJob {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // jobsCovering names the enabled recur jobs whose command runs a loop step.
@@ -529,8 +598,13 @@ func cleanRecurPath(path string) string {
 }
 
 // jobsRunLoop reports whether c's enabled recur jobs, other than the
-// timer, run every step a machine needs.
-func jobsRunLoop(c *Config, proposes bool) bool {
+// timer, run every step a machine needs on the store a chooses.
+func jobsRunLoop(c *Config, a Answers) bool {
+	kind := a.Store
+	if kind == "" {
+		v, _ := c.Get("store.kind")
+		kind, _ = v.(string)
+	}
 	var cmds []string
 	for _, name := range jobsCovering(c) {
 		if name == SyncJob {
@@ -547,7 +621,7 @@ func jobsRunLoop(c *Config, proposes bool) bool {
 			}
 		}
 		return false
-	}, proposes)
+	}, a.Proposes, SharedStore(kind))
 }
 
 // tomlValue renders a loaded value for a note.

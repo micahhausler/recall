@@ -4,7 +4,7 @@ Turns on:
   - review proposals as pull requests on each repo's remote
   - propose changes to your context files only, in no repo's own files
   - run `recall sync` every Monday at noon: archive, observe, and propose
-  - this machine becomes the store's proposing machine unless another machine claimed it first; init reads the claim from s3://chat-archive-123456789012-us-west-2-an/learn/reducer once you confirm
+  - this machine becomes the store's proposing machine unless another machine claimed it first; init reads the claim from s3://chat-archive-123456789012-us-west-2-an/learn/reducer and s3://chat-archive-123456789012-us-west-2-an/learn/proposer once you confirm
   - kept: store.kind = "s3", as configured
   - runner: claude, learn.runner's default for the enabled harnesses; observe, propose, and apply call claude
 
@@ -30,7 +30,7 @@ Context files:
 
 Writes:
   - ~/.config/recall/config.d/90-set.local.toml: learn.review, learn.repos, recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command
-  - s3://chat-archive-123456789012-us-west-2-an/learn/reducer: names this machine as the store's proposing machine, unless another machine claimed it first
+  - s3://chat-archive-123456789012-us-west-2-an/learn/reducer and s3://chat-archive-123456789012-us-west-2-an/learn/proposer: name this machine as the store's proposing machine, unless another machine claimed it first
   - ~/.local/state/recall/ledger.json: the rules in your context files
   - your crontab: adds the line for the timer, which runs `recall recur run recall-sync`
   - observations in s3://chat-archive-123456789012-us-west-2-an/, and state in ~/.local/state/recall/
@@ -38,5 +38,5 @@ Writes:
 Undo:
   - rm ~/.config/recall/config.d/90-set.local.toml
   - rm -r ~/.local/state/recall
-  - delete s3://chat-archive-123456789012-us-west-2-an/learn/reducer
+  - delete s3://chat-archive-123456789012-us-west-2-an/learn/reducer and s3://chat-archive-123456789012-us-west-2-an/learn/proposer
   - then recall config doctor, which removes the timer when you say yes

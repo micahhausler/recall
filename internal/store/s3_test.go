@@ -146,6 +146,18 @@ func isolateAWS(t *testing.T) {
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	resetSharedCreds(t)
+}
+
+func resetSharedCreds(t *testing.T) {
+	sharedCreds.Lock()
+	sharedCreds.byProfile = map[string]aws.CredentialsProvider{}
+	sharedCreds.Unlock()
+	t.Cleanup(func() {
+		sharedCreds.Lock()
+		sharedCreds.byProfile = map[string]aws.CredentialsProvider{}
+		sharedCreds.Unlock()
+	})
 }
 
 func TestNamespacedBucket(t *testing.T) {

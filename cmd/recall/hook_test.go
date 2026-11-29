@@ -377,7 +377,7 @@ func TestLoadReposRepoNotes(t *testing.T) {
 }
 
 // An older plugin's SessionEnd hook still calls session-end; it and work
-// do nothing, even with sessions on disk and the removed [hooks] keys on.
+// read their input and do nothing else, even with sessions on disk and the removed [hooks] keys on.
 func TestHookSessionEndDoesNothing(t *testing.T) {
 	f := newHookFixtureWith(t, "[learn]\nreview = \"branch\"\n\n[hooks]\nmap = true\narchive = true\nlearn_every = 7\n").noOwnerEvidence()
 	f.transcript(t, "sess", f.clk.T.AddDate(0, 0, -2))
@@ -385,6 +385,9 @@ func TestHookSessionEndDoesNothing(t *testing.T) {
 	t.Setenv(config.EnvVar, "")
 	t.Setenv(hook.GuardEnv, "")
 	for _, verb := range []string{"session-end", "work"} {
+		in := strings.NewReader(`{"session_id":"s1","hook_event_name":"SessionEnd","reason":"clear"}`)
+		hookStdin = func() io.Reader { return in }
+		t.Cleanup(func() { hookStdin = func() io.Reader { return os.Stdin } })
 		var code int
 		var out string
 		errOut := captureStderr(t, func() {
@@ -392,6 +395,9 @@ func TestHookSessionEndDoesNothing(t *testing.T) {
 		})
 		if code != 0 || out != "" || errOut != "" {
 			t.Errorf("hook %s = %d, stdout %q, stderr %q; want 0 and silent", verb, code, out, errOut)
+		}
+		if in.Len() != 0 {
+			t.Errorf("hook %s left %d bytes of its input unread", verb, in.Len())
 		}
 	}
 	entries, _ := os.ReadDir(hookStateDir(f.env))

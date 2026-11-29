@@ -92,3 +92,20 @@ func TestDoctorWriteCheckCredsFail(t *testing.T) {
 		}
 	}
 }
+
+// One profile for both run and setup that fails stops before any bucket
+// call, naming that profile.
+func TestInitSameProfileCredsFail(t *testing.T) {
+	h := newS3Init(t, nil)
+	h.credErr = stsDenied
+	h.runCreds = stsDenied
+	code, out, errText := h.runInitCode(t, true, "2"+enter+"3"+enter+"3"+enter+enter+enter+enter+enter+enter)
+	all := out + errText
+	if code != 1 || !strings.Contains(all, store.CredsFailed("recall-run")) || strings.Contains(all, store.CredsFailed("recall-setup")) {
+		t.Errorf("exit %d:\n%s", code, all)
+	}
+	noRefusal(t, "same profile", all)
+	if n := len(h.calls("HeadBucket", "CreateBucket", "PutBucketPolicy", "Put ", "Get ")); n != 0 {
+		t.Errorf("calls after a credentials failure: %v", h.log)
+	}
+}
