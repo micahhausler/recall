@@ -5,6 +5,7 @@
 // or anything else that speaks the contract (docs/pr-credentials.md) works.
 // The contract's object is api/credentials/v1, which such a command can
 // import, with api/credentials/v1/command for the command's side of it.
+// The pr publisher and the github evidence source act as this credential.
 //
 // A token is held in memory until it is close to expiring and is never
 // written anywhere.

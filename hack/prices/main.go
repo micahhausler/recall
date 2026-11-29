@@ -3,6 +3,8 @@
 // runner. It writes the file only when the answer passes the table's checks.
 //
 // Run from the repo root: go run ./hack/prices
+//
+// Its tests use a fake runner. GoReleaser doesn't ship it.
 package main
 
 import (

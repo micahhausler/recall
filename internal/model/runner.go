@@ -3,6 +3,10 @@
 // client, so existing auth, billing, and model selection work unchanged.
 // Each harness's runner is a sub-package, and package runners opens one by
 // its learn.runner name.
+//
+// It holds the Runner and Editor interfaces, their fakes, and the
+// scratch-dir exec every runner shares. Only the apply step's Editor gets
+// tools, and only file tools confined to its worktrees.
 package model
 
 import (

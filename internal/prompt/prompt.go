@@ -1,5 +1,8 @@
 // Package prompt asks questions on a terminal in raw mode: a numbered
 // choice, a yes or no, a line of text, and a list to filter and check.
+// recall init and recall config doctor ask through it, on golang.org/x/term.
+// It reads an io.Reader and writes an io.Writer, and FakeRaw stands in for
+// raw mode in tests.
 package prompt
 
 import (

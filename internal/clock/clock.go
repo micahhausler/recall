@@ -1,5 +1,6 @@
 // Package clock injects time wherever a week boundary or timestamp matters,
-// so tests never depend on the real clock.
+// so tests never depend on the real clock. Nothing calls time.Now directly
+// where a week boundary matters.
 package clock
 
 import "time"

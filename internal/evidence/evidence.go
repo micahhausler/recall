@@ -1,7 +1,7 @@
 // Package evidence reads corrections no transcript holds: review comments
 // and failed checks on changes a coding agent authored. Sources register
 // under the name config uses (learn.evidence), so adding one is a new file,
-// not a change to callers.
+// not a change to callers. github, through gh, is the only source today.
 package evidence
 
 import (

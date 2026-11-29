@@ -1,6 +1,11 @@
 // Package learn is the loop that replaces distill (docs/learning.md): a
 // cheap cached map pass writes structured observations per session, and a
 // reduce pass compares them with the current rules and proposes edits.
+//
+// The steps: render, map with cache, rule hits, ledger, aging, candidates,
+// scope, evidence checks, reduce, apply. The binary, not a model, makes
+// every check that holds a proposal back, and every edit to a harness
+// settings file.
 package learn
 
 import (

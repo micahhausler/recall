@@ -2,6 +2,7 @@
 // worktree per repo, a commit on a new branch, and a Publisher that hands
 // the branch over (a pull request, or the branch left in place). Nothing
 // here writes a live file; every edit lands in a worktree first.
+// Each proposal is one commit, and the publishers are pr and branch.
 package review
 
 import (

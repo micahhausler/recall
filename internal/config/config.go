@@ -1,10 +1,19 @@
-// Package config loads recall's layered TOML config.
+// Package config loads recall's layered TOML config and writes it for
+// `config get|set|show`.
 //
 // Files: the base config (default ~/.config/recall/config.toml, overridden by
 // $RECALL_CONFIG), then every config.d/*.toml next to it in lexical order.
 // Files deep-merge in order: tables merge key by key, and a later scalar or
 // array replaces an earlier one whole. Every merged value remembers the file
 // and line it came from, so errors and `config show` can name them.
+//
+// harness.go is the table of what recall knows about each harness before
+// any config: its CLI, paths, trailer, models, and whether its session-start
+// hook loads repo notes. prices.json is the only place a model price lives:
+// per provider, its pricing page and the date checked, and per model name
+// recall passes to the CLI, USD per million tokens or Kiro credits per call;
+// hack/prices refreshes it. examples_test.go holds config.reference.toml and
+// config.example.toml to the schema and to Fresh.
 package config
 
 import (

@@ -2,6 +2,8 @@
 // immutable objects under slash-separated keys; backends are registered by
 // the name used in config ("fs", "s3"), so adding one is a new file, not a
 // change to callers.
+//
+// Pending keeps observe's analysis/ writes on disk until Upload.
 package store
 
 import (

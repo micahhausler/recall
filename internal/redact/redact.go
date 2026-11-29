@@ -11,6 +11,10 @@
 // A replacement never adds a quote, a backslash, or a newline, and never
 // runs from one JSON string into the next, so a JSONL line stays a JSONL
 // line.
+//
+// archive-chats.redact, on by default, applies it to weekly archives,
+// stored observations, and the session and observation text every model
+// call reads.
 package redact
 
 import (

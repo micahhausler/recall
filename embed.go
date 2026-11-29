@@ -1,5 +1,7 @@
 // Package recall carries files from the repository root into the recall
 // binary, which go:embed can only reach from a package at the root.
+// It embeds plugin.json and skills/keep as the Kiro power recall init
+// installs through `kiro-cli powers install`; only cmd/recall imports it.
 package recall
 
 import (

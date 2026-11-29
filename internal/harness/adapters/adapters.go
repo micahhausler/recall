@@ -1,6 +1,8 @@
 // Package adapters opens a harness by its config name. It lists every adapter
 // recall ships, so a caller that opens one can't miss an adapter's
-// registration.
+// registration. A harness recall doesn't know by name sets format to read
+// through one of them under its own name, or events to read recall's own
+// events.
 package adapters
 
 import (

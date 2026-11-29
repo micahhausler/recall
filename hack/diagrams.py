@@ -12,6 +12,9 @@ PNGs at half their pixel width. The SVGs are an intermediate format and aren't
 committed.
 
 In a card's body, a line starting with § is set in the monospace font.
+
+Edit a diagram's text and layout here and rerun this script; the hack
+workflow compiles, lints, and renders it.
 """
 import argparse
 import math
