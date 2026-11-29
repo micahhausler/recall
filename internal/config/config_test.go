@@ -1699,3 +1699,15 @@ func TestRunsLoopSharedStore(t *testing.T) {
 		t.Error("SharedStore")
 	}
 }
+
+// Patterns is the schema, and a copy.
+func TestPatterns(t *testing.T) {
+	p := Patterns()
+	if !slices.Equal(p, schema) {
+		t.Fatal("Patterns differs from the schema")
+	}
+	p[0] = "changed"
+	if schema[0] == "changed" {
+		t.Error("Patterns returned the schema itself")
+	}
+}

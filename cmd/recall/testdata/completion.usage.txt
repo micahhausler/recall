@@ -1,0 +1,10 @@
+Usage:
+  recall completion zsh|bash|fish
+
+Prints a completion script for the shell. Commands and flags complete, and
+so do config keys, their known values, and recur job names, read from this
+machine's config. The Homebrew cask installs the scripts; otherwise load one:
+
+  zsh   recall completion zsh > "${fpath[1]}/_recall"
+  bash  source <(recall completion bash)
+  fish  recall completion fish > ~/.config/fish/completions/recall.fish

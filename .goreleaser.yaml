@@ -3,6 +3,14 @@
 version: 2
 project_name: recall
 
+# Shell completion scripts the recall archive and cask carry.
+before:
+  hooks:
+    - mkdir -p completions
+    - sh -c "go run ./cmd/recall completion bash > completions/recall.bash"
+    - sh -c "go run ./cmd/recall completion zsh > completions/_recall"
+    - sh -c "go run ./cmd/recall completion fish > completions/recall.fish"
+
 builds:
   - id: recall
     main: ./cmd/recall
@@ -48,6 +56,11 @@ archives:
           mtime: "{{ .CommitDate }}"
           owner: root
           group: root
+      - src: completions/*
+        info:
+          mtime: "{{ .CommitDate }}"
+          owner: root
+          group: root
   - id: recall-github-app
     ids: [recall-github-app]
     formats: [tar.gz]
@@ -79,6 +92,10 @@ homebrew_casks:
   - name: recall
     ids: [recall]
     binaries: [recall]
+    completions:
+      bash: completions/recall.bash
+      zsh: completions/_recall
+      fish: completions/recall.fish
     homepage: https://github.com/micahhausler/recall
     description: Turn your coding agent's history into memory
     license: Apache-2.0

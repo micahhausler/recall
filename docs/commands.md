@@ -37,6 +37,7 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 | `recall extension NAME` | print the owner's extension files for a skill |
 | `recall learn ...` | the learning loop's steps under their earlier names |
 | `recall archive-chats ...` | the archive verbs under their earlier names |
+| `recall completion zsh\|bash\|fish` | print a shell completion script |
 
 ## Earlier spellings keep working
 
@@ -345,4 +346,19 @@ Usage:
 `recall archive-chats run` and `build` are the old names for `recall archive`
 and `recall archive build`. `recall init` sets up the bucket, `recall status`
 shows the store, and `recall config doctor` checks it.
+```
+
+### recall completion
+
+```text
+Usage:
+  recall completion zsh|bash|fish
+
+Prints a completion script for the shell. Commands and flags complete, and
+so do config keys, their known values, and recur job names, read from this
+machine's config. The Homebrew cask installs the scripts; otherwise load one:
+
+  zsh   recall completion zsh > "${fpath[1]}/_recall"
+  bash  source <(recall completion bash)
+  fish  recall completion fish > ~/.config/fish/completions/recall.fish
 ```

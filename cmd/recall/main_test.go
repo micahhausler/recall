@@ -31,6 +31,7 @@ var commandAudience = map[string]bool{
 	"events":        false,
 	"learn":         false,
 	"archive-chats": false,
+	"completion":    false,
 }
 
 // capture runs recall with args and returns its exit code, stdout, and

@@ -61,14 +61,19 @@ func Register(kind string, f Factory) {
 func Open(ctx context.Context, s config.StoreSettings) (Store, error) {
 	f, ok := registry[s.Kind]
 	if !ok {
-		kinds := make([]string, 0, len(registry))
-		for k := range registry {
-			kinds = append(kinds, k)
-		}
-		sort.Strings(kinds)
-		return nil, fmt.Errorf("unknown store.kind %q; have %s", s.Kind, strings.Join(kinds, ", "))
+		return nil, fmt.Errorf("unknown store.kind %q; have %s", s.Kind, strings.Join(Kinds(), ", "))
 	}
 	return f(ctx, s)
+}
+
+// Kinds lists the registered backends' config names, sorted.
+func Kinds() []string {
+	kinds := make([]string, 0, len(registry))
+	for k := range registry {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	return kinds
 }
 
 // Mem is an in-memory Store for tests.

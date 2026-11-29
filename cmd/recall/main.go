@@ -53,6 +53,7 @@ var commands = []command{
 	{"extension", false, [][2]string{{"extension NAME", "print the owner's extension files for a skill"}}, newExtensionCmd},
 	{"learn", false, [][2]string{{"learn ...", "the learning loop's steps under their earlier names"}}, newLearnCmd},
 	{"archive-chats", false, [][2]string{{"archive-chats ...", "the archive verbs under their earlier names"}}, newArchiveChatsCmd},
+	{"completion", false, [][2]string{{"completion zsh|bash|fish", "print a shell completion script"}}, newCompletionCmd},
 }
 
 // helpRows are the lines help lists for the named top-level command.

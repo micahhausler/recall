@@ -39,8 +39,9 @@ func newConfigCmd() *cobra.Command {
 	}
 	show.Flags().BoolVar(&defaults, "defaults", false, "every key with the value recall uses on this machine")
 	get := &cobra.Command{
-		Use:  "get KEY",
-		Args: exactly(1),
+		Use:               "get KEY",
+		Args:              exactly(1),
+		ValidArgsFunction: completeConfigArgs(false),
 		RunE: func(_ *cobra.Command, args []string) error {
 			return withConfigBase(func(base, _ string) int { return configGet(base, args[0]) })
 		},
@@ -50,6 +51,7 @@ func newConfigCmd() *cobra.Command {
 		Use:                "set KEY VALUE",
 		Args:               cobra.ArbitraryArgs,
 		DisableFlagParsing: true,
+		ValidArgsFunction:  completeConfigArgs(true),
 		RunE: func(c *cobra.Command, args []string) error {
 			if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 				return c.Help()
