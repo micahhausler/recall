@@ -36,13 +36,17 @@ func newRecurCmd() *cobra.Command {
 	}
 	c.PersistentFlags().BoolVar(&quiet, "quiet", false, "with sync: print only changes, never fail")
 	for _, verb := range []string{"sync", "check", "list", "run NAME"} {
-		c.AddCommand(&cobra.Command{
+		sub := &cobra.Command{
 			Use:  verb,
 			Args: cobra.ArbitraryArgs,
 			RunE: func(c *cobra.Command, args []string) error {
 				return exit(cmdRecur(c.Name(), append([]string{c.Name()}, args...), quiet))
 			},
-		})
+		}
+		if sub.Name() == "run" {
+			sub.ValidArgsFunction = completeRecurJob
+		}
+		c.AddCommand(sub)
 	}
 	return c
 }

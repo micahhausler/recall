@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -58,6 +59,9 @@ var schema = []string{
 	"review.credentials.timeout",
 	"extensions.*",
 }
+
+// Patterns is every allowed leaf key, * matching one name segment.
+func Patterns() []string { return slices.Clone(schema) }
 
 func matches(pattern, key string) bool {
 	ps, ks := strings.Split(pattern, "."), strings.Split(key, ".")

@@ -25,5 +25,6 @@ Called by the timer, skills, hooks, and scripts (docs/commands.md):
   recall extension NAME               print the owner's extension files for a skill
   recall learn ...                    the learning loop's steps under their earlier names
   recall archive-chats ...            the archive verbs under their earlier names
+  recall completion zsh|bash|fish     print a shell completion script
 
 Run 'recall <command> -h' for a command's flags, and 'recall --version' for the release tag.
