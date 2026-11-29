@@ -4,6 +4,10 @@
 // and recall validates, redacts, and stores each one under the harness's
 // source. The contract is api/imports/v1; a plugin written in Go builds on
 // api/imports/v1/command.
+//
+// It holds the Source interface, Exec and Fake, validation, redaction,
+// storing, state, and the lock. The binary validates every file a plugin
+// writes; nothing in the output runs.
 package imports
 
 import (

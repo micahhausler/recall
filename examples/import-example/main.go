@@ -7,6 +7,9 @@
 // command.Run does the contract: it reads the request, checks every event
 // and limit as the plugin writes it, and prints the answer. What is left
 // here is fetch, where sessions come from, and the mapping.
+//
+// cmd/recall's end-to-end import test builds and runs it. CI builds and
+// tests it, and GoReleaser never ships it.
 package main
 
 import (

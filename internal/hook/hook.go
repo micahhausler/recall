@@ -1,6 +1,8 @@
 // Package hook is what the harness's session-start hook needs from
 // recall, which only reads a local file, plus the recursion guard and the
 // state lock and stamps a sync and an init backfill share.
+// `recall hook session-end`, which an older plugin still calls, does
+// nothing; the recall sync timer runs the loop.
 package hook
 
 import (

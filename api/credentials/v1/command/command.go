@@ -2,7 +2,8 @@
 // contract (docs/pr-credentials.md): read the request recall set in the
 // environment, check it, and write the answer to stdout. A credential
 // command written in Go calls Run with a function that grants a token, and
-// that function is the only part the command writes itself.
+// that function is the only part the command writes itself. Run refuses
+// to print a token to a terminal.
 //
 // Nothing here knows where a token comes from, and nothing names a host or
 // a provider. The package reads no environment and opens no file: the

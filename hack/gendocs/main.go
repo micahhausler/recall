@@ -1,7 +1,13 @@
 // Command gendocs renders docs/commands.md from the built recall binary's
 // help, docs/config.md from its template and the config schema's
 // defaults, and docs/store.md from its template and docs/policies.
-// TestDocsAreGenerated fails when a checked-in file differs.
+// TestDocsAreGenerated fails when a checked-in file differs. Prose lives
+// only in the templates.
+//
+// `go generate ./hack/gendocs` rewrites docs/policies/ from
+// internal/archive's policy builders, then all three docs;
+// internal/archive's TestPolicyFiles fails when a policy file differs from
+// its builder. GoReleaser doesn't ship it.
 package main
 
 //go:generate go test ../../internal/archive -run TestPolicyFiles -update
