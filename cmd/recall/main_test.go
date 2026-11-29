@@ -72,15 +72,19 @@ func tempHome(t *testing.T, toml string) string {
 
 func TestCommandTableMatchesAudience(t *testing.T) {
 	seen := map[string]bool{}
-	for _, c := range commands {
-		seen[c.name] = true
-		visible, ok := commandAudience[c.name]
+	for _, c := range newRoot().Commands() {
+		name := c.Name()
+		seen[name] = true
+		visible, ok := commandAudience[name]
 		if !ok {
-			t.Errorf("recall %s dispatches but has no row in commandAudience", c.name)
+			t.Errorf("recall %s dispatches but has no row in commandAudience", name)
 			continue
 		}
-		if c.visible != visible {
-			t.Errorf("recall %s: visible = %v, want %v", c.name, c.visible, visible)
+		if c.Hidden == visible {
+			t.Errorf("recall %s: hidden = %v, want visible %v", name, c.Hidden, visible)
+		}
+		if lines, ok := helpRows(name); !ok || len(lines) == 0 {
+			t.Errorf("recall %s has no help row", name)
 		}
 	}
 	for name := range commandAudience {
@@ -151,9 +155,9 @@ func TestEveryCommandPrintsUsage(t *testing.T) {
 			t.Errorf("recall %s -h printed %q", name, text)
 		}
 	}
-	_, _, errText := capture(t, "archive", "build", "-h")
-	if !strings.Contains(errText, "Usage:") {
-		t.Errorf("recall archive build -h printed %q", errText)
+	_, out, _ := capture(t, "archive", "build", "-h")
+	if !strings.Contains(out, "Usage:") {
+		t.Errorf("recall archive build -h printed %q", out)
 	}
 }
 
@@ -357,7 +361,7 @@ func TestRecurTestFlagsGone(t *testing.T) {
 	tempHome(t, "")
 	for _, args := range [][]string{{"recur", "--scheduler", "cron", "check"}, {"recur", "--self", "/x/recall", "check"}} {
 		code, _, errText := capture(t, args...)
-		if code != 2 || !strings.Contains(errText, "flag provided but not defined") {
+		if code != 2 || !strings.Contains(errText, "recall: unknown flag: --") {
 			t.Errorf("recall %v = %d, %q; want an unknown flag", args, code, errText)
 		}
 	}

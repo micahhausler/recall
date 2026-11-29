@@ -1,0 +1,4 @@
+Usage:
+  recall proposals
+        check what became of sent proposals (merged, closed, pending) and
+        list them. The same step as recall learn reviews.

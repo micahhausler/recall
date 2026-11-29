@@ -18,6 +18,7 @@ import (
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/spf13/cobra"
 )
 
 const statusUsage = `Usage:
@@ -40,14 +41,16 @@ type statusDeps struct {
 	loadAWS func(context.Context, config.S3Settings) (aws.Config, error)
 }
 
-func cmdStatus(args []string) int {
-	if len(args) > 0 {
-		fmt.Fprint(os.Stderr, statusUsage)
-		if args[0] == "-h" || args[0] == "--help" {
-			return 0
-		}
-		return 2
+func newStatusCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:  "status",
+		Long: statusUsage,
+		Args: exactly(0),
+		RunE: func(*cobra.Command, []string) error { return exit(cmdStatus()) },
 	}
+}
+
+func cmdStatus() int {
 	env, err := loadArchiveEnv()
 	if err != nil {
 		home, _ := os.UserHomeDir()

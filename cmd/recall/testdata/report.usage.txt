@@ -1,0 +1,5 @@
+Usage:
+  recall report [--since 30d|all]
+        say what recall noticed: the lessons the window's sessions repeat,
+        then a report card of your rules; no model call.
+        The same step as recall learn report.

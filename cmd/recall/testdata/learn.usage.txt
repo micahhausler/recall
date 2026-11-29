@@ -1,0 +1,56 @@
+Usage:
+  recall learn map [--since 30d|all] [--limit N] [--idle 6h] [--archives] [--dry-run]
+        observe new or changed sessions with learn.observe_model; cached in the store.
+        --idle skips a session active more recently than that, so one still
+        going isn't observed now and again when it grows.
+        --archives also observes archived weeks from the store: other hosts'
+        sessions, and this host's own that are no longer on disk; a session
+        still on disk is read from disk. By default each host observes its
+        own sessions and the proposing machine reads every host's
+  recall learn observations [--harness NAME]
+        print the cached observations as JSONL
+  recall learn candidates
+        list the lessons the window's sessions showed, as propose will
+        read them: alike observations grouped and counted, no model call
+  recall learn report [--since 30d|all]
+        say what recall noticed: the lessons the window's sessions repeat,
+        with session counts, dates, and your own words, then a report card
+        of your rules: broken, followed, or never relevant, with counts;
+        no model call
+  recall learn rules sync
+        reconcile the rule ledger with the bullets in learn.targets and in the
+        context files of each learn.repos checkout
+  recall learn targets
+        list every context file and note a proposal may land in, and its scope
+  recall learn age
+        report rules the ledger says to reword or retire; exit 1 if any.
+        Also lists, as "check", rules earned on a model no recent session
+        runs, which the current model may follow unprompted
+  recall learn reduce [--out DIR] [--window 365d|all] [--dry-run] [--force]
+        fold the window's observations and the ledger into proposals for
+        review. The window defaults to learn.retire_days; --window reads
+        that many days back, or every observation with all, without
+        changing retirement, which always uses learn.retire_days.
+        On a machine that isn't the store's proposing machine it refuses,
+        since only that machine assigns rule ids; --force runs it anyway,
+        saving locally and leaving the store ledger unwritten
+  recall learn apply [--from DIR] [--dry-run]
+        stage a run's proposals (default: the newest) as edits in fresh
+        worktrees, one per repo they touch, and send each changed repo to
+        review (learn.review: a pull request or a local branch), one commit
+        per proposal so a reviewer can drop one before merging
+  recall learn run [--out DIR] [--window 365d|all] [--force]
+        rules sync, fold into proposals, then apply: the same step as
+        recall propose
+  recall learn reducer [--take]
+        say which host is this store's proposing machine; --take moves the
+        claim to this host, for when that machine is retired, reimaged,
+        or renamed
+  recall learn reviews
+        check what became of applied proposals (merged, closed, pending) and
+        list them; propose and apply do the same check first
+
+Observing, proposing, and applying call a model through the harness CLI
+(learn.runner, claude or kiro); --dry-run builds and prints what would be
+sent instead. Nothing is written to a live file: apply edits worktrees, and
+every change waits for your review.

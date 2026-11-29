@@ -1,0 +1,7 @@
+Usage:
+  recall archive-chats run [--lookback N] [--dry-run [--offline]]  upload missing weeks
+  recall archive-chats build WEEK OUT    write one week's tarball locally (WEEK like 2026-W45)
+
+`recall archive-chats run` and `build` are the old names for `recall archive`
+and `recall archive build`. `recall init` sets up the bucket, `recall status`
+shows the store, and `recall config doctor` checks it.

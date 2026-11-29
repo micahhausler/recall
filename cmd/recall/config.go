@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
 
@@ -21,29 +22,56 @@ const configUsage = `Usage:
   recall config doctor [--yes] [--dry-run]   check the setup, say what broke, and fix it
 `
 
-func cmdConfig(args []string) int {
+func newConfigCmd() *cobra.Command {
+	c := &cobra.Command{
+		Use:  "config",
+		Long: configUsage,
+		Args: cobra.ArbitraryArgs,
+		RunE: usageOnly,
+	}
+	var defaults bool
+	show := &cobra.Command{
+		Use:  "show",
+		Args: exactly(0),
+		RunE: func(*cobra.Command, []string) error {
+			return withConfigBase(func(base, home string) int { return configShow(base, home, defaults) })
+		},
+	}
+	show.Flags().BoolVar(&defaults, "defaults", false, "every key with the value recall uses on this machine")
+	get := &cobra.Command{
+		Use:  "get KEY",
+		Args: exactly(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return withConfigBase(func(base, _ string) int { return configGet(base, args[0]) })
+		},
+	}
+	// set parses no flags, so a value may start with a dash.
+	set := &cobra.Command{
+		Use:                "set KEY VALUE",
+		Args:               cobra.ArbitraryArgs,
+		DisableFlagParsing: true,
+		RunE: func(c *cobra.Command, args []string) error {
+			if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+				return c.Help()
+			}
+			if len(args) != 2 {
+				return usageError{c, ""}
+			}
+			return withConfigBase(func(base, home string) int { return configSet(base, home, args[0], args[1]) })
+		},
+	}
+	c.AddCommand(show, get, set, newDoctorCmd())
+	return c
+}
+
+// withConfigBase runs f with the config base and the home directory.
+func withConfigBase(f func(base, home string) int) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fail(err)
+		return exit(fail(err))
 	}
 	home = filepath.Clean(home)
-	base := config.DefaultBase(home)
-	if len(args) == 0 {
-		fmt.Fprint(os.Stderr, configUsage)
-		return 2
-	}
-	switch {
-	case args[0] == "doctor":
-		return cmdConfigDoctor(args[1:])
-	case args[0] == "show" && (len(args) == 1 || len(args) == 2 && args[1] == "--defaults"):
-		return configShow(base, home, len(args) == 2)
-	case args[0] == "get" && len(args) == 2:
-		return configGet(base, args[1])
-	case args[0] == "set" && len(args) == 3:
-		return configSet(base, home, args[1], args[2])
-	}
-	fmt.Fprint(os.Stderr, configUsage)
-	return 2
+	return exit(f(config.DefaultBase(home), home))
 }
 
 // configShow prints each key a file sets with its origin, or with

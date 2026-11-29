@@ -1,0 +1,5 @@
+Usage:
+  recall status    what is on, the store and its settings, this machine's
+                   uploads, the timer and its last run, the proposing
+                   machine, and pending proposals; changes nothing and calls
+                   no model. A shared store is read with the run profile.

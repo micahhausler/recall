@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"github.com/micahhausler/recall/internal/imports"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/spf13/cobra"
 )
 
 const syncUsage = `Usage:
@@ -68,19 +68,19 @@ const (
 	resultNotRun  = "not run"
 )
 
-func cmdSync(args []string) int {
-	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
+func newSyncCmd() *cobra.Command {
 	var o syncOpts
-	fs.BoolVar(&o.force, "force", false, "run every step whether or not it is due")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, syncUsage) }
-	if err := fs.Parse(args); err != nil {
-		return 2
+	c := &cobra.Command{
+		Use:  "sync",
+		Long: syncUsage,
+		Args: noArgs,
+		RunE: func(*cobra.Command, []string) error { return exit(cmdSync(o)) },
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "recall: sync takes no argument %q\n", fs.Arg(0))
-		fs.Usage()
-		return 2
-	}
+	c.Flags().BoolVar(&o.force, "force", false, "run every step whether or not it is due")
+	return c
+}
+
+func cmdSync(o syncOpts) int {
 	env, err := loadArchiveEnv()
 	if err != nil {
 		return fail(err)

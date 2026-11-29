@@ -73,7 +73,7 @@ func TestImportExamplePluginEndToEnd(t *testing.T) {
 	t.Setenv("HOME", f.home)
 	t.Setenv("RECALL_CONFIG", "")
 	out = captureStdout(t, func() {
-		if code := cmdEvents([]string{"--harness", "example"}); code != 0 {
+		if code := run([]string{"events", "--harness", "example"}); code != 0 {
 			t.Errorf("events = %d", code)
 		}
 	})

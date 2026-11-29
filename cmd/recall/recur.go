@@ -1,7 +1,6 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/recur"
+	"github.com/spf13/cobra"
 )
 
 const recurUsage = `Usage:
@@ -21,23 +21,40 @@ const recurUsage = `Usage:
   --quiet                   with sync: print only changes, never fail
 `
 
-func cmdRecur(args []string) int {
-	fs := flag.NewFlagSet("recur", flag.ContinueOnError)
-	quiet := fs.Bool("quiet", false, "print only changes, never fail")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, recurUsage) }
-	if err := fs.Parse(args); err != nil {
-		return 2
+func newRecurCmd() *cobra.Command {
+	var quiet bool
+	c := &cobra.Command{
+		Use:  "recur",
+		Long: recurUsage,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usageError{c, ""}
+			}
+			return exit(cmdRecur("sync", nil, quiet))
+		},
 	}
-	rest := fs.Args()
-	cmd := "sync"
-	if len(rest) > 0 {
-		cmd = rest[0]
+	c.PersistentFlags().BoolVar(&quiet, "quiet", false, "with sync: print only changes, never fail")
+	for _, verb := range []string{"sync", "check", "list", "run NAME"} {
+		c.AddCommand(&cobra.Command{
+			Use:  verb,
+			Args: cobra.ArbitraryArgs,
+			RunE: func(c *cobra.Command, args []string) error {
+				return exit(cmdRecur(c.Name(), append([]string{c.Name()}, args...), quiet))
+			},
+		})
 	}
+	return c
+}
 
-	rc, err := recurMain(cmd, rest, *quiet, recur.ForOS(), "")
+// recurExec is recurMain; tests swap it so no test reaches a scheduler.
+var recurExec = recurMain
+
+func cmdRecur(cmd string, rest []string, quiet bool) int {
+	rc, err := recurExec(cmd, rest, quiet, recur.ForOS(), "")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "recall: %v\n", err)
-		if *quiet {
+		if quiet {
 			return 0
 		}
 		return 2

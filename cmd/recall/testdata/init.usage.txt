@@ -1,0 +1,14 @@
+Usage:
+  recall init [--dry-run] [--reconfigure] [--advanced] [--claim]
+  recall init --join s3://BUCKET [--dry-run]
+
+Sets this machine up in a terminal: it asks a few questions, shows one
+screen of what it will do, and changes nothing until you confirm. It can
+set up a shared S3 store or join one. Safe to run again.
+
+  --dry-run      show the screen and change nothing
+  --reconfigure  ask every question again
+  --advanced     also ask what nearly everyone leaves at its default
+  --claim        make this machine the store's proposing machine
+  --join s3://BUCKET
+                 join the shared store another machine set up

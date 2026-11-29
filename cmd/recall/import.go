@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"sort"
@@ -13,6 +12,7 @@ import (
 	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/imports"
+	"github.com/spf13/cobra"
 )
 
 const importUsage = `Usage:
@@ -32,21 +32,27 @@ type importFlags struct {
 	full, replace, dryRun bool
 }
 
-func cmdImport(args []string) int {
-	fs := flag.NewFlagSet("import", flag.ContinueOnError)
+func newImportCmd() *cobra.Command {
 	var f importFlags
+	c := &cobra.Command{
+		Use:  "import [NAME...]",
+		Long: importUsage,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(_ *cobra.Command, args []string) error { return exit(cmdImport(f, args)) },
+	}
+	fs := c.Flags()
 	fs.BoolVar(&f.full, "full", false, "ask for everything")
 	fs.BoolVar(&f.replace, "replace", false, "accept shorter copies of stored sessions")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "store nothing")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, importUsage) }
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
+	return c
+}
+
+func cmdImport(f importFlags, names []string) int {
 	env, err := loadArchiveEnv()
 	if err != nil {
 		return fail(err)
 	}
-	return runImports(context.Background(), env, fs.Args(), f, execSource)
+	return runImports(context.Background(), env, names, f, execSource)
 }
 
 // execSource runs an import's configured command, streaming its stderr.

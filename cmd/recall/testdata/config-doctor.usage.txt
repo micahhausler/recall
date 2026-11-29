@@ -1,0 +1,9 @@
+Usage:
+  recall config doctor [--yes] [--dry-run]
+
+Checks each setting against this machine and the store, says what is
+broken and why, and prints the fix. It asks before it changes anything,
+and never edits a context file or moves the proposing machine.
+
+  --yes       apply each fix without asking
+  --dry-run   print the findings and fixes; change nothing

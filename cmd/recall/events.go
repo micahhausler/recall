@@ -1,7 +1,6 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/events"
 	"github.com/micahhausler/recall/internal/harness"
+	"github.com/spf13/cobra"
 )
 
 const eventsUsage = `Usage:
@@ -24,37 +24,43 @@ holds the PATH reads it, or the one --harness names. --since takes RFC 3339,
 a date, or a window like 90d or 24h.
 `
 
-func cmdEvents(args []string) int {
-	fs := flag.NewFlagSet("events", flag.ContinueOnError)
-	since := fs.String("since", "", "only events at or after this time")
-	harnessName := fs.String("harness", "", "read only this harness")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, eventsUsage) }
-	if err := fs.Parse(args); err != nil {
-		return 2
+func newEventsCmd() *cobra.Command {
+	var since, harnessName string
+	c := &cobra.Command{
+		Use:  "events [PATH...]",
+		Long: eventsUsage,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(_ *cobra.Command, args []string) error { return exit(cmdEvents(since, harnessName, args)) },
 	}
+	c.Flags().StringVar(&since, "since", "", "only events at or after this time")
+	c.Flags().StringVar(&harnessName, "harness", "", "read only this harness")
+	return c
+}
+
+func cmdEvents(since, harnessName string, paths []string) int {
 	env, err := loadArchiveEnv()
 	if err != nil {
 		return fail(err)
 	}
-	cutoff, err := parseSince(*since, env.clk.Now())
+	cutoff, err := parseSince(since, env.clk.Now())
 	if err != nil {
 		return fail(err)
 	}
 	hs := env.harnesses
-	if *harnessName != "" {
+	if harnessName != "" {
 		hs = nil
 		for _, h := range env.harnesses {
-			if h.Name() == *harnessName {
+			if h.Name() == harnessName {
 				hs = append(hs, h)
 			}
 		}
 		if len(hs) == 0 {
-			return fail(fmt.Errorf("no enabled harness %q", *harnessName))
+			return fail(fmt.Errorf("no enabled harness %q", harnessName))
 		}
 	}
 
 	var all []events.Event
-	if fs.NArg() == 0 {
+	if len(paths) == 0 {
 		for _, h := range hs {
 			sessions, err := h.Sessions()
 			if err != nil {
@@ -69,7 +75,7 @@ func cmdEvents(args []string) int {
 			}
 		}
 	}
-	for _, path := range fs.Args() {
+	for _, path := range paths {
 		evs, err := readPath(hs, path, env.settings.Host)
 		if err != nil {
 			return fail(err)

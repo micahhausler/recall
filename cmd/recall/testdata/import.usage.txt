@@ -1,0 +1,10 @@
+Usage:
+  recall import [--full] [--replace] [--dry-run] [NAME...]
+
+Runs the plugin each named harness's [harness.NAME.import] table names, and
+stores the sessions it writes as that harness's (docs/import.md). With no
+NAME, every enabled harness with an import table.
+
+  --full     ask the plugin for everything, not only what changed
+  --replace  accept a copy of a stored session with fewer events
+  --dry-run  run the plugin and report what would change; store nothing

@@ -22,7 +22,7 @@ import (
 	"github.com/micahhausler/recall/internal/model"
 )
 
-var updateGolden = flag.Bool("update", false, "rewrite the init summary golden files")
+var updateGolden = flag.Bool("update", false, "rewrite the golden files and docs/commands.md")
 
 // checkGolden compares got with testdata/name, or rewrites it under -update.
 func checkGolden(t *testing.T, name, got string) {
