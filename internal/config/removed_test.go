@@ -1,6 +1,9 @@
 package config
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -22,6 +25,11 @@ func TestRemovedConstantKeysWarn(t *testing.T) {
 		"hooks.archive":                {"[hooks]\narchive = true\n", "the recall sync timer runs the loop"},
 		"hooks.learn_every":            {"[hooks]\nlearn_every = 7\n", "the recall sync timer runs the loop"},
 		"extensions.archive-chats":     {"[extensions]\narchive-chats = [\"/a.md\"]\n", "recall sync keeps the archive current"},
+		"learn.map_model":              {"[learn]\nmap_model = \"haiku\"\n", "renamed learn.observe_model; recall config set learn.observe_model haiku, and delete the key"},
+		"learn.map_effort":             {"[learn]\nmap_effort = \"high\"\n", "renamed learn.observe_effort"},
+		"learn.map_workers":            {"[learn]\nmap_workers = 2\n", "recall config set learn.observe_workers 2,"},
+		"learn.reduce_model":           {"[learn]\nreduce_model = \"opus\"\n", "renamed learn.propose_model"},
+		"learn.reduce_effort":          {"[learn]\nreduce_effort = \"high\"\n", "renamed learn.propose_effort"},
 	} {
 		b := base(t)
 		write(t, b, "host = \"laptop-a\"\n"+tc.toml)
@@ -60,7 +68,7 @@ func TestRemovedRecurPrefixPrintsCleanup(t *testing.T) {
 		t.Errorf("warnings = %v, want the cleanup for my.jobs", ws)
 	}
 	for goos, want := range map[string]string{
-		"linux":  `crontab -l > ~/crontab.bak && sed '/^# BEGIN recall-recur my\.jobs /,/^# END recall-recur my\.jobs$/d' ~/crontab.bak > ~/crontab.new && crontab ~/crontab.new`,
+		"linux":  `b=$(mktemp) && crontab -l > "$b" && awk -v p='my.jobs' '` + cronBlockDrop + `' "$b" > "$b.new" && crontab "$b.new" && echo "old crontab: $b"`,
 		"darwin": `for f in ~/Library/LaunchAgents/my.jobs.*.plist; do launchctl bootout gui/$(id -u) "$f"; rm "$f"; done`,
 	} {
 		got := recurPrefixCleanup("my.jobs", goos)
@@ -142,5 +150,45 @@ func TestS3StoreNeedsBucket(t *testing.T) {
 	}
 	if s, err := c.Settings("/home/you", "laptop-a"); err != nil || s.Store.S3.Bucket != "bkt" {
 		t.Errorf("settings = %+v, %v", s, err)
+	}
+}
+
+// The printed cron cleanup drops only the old prefix's blocks, a bare
+// BEGIN line among them, keeps a BEGIN with no END and what follows, and
+// leaves the old crontab in a fresh temp file.
+func TestRemovedRecurPrefixCronCleanupRuns(t *testing.T) {
+	dir := t.TempDir()
+	tab := filepath.Join(dir, "tab")
+	script := "#!/bin/sh\nif [ \"$1\" = \"-l\" ]; then cat \"" + tab + "\"; else cp \"$1\" \"" + tab + "\"; fi\n"
+	if err := os.WriteFile(filepath.Join(dir, "crontab"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", t.TempDir())
+	_, cmd, _ := strings.Cut(recurPrefixCleanup("my.jobs", "linux"), "recall config doctor: ")
+	for name, tc := range map[string]struct{ in, want string }{
+		"blocks": {"0 8 * * * mine\n# BEGIN recall-recur my.jobs (generated)\n0 9 * * * old\n# END recall-recur my.jobs\n" +
+			"# BEGIN recall-recur my.jobs\n0 10 * * * bare\n# END recall-recur my.jobs\n" +
+			"# BEGIN recall-recur my.jobsx (generated)\n0 11 * * * other\n# END recall-recur my.jobsx\n" +
+			"# BEGIN recall-recur recall.recur (generated)\n0 12 * * 1 sync\n# END recall-recur recall.recur\n",
+			"0 8 * * * mine\n# BEGIN recall-recur my.jobsx (generated)\n0 11 * * * other\n# END recall-recur my.jobsx\n" +
+				"# BEGIN recall-recur recall.recur (generated)\n0 12 * * 1 sync\n# END recall-recur recall.recur\n"},
+		"no END": {"0 8 * * * mine\n# BEGIN recall-recur my.jobs (generated)\n0 9 * * * kept\n0 10 * * * kept too\n",
+			"0 8 * * * mine\n# BEGIN recall-recur my.jobs (generated)\n0 9 * * * kept\n0 10 * * * kept too\n"},
+	} {
+		if err := os.WriteFile(tab, []byte(tc.in), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("/bin/sh", "-c", cmd).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v: %s", name, err, out)
+		}
+		if got, _ := os.ReadFile(tab); string(got) != tc.want {
+			t.Errorf("%s: crontab = %q, want %q", name, got, tc.want)
+		}
+		backup, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "old crontab: ")
+		if old, err := os.ReadFile(backup); !ok || err != nil || string(old) != tc.in {
+			t.Errorf("%s: backup %q = %q, %v", name, backup, old, err)
+		}
 	}
 }

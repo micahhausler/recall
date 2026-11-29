@@ -196,10 +196,10 @@ func TestStarterIsWhatInitWrites(t *testing.T) {
 	commented, uncommented := exampleKeys(t, starterPath)
 	claudeDefaults, _ := defaultsFor(HarnessClaude)
 	models := map[string]string{
-		"learn.runner":       HarnessClaude,
-		"learn.map_model":    claudeDefaults.mapModel,
-		"learn.reduce_model": claudeDefaults.reduceModel,
-		"learn.apply_model":  claudeDefaults.applyModel,
+		"learn.runner":        HarnessClaude,
+		"learn.observe_model": claudeDefaults.mapModel,
+		"learn.propose_model": claudeDefaults.reduceModel,
+		"learn.apply_model":   claudeDefaults.applyModel,
 	}
 	shown := loadText(t, uncommented)
 	for _, k := range commented {

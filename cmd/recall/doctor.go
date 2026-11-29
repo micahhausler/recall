@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -159,8 +160,9 @@ func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int
 	if r.stop != nil {
 		return r.stopped()
 	}
-	fs = append(fs, doctorTimer(c, env, d)...)
+	fs = append(fs, doctorTimer(c, env, d, o.yes)...)
 	fs = append(fs, doctorHostAndStore(ctx, c, env, d)...)
+	fs = append(fs, doctorUpload(env)...)
 	fs = append(fs, doctorWaiting(env, d)...)
 	fs = append(fs, doctorGH(ctx, env, d)...)
 	fs = append(fs, doctorRunner(env, d)...)
@@ -328,6 +330,9 @@ func (r *doctorRun) keys() error {
 			f.ask = fmt.Sprintf("Remove %s from %s?", wn.Key, t(file))
 			f.apply = func() error { return config.RemoveKey(wn) }
 		}
+		if wn.RenamedTo != "" {
+			r.renamed(c, wn, &f)
+		}
 		printFinding(r.w, f)
 		if r.applyFix(f) && !wn.Table() {
 			r.emptiedTables(wn, seen, id)
@@ -336,6 +341,66 @@ func (r *doctorRun) keys() error {
 			return nil
 		}
 	}
+}
+
+// renamed makes f, the finding for a renamed key, keep the value that
+// wins by file rank: a move to the new name in recall config set's
+// drop-in, a delete when the new name is set in the same file or a later
+// one and the old key is in the drop-in or the new name's file, or the
+// step to make by hand in any other file.
+func (r *doctorRun) renamed(c *config.Config, wn config.Warning, f *finding) {
+	t := func(p string) string { return tilde(p, r.d.home) }
+	file, to := wn.Origin.File, wn.RenamedTo
+	f.problem = fmt.Sprintf("%s: %q is a key recall renamed to %q", t(wn.Origin.String()), wn.Key, to)
+	drop := filepath.Join(filepath.Dir(r.d.base), "config.d", config.SetFile)
+	value := formatValue(wn.Value)
+	f.detail = []string{fmt.Sprintf("%s = %s, unless it moves to %s", wn.Key, value, to)}
+	if v, set := c.Get(to); set {
+		o, _ := c.Origin(to)
+		if rank(r.d.base, o.File) >= rank(r.d.base, file) {
+			f.detail = []string{fmt.Sprintf("%s = %s is set and wins", to, formatValue(v))}
+			if file != drop && file != o.File {
+				f.fix = fmt.Sprintf("delete %s from %s by hand; %s is set", wn.Key, t(file), to)
+				f.ask, f.apply = "", nil
+			}
+			return
+		}
+		f.detail = []string{fmt.Sprintf("%s = %s outranks %s = %s in %s, once it moves to %s", wn.Key, value, to, formatValue(v), t(o.File), to)}
+	}
+	if file != drop || f.apply == nil {
+		f.fix = fmt.Sprintf("move it by hand: in %s, set %s = %s and delete %s", t(file), to, value, wn.Key)
+		f.ask, f.apply = "", nil
+		return
+	}
+	f.fix = fmt.Sprintf("doctor moves %s to %s in %s", wn.Key, to, t(file))
+	f.ask = fmt.Sprintf("Move %s to %s?", wn.Key, to)
+	f.apply = func() error {
+		if _, err := config.Set(r.d.base, to, value); err != nil {
+			return err
+		}
+		// Set rewrote the file, so the old key's line is found again.
+		c, err := config.Load(r.d.base)
+		if err != nil {
+			return err
+		}
+		for _, w := range c.Warnings() {
+			if w.Key == wn.Key && w.Origin.File == file {
+				return config.RemoveKey(w)
+			}
+		}
+		return nil
+	}
+}
+
+// rank is file's place in the config's merge order; a later file wins.
+func rank(base, file string) int {
+	files, _ := config.Files(base)
+	for i, f := range files {
+		if f == file {
+			return i
+		}
+	}
+	return -1
 }
 
 // emptiedTables removes, as part of the yes that removed wn, a table
@@ -366,7 +431,16 @@ func byHandReason(err error) string {
 }
 
 // crontabFix is the next step for a crontab -l that fails.
-const crontabFix = "recall changes the crontab only once `crontab -l` succeeds: fix what it says; with no crontab, `crontab /dev/null` creates an empty one"
+const crontabFix = "recall changes the crontab only once `crontab -l` succeeds: fix what it says; only if `crontab -l` says you have none, `crontab /dev/null` creates an empty one"
+
+// crontabDetail is what a failed crontab -l said.
+func crontabDetail(err error) string {
+	var ce *recur.CrontabError
+	if errors.As(err, &ce) {
+		return ce.Detail
+	}
+	return firstLine(err)
+}
 
 // crontabUnreadable: err is a crontab -l that failed.
 func crontabUnreadable(err error) bool {
@@ -413,7 +487,7 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 	if store.CredsFailure(err) {
 		return []finding{{
 			problem: "bucket write: " + err.Error(),
-			detail:  []string{"archives and observations wait on this machine until the run profile's credentials work"},
+			detail:  []string{"observations wait in ~/.local/state/recall/pending/ until the run profile's credentials work, and each archive run checks only the last 4 weeks, so a longer wait needs recall archive --lookback N"},
 			fix:     "fix the run profile's credentials, then run recall config doctor again",
 		}}
 	}
@@ -423,13 +497,14 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 	}
 	return []finding{{
 		problem: "bucket write: " + msg,
-		detail:  []string{"archives and observations wait on this machine until the run profile can write"},
+		detail:  []string{"observations wait in ~/.local/state/recall/pending/ until the run profile can write, and each archive run checks only the last 4 weeks, so a longer wait needs recall archive --lookback N"},
 		fix:     "grant it to the run profile (docs/store.md has the run policy), then run recall config doctor again",
 	}}
 }
 
-// doctorTimer compares the declared recur jobs with the scheduler.
-func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps) []finding {
+// doctorTimer compares the declared recur jobs with the scheduler; yes
+// is --yes.
+func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps, yes bool) []finding {
 	s := env.settings
 	setup, err := recur.LoadSetup(s, d.self, os.Getenv(config.EnvVar), d.home)
 	var sched recur.Scheduler
@@ -451,9 +526,16 @@ func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps) []finding {
 		return nil
 	}
 	does, ask := timerFix(plan)
+	fix := "say yes, and doctor " + does
+	switch {
+	case yes:
+		fix = "doctor " + does
+	case d.ask == nil:
+		fix = "doctor " + does + " in a terminal, or with --yes"
+	}
 	f := finding{
 		problem: fmt.Sprintf("timer: %s doesn't match the declared jobs", d.scheduler),
-		fix:     "say yes, and doctor " + does,
+		fix:     fix,
 		ask:     ask, def: true, onYes: true,
 		apply: func() error {
 			_, err := sched.Sync(s.Recur.Jobs, false, io.Discard)
@@ -464,7 +546,11 @@ func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps) []finding {
 	for _, a := range plan {
 		switch a.Op {
 		case "add", "load":
-			f.detail = append(f.detail, "declared, not installed: "+tilde(a.What, d.home))
+			state := "declared, not installed: "
+			if re[actionJob(a)] {
+				state = "declared, replaces the installed line: "
+			}
+			f.detail = append(f.detail, state+tilde(a.What, d.home))
 		case "update":
 			f.detail = append(f.detail, "installed, out of date: "+tilde(a.What, d.home))
 		case "remove":
@@ -523,29 +609,56 @@ func replaced(plan []recur.Action) map[string]bool {
 // timerFix says what a sync of plan does, and the question that asks it.
 func timerFix(plan []recur.Action) (does, ask string) {
 	re := replaced(plan)
-	var removed []string
-	other := false
+	var added, updated, removed []string
 	for _, a := range plan {
 		job := actionJob(a)
 		switch {
 		case job == "": // CRON_TZ or the layout
-		case a.Op == "remove" && !re[job]:
+		case re[job]:
+			if a.Op != "remove" {
+				updated = append(updated, job)
+			}
+		case a.Op == "remove":
 			removed = append(removed, job)
 		default:
-			other = true
+			added = append(added, job)
+		}
+	}
+	var parts []string
+	for _, p := range []struct {
+		verb  string
+		names []string
+	}{{"installs", added}, {"updates", updated}, {"removes", removed}} {
+		if len(p.names) > 0 {
+			parts = append(parts, p.verb+" "+jobsPhrase(p.names))
 		}
 	}
 	switch {
-	case len(removed) == 0 && other:
-		return "reinstalls the timer", "Reinstall the timer?"
-	case len(removed) == 0:
-		return "brings the timer in line with the config", "Update the timer?"
-	case other:
-		return "brings the timer in line with the config", "Update the timer?"
-	case len(removed) == 1 && removed[0] == config.SyncJob:
-		return "removes the timer", "Remove the timer?"
+	case len(parts) == 0:
+		return "rewrites recall's lines in the crontab", "Update the timer?"
+	case len(added) > 0 && len(updated)+len(removed) == 0:
+		return parts[0], "Install " + jobsPhrase(added) + "?"
+	case len(removed) > 0 && len(added)+len(updated) == 0:
+		return parts[0], "Remove " + jobsPhrase(removed) + "?"
 	}
-	return "removes the jobs the config turned off or no longer declares", "Remove the turned-off jobs?"
+	return joinAnd(parts), "Update the timer?"
+}
+
+// jobsPhrase names recur jobs as doctor's fixes do: "the timer", "the
+// recur jobs a and b", or "the timer and the recur job a".
+func jobsPhrase(jobs []string) string {
+	var out, others []string
+	for _, j := range jobs {
+		if j == config.SyncJob {
+			out = append(out, "the timer")
+		} else if !slices.Contains(others, j) {
+			others = append(others, j)
+		}
+	}
+	if len(others) > 0 {
+		out = append(out, "the recur "+plural(len(others), "job", "jobs")+" "+joinAnd(others))
+	}
+	return joinAnd(out)
 }
 
 // doctorHostAndStore checks the store opens and that this machine's host
@@ -641,6 +754,24 @@ func archivedHere(env *archiveEnv) bool {
 	return err == nil
 }
 
+// doctorUpload reports recur jobs that run loop steps on a shared store
+// while no job runs `recall sync`, the only command that uploads.
+func doctorUpload(env *archiveEnv) []finding {
+	s := env.settings
+	if !config.SharedStore(s.Store.Kind) || s.Recur.JobRuns(config.UploadStep) {
+		return nil
+	}
+	jobs := stepJobs(s)
+	if len(jobs) == 0 {
+		return nil
+	}
+	return []finding{{
+		problem: fmt.Sprintf("upload: %s %s loop steps, and no recur job runs `recall sync`, which alone uploads observations to the store", jobsPhrase(jobs), plural(len(jobs), "runs", "run")),
+		detail:  []string{"proposals miss this machine's observations until they reach the store"},
+		fix:     "recall init offers the timer, which runs every step and replaces " + jobsPhrase(jobs),
+	}}
+}
+
 // doctorWaiting reports observations that have waited too long to upload.
 func doctorWaiting(env *archiveEnv, d doctorDeps) []finding {
 	if env.settings.Store.Kind == "fs" {
@@ -695,54 +826,91 @@ func doctorRunner(env *archiveEnv, d doctorDeps) []finding {
 			fix:     "install " + cli + ", or add its directory to PATH",
 		}}
 	}
-	if cli, dir := timerCLIGap(env.settings, env.home, d.lookPath); dir != "" {
-		return []finding{{
+	if cli, dir, def := timerCLIGap(env.settings, env.home, d.scheduler, d.lookPath); dir != "" {
+		f := finding{
 			problem: fmt.Sprintf("runner: the timer's PATH in recur.env leaves out %s, where %s is", tilde(dir, env.home), cli),
 			detail:  []string{"observe, propose, and apply run through it on the timer"},
 			fix:     "add " + tilde(dir, env.home) + " to the PATH in recur.env",
-		}}
+		}
+		if def != "" {
+			f.problem = fmt.Sprintf("runner: recur.env sets no PATH, and the scheduler's default, %s, leaves out %s, where %s is", def, tilde(dir, env.home), cli)
+			f.fix = "add PATH=" + tilde(dir, env.home) + ":" + def + " to recur.env"
+		}
+		return []finding{f}
 	}
 	return nil
 }
 
 // timerCLIGap is the runner's CLI and the directory lookPath finds it in
-// when recur.env's PATH, the one the timer runs with, leaves that
-// directory out; dir is "" when there is no gap or no timer.
-func timerCLIGap(s *config.Settings, home string, lookPath func(string) (string, error)) (cli, dir string) {
+// when the PATH a timer job that runs the runner gets leaves that
+// directory out; dir is "" when there is no gap or no such job. def is the
+// scheduler's default PATH when recur.env sets none.
+func timerCLIGap(s *config.Settings, home, scheduler string, lookPath func(string) (string, error)) (cli, dir, def string) {
 	cli = config.DefaultCLI(s.Learn.Runner)
-	path, ok := recurEnvPATH(s, home)
-	if cli == "" || !ok || len(s.Recur.Jobs) == 0 {
-		return cli, ""
+	if cli == "" || !(s.Recur.JobRuns("observe") || s.Recur.JobRuns("propose")) {
+		return cli, "", ""
 	}
 	found, err := lookPath(cli)
 	if err != nil {
-		return cli, ""
+		return cli, "", ""
 	}
-	for _, d := range filepath.SplitList(path) {
-		if fi, err := os.Stat(filepath.Join(d, cli)); d != "" && err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
-			return cli, ""
+	dirs, set := timerPATH(s, home, scheduler)
+	if !set {
+		def = schedulerPATH(scheduler)
+	}
+	for _, d := range dirs {
+		if fi, err := os.Stat(filepath.Join(d, cli)); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return cli, "", def
 		}
 	}
-	return cli, filepath.Dir(found)
+	return cli, filepath.Dir(found), def
 }
 
-// recurEnvPATH is the PATH recur.env sets, expanded as recall recur run
-// expands it.
-func recurEnvPATH(s *config.Settings, home string) (string, bool) {
+// schedulerPATH is recur.DefaultPATH; tests swap it.
+var schedulerPATH = recur.DefaultPATH
+
+// timerPATH is the directories a recur job's PATH holds under the
+// scheduler: the last PATH in recur.env, as recall recur run takes it,
+// expanded with the scheduler's HOME and PATH, or the scheduler's default
+// when recur.env sets none. An entry naming any other variable is left
+// out, and a relative one is under home, where jobs start.
+func timerPATH(s *config.Settings, home, scheduler string) (dirs []string, set bool) {
+	path := schedulerPATH(scheduler)
 	for _, e := range s.Recur.Env {
-		v, ok := strings.CutPrefix(e, "PATH=")
-		if !ok {
+		if v, ok := strings.CutPrefix(e, "PATH="); ok {
+			path, set = v, true
+		}
+	}
+	if !set {
+		return filepath.SplitList(path), false
+	}
+	path = strings.ReplaceAll(path, "~/", home+"/")
+	for _, d := range filepath.SplitList(path) {
+		known := true
+		d = os.Expand(d, func(n string) string {
+			switch n {
+			case "HOME":
+				return home
+			case "PATH":
+				return schedulerPATH(scheduler)
+			}
+			known = false
+			return ""
+		})
+		if !known {
 			continue
 		}
-		v = strings.ReplaceAll(v, "~/", home+"/")
-		return os.Expand(v, func(n string) string {
-			if n == "HOME" {
-				return home
+		for _, x := range filepath.SplitList(d) {
+			if x == "" {
+				continue
 			}
-			return os.Getenv(n)
-		}), true
+			if !filepath.IsAbs(x) {
+				x = filepath.Join(home, x)
+			}
+			dirs = append(dirs, x)
+		}
 	}
-	return "", false
+	return dirs, true
 }
 
 // doctorContexts checks each context file is in a git checkout and

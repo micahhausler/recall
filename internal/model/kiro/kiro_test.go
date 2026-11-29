@@ -185,7 +185,7 @@ while [ ! -e %q ]; do i=$((i+1)); [ "$i" -gt 400 ] && exit 9; sleep 0.025; done
 `, path)
 }
 
-// Two overlapping runs (learn.map_workers runs several at once): the first
+// Two overlapping runs (learn.observe_workers runs several at once): the first
 // to finish must not delete the second's in-flight session.
 func TestRunConcurrentRunsDeleteOnlyOwn(t *testing.T) {
 	sessions := t.TempDir()

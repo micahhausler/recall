@@ -1,0 +1,20 @@
+{
+  "Statement": [
+    {
+      "Action": "s3:*",
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      },
+      "Effect": "Deny",
+      "Principal": "*",
+      "Resource": [
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/*"
+      ],
+      "Sid": "DenyInsecureTransport"
+    }
+  ],
+  "Version": "2012-10-17"
+}

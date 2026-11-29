@@ -31,7 +31,7 @@ import (
 
 const learnUsage = `Usage:
   recall learn map [--since 30d|all] [--limit N] [--idle 6h] [--archives] [--dry-run]
-        observe new or changed sessions with learn.map_model; cached in the store.
+        observe new or changed sessions with learn.observe_model; cached in the store.
         --idle skips a session active more recently than that, so one still
         going isn't observed now and again when it grows.
         --archives also observes archived weeks from the store: other hosts'
@@ -251,7 +251,7 @@ func noProposeDryRun() int {
 
 const observeUsage = `Usage:
   recall observe [--since 30d|all] [--limit N] [--idle 6h] [--archives] [--dry-run]
-        observe new or changed sessions with learn.map_model; cached in the store.
+        observe new or changed sessions with learn.observe_model; cached in the store.
         --idle skips a session active more recently than that, 6h by
         default; --idle 0 turns it off.
         --archives also observes archived weeks from the store.
@@ -561,7 +561,7 @@ func checkReducerWrites(ctx context.Context, env *archiveEnv, st store.Store) er
 func grantHint(err error) string {
 	msg := strings.ToLower(err.Error())
 	if strings.Contains(msg, "accessdenied") || strings.Contains(msg, "statuscode: 403") || strings.Contains(msg, "permission denied") {
-		return "; the reducer needs s3:PutObject on learn/reducer and ledger/* (docs/store.md lists every grant)"
+		return "; the reducer needs s3:PutObject on learn/reducer, learn/proposer, and ledger/* (docs/store.md lists every grant)"
 	}
 	return ""
 }
@@ -842,12 +842,10 @@ func planMapFrom(ctx context.Context, env *archiveEnv, open func() (store.Store,
 		return nil, err
 	}
 	l := env.settings.Learn
-	if err := model.Check(runner, model.Call{Model: l.MapModel, Effort: l.MapEffort}); err != nil {
-		return nil, fmt.Errorf("learn.map_effort: %w", err)
+	if err := model.Check(runner, model.Call{Model: l.ObserveModel, Effort: l.ObserveEffort}); err != nil {
+		return nil, fmt.Errorf("learn.observe_effort: %w", err)
 	}
-	cutoff := cutoffTime.UTC().Format("2006-01-02T15:04:05Z")
-	allWindow := cutoffTime.IsZero() // --since all
-	undatedSkipped := 0
+	w := sessionWindow{cutoff: cutoffTime.UTC().Format("2006-01-02T15:04:05Z"), all: cutoffTime.IsZero(), idle: idle}
 	st, pending, ledger, err := open()
 	if err != nil {
 		return nil, err
@@ -856,12 +854,50 @@ func planMapFrom(ctx context.Context, env *archiveEnv, open func() (store.Store,
 	if err != nil {
 		return nil, err
 	}
-	scoping := &learn.Scoping{Repos: repos, Home: env.home}
 	p := &mapPass{env: env, st: st, pending: pending, repos: repos, run: &mapRun{}, cutoffTime: cutoffTime, fromArchives: fromArchives,
 		noteHarness: map[string]string{}}
-	mapper := func(host string, h harness.Harness) *learn.Mapper {
+	mapper := p.mapperFor(runner, ledger, &learn.Scoping{Repos: repos, Home: env.home})
+	for _, h := range env.harnesses {
+		onDisk, err := p.diskJobs(h, mapper(env.settings.Host, h), &w)
+		if err != nil {
+			return nil, err
+		}
+		if fromArchives {
+			archived, err := archiveJobs(ctx, st, h, cutoffTime, w.cutoff,
+				func(host string) *learn.Mapper { return mapper(host, h) }, onDisk, &w.undated)
+			if err != nil {
+				return nil, err
+			}
+			p.jobs = append(p.jobs, archived...)
+		}
+	}
+	if w.undated > 0 {
+		fmt.Fprintf(os.Stderr, "recall: warning: %d session(s) whose events carry no timestamps were skipped, since a bounded window can't place them; `recall observe --since all` reads them\n", w.undated)
+	}
+	if limit > 0 && len(p.jobs) > limit {
+		p.jobs = p.jobs[:limit]
+	}
+	if err := p.readNotes(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// sessionWindow is which sessions a map reads: from cutoff, or all, and
+// none active within idle; undated counts those skipped for no timestamps.
+type sessionWindow struct {
+	cutoff  string
+	all     bool
+	idle    time.Duration
+	undated int
+}
+
+// mapperFor makes the pass's mapper for one host's sessions of a harness.
+func (p *mapPass) mapperFor(runner model.Runner, ledger *learn.Ledger, scoping *learn.Scoping) func(host string, h harness.Harness) *learn.Mapper {
+	env := p.env
+	return func(host string, h harness.Harness) *learn.Mapper {
 		m := &learn.Mapper{
-			Store: st, Runner: runner, Model: env.settings.Learn.MapModel, Effort: env.settings.Learn.MapEffort,
+			Store: p.st, Runner: runner, Model: env.settings.Learn.ObserveModel, Effort: env.settings.Learn.ObserveEffort,
 			Host: host, Rules: ledger.Rules, Clock: env.clk, Out: os.Stdout, Scoping: scoping,
 			Redact: env.settings.Archive.Redact,
 		}
@@ -873,71 +909,64 @@ func planMapFrom(ctx context.Context, env *archiveEnv, open func() (store.Store,
 		p.mappers = append(p.mappers, m)
 		return m
 	}
-	for _, h := range env.harnesses {
-		m := mapper(env.settings.Host, h)
-		sessions, err := h.Sessions()
+}
+
+// diskJobs adds a job for each of h's sessions on disk in w, newest
+// first, and returns their session ids.
+func (p *mapPass) diskJobs(h harness.Harness, m *learn.Mapper, w *sessionWindow) (map[string]bool, error) {
+	env := p.env
+	sessions, err := h.Sessions()
+	if err != nil {
+		return nil, err
+	}
+	// Sessions still on disk read from disk; the archives fill in only
+	// this host's sessions that are gone (dedupe by session id).
+	onDisk := map[string]bool{}
+	for _, s := range sessions {
+		if id, ok := h.SessionID(s); ok {
+			onDisk[id] = true
+		}
+	}
+	// Newest first, so --limit spends the budget on recent sessions.
+	mtimes := map[string]int64{}
+	for _, s := range sessions {
+		if st, err := os.Stat(s); err == nil {
+			mtimes[s] = st.ModTime().UnixNano()
+		}
+	}
+	sort.Slice(sessions, func(i, j int) bool { return mtimes[sessions[i]] > mtimes[sessions[j]] })
+	for _, s := range sessions {
+		if w.idle > 0 && time.Duration(env.clk.Now().UnixNano()-mtimes[s]) < w.idle {
+			continue // still going, or just ended and may be picked up again
+		}
+		evs, err := h.ReadSessionFile(s, env.settings.Host)
 		if err != nil {
-			return nil, err
+			fmt.Fprintf(os.Stderr, "recall: %s: %v (skipped)\n", s, err)
+			p.run.skipped++
+			continue
 		}
-		// Sessions still on disk read from disk; the archives fill in only
-		// this host's sessions that are gone (dedupe by session id).
-		onDisk := map[string]bool{}
-		for _, s := range sessions {
-			if id, ok := h.SessionID(s); ok {
-				onDisk[id] = true
-			}
-		}
-		// Newest first, so --limit spends the budget on recent sessions.
-		mtimes := map[string]int64{}
-		for _, s := range sessions {
-			if st, err := os.Stat(s); err == nil {
-				mtimes[s] = st.ModTime().UnixNano()
-			}
-		}
-		sort.Slice(sessions, func(i, j int) bool { return mtimes[sessions[i]] > mtimes[sessions[j]] })
-		for _, s := range sessions {
-			if idle > 0 && time.Duration(env.clk.Now().UnixNano()-mtimes[s]) < idle {
-				continue // still going, or just ended and may be picked up again
-			}
-			evs, err := h.ReadSessionFile(s, env.settings.Host)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "recall: %s: %v (skipped)\n", s, err)
-				p.run.skipped++
-				continue
-			}
-			if takeSession(evs, cutoff, allWindow, &undatedSkipped) {
-				session, _ := h.SessionID(s)
-				p.jobs = append(p.jobs, newJob(m, h.Name(), session, evs))
-			}
-		}
-		if fromArchives {
-			archived, err := archiveJobs(ctx, st, h, cutoffTime, cutoff,
-				func(host string) *learn.Mapper { return mapper(host, h) }, onDisk, &undatedSkipped)
-			if err != nil {
-				return nil, err
-			}
-			p.jobs = append(p.jobs, archived...)
+		if takeSession(evs, w.cutoff, w.all, &w.undated) {
+			session, _ := h.SessionID(s)
+			p.jobs = append(p.jobs, newJob(m, h.Name(), session, evs))
 		}
 	}
-	if undatedSkipped > 0 {
-		fmt.Fprintf(os.Stderr, "recall: warning: %d session(s) whose events carry no timestamps were skipped, since a bounded window can't place them; `recall observe --since all` reads them\n", undatedSkipped)
-	}
-	if limit > 0 && len(p.jobs) > limit {
-		p.jobs = p.jobs[:limit]
-	}
-	// Each harness's own memory notes are evidence too, and reading them
-	// calls no model.
-	for _, h := range env.harnesses {
+	return onDisk, nil
+}
+
+// readNotes reads each harness's own memory notes, which are evidence
+// too and call no model.
+func (p *mapPass) readNotes() error {
+	for _, h := range p.env.harnesses {
 		mems, err := h.Memories()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, m := range mems {
 			p.noteHarness[m.Path] = h.Name()
 		}
 		p.notes = append(p.notes, mems...)
 	}
-	return p, nil
+	return nil
 }
 
 // calls counts the model calls the pass would make: sessions to observe,
@@ -983,7 +1012,34 @@ func (p *mapPass) dryRun(ctx context.Context) int {
 func (p *mapPass) execute(ctx context.Context, progress func(done, total int)) int {
 	env, st, run := p.env, p.st, p.run
 	run.total, run.progress = len(p.jobs), progress
-	run.runAll(ctx, p.jobs, env.settings.Learn.MapWorkers)
+	run.runAll(ctx, p.jobs, env.settings.Learn.ObserveWorkers)
+	if err := p.putNotes(ctx); err != nil {
+		return fail(err)
+	}
+	if err := p.readEvidence(ctx); err != nil {
+		return fail(err)
+	}
+	p.printTotals()
+	if !p.fromArchives {
+		warnUnobservedHosts(ctx, env, st)
+	}
+	if p.pending != nil {
+		warnRemote(p.pending)
+		if n, err := p.pending.Waiting(); err != nil {
+			return fail(err)
+		} else if n > 0 && !p.syncing {
+			fmt.Printf("observe: %d objects wait; run `recall sync` to upload them\n", n)
+		}
+	}
+	if run.failed > 0 {
+		return 1
+	}
+	return 0
+}
+
+// putNotes stores each harness's memory notes.
+func (p *mapPass) putNotes(ctx context.Context) error {
+	env := p.env
 	added := 0
 	for _, h := range env.harnesses {
 		var mine []harness.Memory
@@ -992,22 +1048,28 @@ func (p *mapPass) execute(ctx context.Context, progress func(done, total int)) i
 				mine = append(mine, m)
 			}
 		}
-		n, err := learn.PutMemories(ctx, st, mine, h.Name(), env.settings.Host, env.home, learn.LocateCheckout(env.home), env.clk.Now())
+		n, err := learn.PutMemories(ctx, p.st, mine, h.Name(), env.settings.Host, env.home, learn.LocateCheckout(env.home), env.clk.Now())
 		if err != nil {
-			return fail(err)
+			return err
 		}
 		added += n
 	}
 	if len(p.notes) > 0 {
 		fmt.Printf("memory: %d native note(s) read, %d new or changed\n", len(p.notes), added)
 	}
-	// Evidence from outside the chat: review comments and failed checks on
-	// agent-authored changes, read with no model call. A source that can't
-	// answer (gh missing, offline) is a warning, not a failed map.
+	return nil
+}
+
+// readEvidence reads and stores evidence from outside the chat: review
+// comments and failed checks on agent-authored changes, with no model
+// call. A source that can't answer (gh missing, offline) is a warning,
+// not a failed map.
+func (p *mapPass) readEvidence(ctx context.Context) error {
+	env := p.env
 	for _, name := range env.settings.Learn.Evidence {
 		src, err := evidence.Open(name, evidence.Options{Repos: evidenceRepos(p.repos), Trailer: env.settings.Learn.EvidenceTrailer, Credentials: env.credentials()})
 		if err != nil {
-			return fail(err)
+			return err
 		}
 		// A source may answer partially: items from the repos that worked,
 		// plus an error for the ones that didn't. The items still count.
@@ -1018,12 +1080,18 @@ func (p *mapPass) execute(ctx context.Context, progress func(done, total int)) i
 				continue
 			}
 		}
-		n, err := learn.PutEvidence(ctx, st, items, src.Name(), env.clk.Now())
+		n, err := learn.PutEvidence(ctx, p.st, items, src.Name(), env.clk.Now())
 		if err != nil {
-			return fail(err)
+			return err
 		}
 		fmt.Printf("evidence %s: %d item(s) read, %d new or changed pull request(s)\n", name, len(items), n)
 	}
+	return nil
+}
+
+// printTotals prints the observe line: counts and model usage.
+func (p *mapPass) printTotals() {
+	run := p.run
 	var usage model.Usage
 	for _, m := range p.mappers {
 		usage = usage.Add(m.Usage)
@@ -1045,51 +1113,36 @@ func (p *mapPass) execute(ctx context.Context, progress func(done, total int)) i
 		fmt.Printf(" (%s)", usage)
 	}
 	fmt.Println()
-	if !p.fromArchives {
-		warnUnobservedHosts(ctx, env, st)
-	}
-	if p.pending != nil {
-		warnRemote(p.pending)
-		if n, err := p.pending.Waiting(); err != nil {
-			return fail(err)
-		} else if n > 0 && !p.syncing {
-			fmt.Printf("observe: %d objects wait; run `recall sync` to upload them\n", n)
-		}
-	}
-	if run.failed > 0 {
-		return 1
-	}
-	return 0
 }
 
 // mapCallSeconds is about how long one headless map call takes.
 const mapCallSeconds = 10
 
 // mapEstimate says about what n map calls cost and how long they take at
-// learn.map_workers at once, at the prices in internal/config/prices.json.
+// learn.observe_workers at once, at the prices in internal/config/prices.json.
 // chars is the input the calls send in all; contextChars is the context
 // file the runner's CLI loads into each call, beside its own system prompt.
 func mapEstimate(s *config.Settings, n, chars, contextChars int) string {
-	workers := max(s.Learn.MapWorkers, 1)
+	workers := max(s.Learn.ObserveWorkers, 1)
 	minutes := max((n+workers-1)/workers*mapCallSeconds/60, 1)
-	price, ok := config.Prices().Lookup(s.Learn.Runner, s.Learn.MapModel)
+	price, ok := config.Prices().Lookup(s.Learn.Runner, s.Learn.ObserveModel)
 	if !ok {
 		return fmt.Sprintf("%d observe call(s), no price for model %s in prices.json; about %d minute(s) at %d at a time",
-			n, s.Learn.MapModel, minutes, workers)
+			n, s.Learn.ObserveModel, minutes, workers)
 	}
 	asOf := ""
-	if d := config.Prices().Checked(s.Learn.Runner, s.Learn.MapModel); d != "" {
+	if d := config.Prices().Checked(s.Learn.Runner, s.Learn.ObserveModel); d != "" {
 		asOf = ", prices as of " + d
 	}
 	perCall := contextChars + config.CLIPromptTokens(s.Learn.Runner)*config.CharsPerToken
 	cost, unit := price.Cost(n, chars+n*perCall)
 	if unit != "" {
 		return fmt.Sprintf("%d observe call(s), about %.1f %s (%.1f %s each on %s%s) and %d minute(s) at %d at a time",
-			n, cost, unit, price.CreditsPerCall, unit, s.Learn.MapModel, asOf, minutes, workers)
+			n, cost, unit, price.CreditsPerCall, unit, s.Learn.ObserveModel, asOf, minutes, workers)
 	}
 	tokens := (chars + n*perCall) / config.CharsPerToken
 	return fmt.Sprintf("%d observe call(s), about $%.2f (about %s input tokens on %s at $%g in and $%g out per million%s) and %d minute(s) at %d at a time",
-		n, cost, roundTokens(tokens), s.Learn.MapModel, price.InputUSDPerMTok, price.OutputUSDPerMTok, asOf, minutes, workers)
+		n, cost, roundTokens(tokens), s.Learn.ObserveModel, price.InputUSDPerMTok, price.OutputUSDPerMTok, asOf, minutes, workers)
 }
 
 // loadedContextChars is the characters of the context file the runner's
@@ -1392,12 +1445,12 @@ func latestRun(root string) (string, error) {
 // names, which cost a harness start. w is --window.
 func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner model.Runner, w reduceWindow) (*learn.Reducer, []learn.SessionObservations, error) {
 	if l := env.settings.Learn; runner != nil {
-		if err := model.Check(runner, model.Call{Model: l.ReduceModel, Effort: l.ReduceEffort}); err != nil {
-			return nil, nil, fmt.Errorf("learn.reduce_effort: %w", err)
+		if err := model.Check(runner, model.Call{Model: l.ProposeModel, Effort: l.ProposeEffort}); err != nil {
+			return nil, nil, fmt.Errorf("learn.propose_effort: %w", err)
 		}
 		if l.Replay {
-			if err := model.Check(runner, model.Call{Model: l.MapModel, Effort: l.MapEffort}); err != nil {
-				return nil, nil, fmt.Errorf("learn.map_effort: %w", err)
+			if err := model.Check(runner, model.Call{Model: l.ObserveModel, Effort: l.ObserveEffort}); err != nil {
+				return nil, nil, fmt.Errorf("learn.observe_effort: %w", err)
 			}
 		}
 	}
@@ -1432,7 +1485,7 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 	warnUnobservedHosts(ctx, env, st)
 	r := &learn.Reducer{
 		Gates:  learnGates(env, repos, taken, ledger),
-		Runner: runner, Model: env.settings.Learn.ReduceModel, Effort: env.settings.Learn.ReduceEffort,
+		Runner: runner, Model: env.settings.Learn.ProposeModel, Effort: env.settings.Learn.ProposeEffort,
 		RetireDays: env.settings.Learn.RetireDays,
 		WindowDays: w.days, AllWindow: w.all,
 		Clock: env.clk, Out: os.Stdout,
@@ -1443,7 +1496,7 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 	if runner != nil && env.settings.Learn.Replay {
 		// Replays run headless with no tools on the map model, the one that
 		// reads sessions, in the run's own directory under the state root.
-		r.Replay = &learn.Replayer{Runner: runner, Model: env.settings.Learn.MapModel, Effort: env.settings.Learn.MapEffort,
+		r.Replay = &learn.Replayer{Runner: runner, Model: env.settings.Learn.ObserveModel, Effort: env.settings.Learn.ObserveEffort,
 			Load: sessionLoader(env), Redact: env.settings.Archive.Redact, Out: os.Stderr}
 	}
 	return r, window, nil
@@ -1574,7 +1627,7 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 		fmt.Printf("reducer: already %s (this machine)\n", host)
 		return 0
 	}
-	if err := st.Put(ctx, reducerKey, strings.NewReader(host+"\n")); err != nil {
+	if err := moveClaim(ctx, st, host); err != nil {
 		return fail(err)
 	}
 	if claim == "" {
@@ -1787,13 +1840,7 @@ func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (co
 	if base := filepath.Base(dir); runDirRE.MatchString(base) {
 		plan.Branch = "learn-" + base
 	}
-	for _, r := range plan.Routes {
-		if r.Skip != "" {
-			fmt.Printf("skip %s: %s: %s\n", r.Kind, r.Title, r.Skip)
-		} else {
-			fmt.Printf("apply %s: %s\n", r.Kind, r.Title)
-		}
-	}
+	printRoutes(plan)
 	if dryRun {
 		for i, repo := range plan.Repos {
 			fmt.Printf("would stage %s on branch %s at %s\n", tilde(repo, env.home), plan.Branch, tilde(plan.Worktrees[i], env.home))
@@ -1804,7 +1851,7 @@ func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (co
 	if plan.Ready() == 0 {
 		fmt.Println("apply: nothing to apply")
 	}
-	held := map[string]bool{} // skips printed above; Run adds its own
+	held := map[string]bool{} // skips printRoutes printed; Run adds its own
 	for _, r := range plan.Routes {
 		if r.Skip != "" {
 			held[r.ID] = true
@@ -1813,36 +1860,56 @@ func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (co
 	res, err := a.Run(ctx, plan)
 	var perr error
 	if res != nil {
-		// What went to review is pending until the owner decides; the next
-		// reduce and apply read it from the ledger.
-		ledger.RecordReviews(plan, res, env.settings.Learn.Review)
-		if serr := ledger.Save(config.LedgerPath(env.home)); serr != nil {
-			fmt.Fprintf(os.Stderr, "recall: saving the review ledger: %v\n", serr)
-		} else {
-			// The pending reviews ride the store ledger too, so they survive
-			// losing the local file.
-			perr = publishStoreLedger(ctx, env, st, ledger)
-		}
-		for _, o := range res.Outcomes {
-			if !o.Applied && !held[o.Route] {
-				fmt.Printf("not applied %s: %s: %s\n", o.Kind, o.Title, o.Detail)
-			}
-		}
-		for _, l := range res.Changes {
-			if l.Error != "" {
-				fmt.Fprintf(os.Stderr, "recall: %s: %s\n", tilde(l.Repo, env.home), l.Error)
-				continue
-			}
-			fmt.Printf("%s: %s\n", tilde(l.Repo, env.home), l.Where)
-		}
-		if plan.Ready() > 0 {
-			fmt.Printf("apply: %d change(s) for review (%s)\n", len(res.Changes), res.Usage)
-		}
+		perr = recordApply(ctx, env, st, ledger, plan, res, held)
 	}
 	if err := errors.Join(err, perr); err != nil {
 		return fail(err), false
 	}
 	return 0, true
+}
+
+// printRoutes prints what the plan applies and what it skips, and why.
+func printRoutes(plan *learn.Plan) {
+	for _, r := range plan.Routes {
+		if r.Skip != "" {
+			fmt.Printf("skip %s: %s: %s\n", r.Kind, r.Title, r.Skip)
+		} else {
+			fmt.Printf("apply %s: %s\n", r.Kind, r.Title)
+		}
+	}
+}
+
+// recordApply records what went to review in the ledger, publishes it,
+// and prints each outcome and change but the held ones printRoutes
+// printed; the error is the publish's.
+func recordApply(ctx context.Context, env *archiveEnv, st store.Store, ledger *learn.Ledger, plan *learn.Plan, res *learn.ApplyResult, held map[string]bool) error {
+	var perr error
+	// What went to review is pending until the owner decides; the next
+	// reduce and apply read it from the ledger.
+	ledger.RecordReviews(plan, res, env.settings.Learn.Review)
+	if serr := ledger.Save(config.LedgerPath(env.home)); serr != nil {
+		fmt.Fprintf(os.Stderr, "recall: saving the review ledger: %v\n", serr)
+	} else {
+		// The pending reviews ride the store ledger too, so they survive
+		// losing the local file.
+		perr = publishStoreLedger(ctx, env, st, ledger)
+	}
+	for _, o := range res.Outcomes {
+		if !o.Applied && !held[o.Route] {
+			fmt.Printf("not applied %s: %s: %s\n", o.Kind, o.Title, o.Detail)
+		}
+	}
+	for _, l := range res.Changes {
+		if l.Error != "" {
+			fmt.Fprintf(os.Stderr, "recall: %s: %s\n", tilde(l.Repo, env.home), l.Error)
+			continue
+		}
+		fmt.Printf("%s: %s\n", tilde(l.Repo, env.home), l.Where)
+	}
+	if plan.Ready() > 0 {
+		fmt.Printf("apply: %d change(s) for review (%s)\n", len(res.Changes), res.Usage)
+	}
+	return perr
 }
 
 // refreshReviews updates the ledger's pending reviews from their

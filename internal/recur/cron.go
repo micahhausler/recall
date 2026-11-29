@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"os/user"
 	"regexp"
 	"strings"
 
@@ -50,8 +52,29 @@ type CrontabError struct{ Detail string }
 
 func (e *CrontabError) Error() string { return "crontab -l: " + e.Detail }
 
-// noCrontab matches cron's and busybox's messages for a user with no crontab.
-var noCrontab = regexp.MustCompile(`(?i)no crontab for|can't open '[^']*': no such file or directory`)
+// noCron matches cron's message for a user with no crontab.
+var noCron = regexp.MustCompile(`(?i)no crontab for`)
+
+// noCrontab says msg is cron's, or busybox's for the current user, for a
+// user with no crontab; busybox names only the file it couldn't open.
+func noCrontab(msg string) bool {
+	if noCron.MatchString(msg) {
+		return true
+	}
+	name := crontabUser()
+	if name == "" {
+		return false
+	}
+	return regexp.MustCompile(`(?i)can't open '` + regexp.QuoteMeta(name) + `': no such file or directory`).MatchString(msg)
+}
+
+// crontabUser is the user whose crontab crontab -l reads; tests swap it.
+var crontabUser = func() string {
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return os.Getenv("USER")
+}
 
 // readCrontab is the user's crontab; an empty one reads as "", and any
 // other failure is a *CrontabError, so nothing overwrites lines recall
@@ -65,7 +88,7 @@ func readCrontab() (string, error) {
 		return string(data), nil
 	}
 	msg := strings.TrimSpace(stderr.String())
-	if noCrontab.MatchString(msg) {
+	if noCrontab(msg) {
 		return "", nil
 	}
 	if msg == "" {

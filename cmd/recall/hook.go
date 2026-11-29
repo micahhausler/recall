@@ -28,6 +28,9 @@ func hookStateDir(env *archiveEnv) string {
 	return filepath.Join(env.home, ".local", "state", "recall")
 }
 
+// hookStdin is the hook's input; tests swap it.
+var hookStdin = func() io.Reader { return os.Stdin }
+
 func cmdHook(args []string) int {
 	if len(args) != 1 {
 		fmt.Fprint(os.Stderr, hookUsage)
@@ -35,7 +38,10 @@ func cmdHook(args []string) int {
 	}
 	switch args[0] {
 	case "session-end", "work":
-		return 0 // an older plugin's SessionEnd hook
+		// An older plugin's SessionEnd hook; read its input so the harness's
+		// write doesn't fail.
+		io.Copy(io.Discard, io.LimitReader(hookStdin(), 1<<20))
+		return 0
 	case "session-start":
 	default:
 		fmt.Fprint(os.Stderr, hookUsage)
@@ -51,7 +57,7 @@ func cmdHook(args []string) int {
 		fmt.Fprintf(os.Stderr, "recall: %v\n", err)
 		return 0
 	}
-	if err := sessionStart(hook.ReadInput(os.Stdin), env, os.Stdout); err != nil {
+	if err := sessionStart(hook.ReadInput(hookStdin()), env, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "recall: %v\n", err)
 	}
 	return 0

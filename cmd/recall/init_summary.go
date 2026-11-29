@@ -57,7 +57,9 @@ type initSummary struct {
 	// cliGap is the directory the runner's CLI is in that the timer's
 	// PATH leaves out; "" for none.
 	cli, cliGap string
-	contexts    []initContext
+	// cliDefault is the scheduler's default PATH when recur.env sets none.
+	cliDefault string
+	contexts   []initContext
 	// sessions is the backfill window's estimate, and pace the last
 	// mapWindowDays', for the weekly cost.
 	sessions, pace sessionEstimate
@@ -121,7 +123,7 @@ func gatherInitSummary(ctx context.Context, env *archiveEnv, after *config.Setti
 		sum.sessions = sv.window(ch.window)
 	}
 	sum.contextChars = loadedContextChars(after.Learn.Runner, env.home)
-	sum.cli, sum.cliGap = timerCLIGap(after, env.home, exec.LookPath)
+	sum.cli, sum.cliGap, sum.cliDefault = timerCLIGap(after, env.home, initScheduler, exec.LookPath)
 	return sum
 }
 
@@ -149,7 +151,15 @@ func planSchedule(home string, after *config.Settings) (changes []schedChange, s
 	}
 	re := replaced(actions)
 	var out []schedChange
+	// tz is listed only when it's the only change.
+	tz := schedChange{}
 	for _, a := range actions {
+		if v, ok := strings.CutPrefix(a.What, "CRON_TZ="); ok {
+			if tz.op = "timezone"; a.Op != "remove" {
+				tz.job = v
+			}
+			continue
+		}
 		if a.Op == "rewrite" {
 			out = append(out, schedChange{op: "rewrite"})
 			continue
@@ -166,6 +176,9 @@ func planSchedule(home string, after *config.Settings) (changes []schedChange, s
 			op = "add"
 		}
 		out = append(out, schedChange{op: op, job: job})
+	}
+	if tz.op != "" && len(out) == 0 {
+		out = append(out, tz)
 	}
 	return out, len(actions) > 0, nil
 }
@@ -366,7 +379,7 @@ func newSummaryView(w io.Writer, sum *initSummary) *summaryView {
 		cli = s.Learn.Runner
 	}
 	storeName := storeLabel(s, home)
-	claimKey := storeName + reducerKey
+	claimKey := storeName + reducerKey + " and " + storeName + proposerKey
 	state := t(hookStateDir(&archiveEnv{home: home})) + "/"
 	est := sum.sessions
 	calls := est.observe + est.judge
@@ -445,7 +458,10 @@ func (v *summaryView) turnsOn() {
 		}
 		fmt.Fprintf(w, "  - runner: %s, %s; observe, propose, and apply call %s\n", r, how, cli)
 	}
-	if sum.cliGap != "" {
+	if sum.cliGap != "" && sum.cliDefault != "" {
+		fmt.Fprintf(w, "  - warning: recur.env sets no PATH, and the scheduler's default, %s, leaves out %s, where %s is, so the timer can't run it; add a PATH to recur.env\n",
+			sum.cliDefault, t(sum.cliGap), sum.cli)
+	} else if sum.cliGap != "" {
 		fmt.Fprintf(w, "  - warning: the timer's PATH in recur.env leaves out %s, where %s is, so the timer can't run it; add that directory to recur.env\n",
 			t(sum.cliGap), sum.cli)
 	}
@@ -569,9 +585,9 @@ func (v *summaryView) writes() {
 	case sum.join:
 		fmt.Fprintln(w, "  - this machine archives and observes only; init reads which machines archive to the store and which proposes once you confirm")
 	case sum.newClaim && sum.storeLater:
-		fmt.Fprintf(w, "  - %s: names this machine as the store's proposing machine, unless another machine claimed it first\n", claimKey)
+		fmt.Fprintf(w, "  - %s: name this machine as the store's proposing machine, unless another machine claimed it first\n", claimKey)
 	case sum.newClaim:
-		fmt.Fprintf(w, "  - %s: names this machine as the store's proposing machine\n", claimKey)
+		fmt.Fprintf(w, "  - %s: name this machine as the store's proposing machine\n", claimKey)
 	}
 	fmt.Fprintf(w, "  - %s: the rules in your context files\n", t(config.LedgerPath(home)))
 	if sum.schedErr != nil {
@@ -589,8 +605,15 @@ func (v *summaryView) writes() {
 		}
 	}
 	for _, c := range sum.sched {
-		if c.op == "rewrite" {
+		switch {
+		case c.op == "rewrite":
 			fmt.Fprintln(w, "  - your crontab: moves recall's block back to the end")
+			continue
+		case c.op == "timezone" && c.job != "":
+			fmt.Fprintf(w, "  - your crontab: runs recall's lines in CRON_TZ=%s\n", c.job)
+			continue
+		case c.op == "timezone":
+			fmt.Fprintln(w, "  - your crontab: drops CRON_TZ from recall's lines")
 			continue
 		}
 		what := "the recur job " + c.job
@@ -649,7 +672,7 @@ func (v *summaryView) undo() {
 	if len(sum.sched) > 0 {
 		var added, removed []string
 		for _, c := range sum.sched {
-			if c.op == "rewrite" {
+			if c.op == "rewrite" || c.op == "timezone" {
 				continue
 			}
 			name := c.job
@@ -669,7 +692,9 @@ func (v *summaryView) undo() {
 		if len(removed) > 0 {
 			does = append(does, "puts back "+strings.Join(removed, ", "))
 		}
-		fmt.Fprintf(w, "  - then recall config doctor, which %s when you say yes\n", strings.Join(does, " and "))
+		if len(does) > 0 {
+			fmt.Fprintf(w, "  - then recall config doctor, which %s when you say yes\n", strings.Join(does, " and "))
+		}
 	}
 	if sum.kiroSkills != "" {
 		fmt.Fprintf(w, "  - %s powers uninstall recall\n", kiroPowerCLI)

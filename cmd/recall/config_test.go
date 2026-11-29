@@ -110,7 +110,7 @@ func showFixture(t *testing.T) string {
 	if err := os.MkdirAll(filepath.Join(home, "config.d"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	drop := "learn.map_workers = 2\n[harness.kiro]\nenabled = false\n"
+	drop := "learn.observe_workers = 2\n[harness.kiro]\nenabled = false\n"
 	if err := os.WriteFile(filepath.Join(home, "config.d", "50-x.local.toml"), []byte(drop), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestConfigShowUnchanged(t *testing.T) {
 	code, out, _ := capture(t, "config", "show")
 	want := `harness.kiro.enabled = false          ~/config.d/50-x.local.toml:3
 host = "laptop-a"                     ~/config.toml:1
-learn.map_workers = 2                 ~/config.d/50-x.local.toml:1
+learn.observe_workers = 2             ~/config.d/50-x.local.toml:1
 learn.targets = ["~/a.md", "~/b.md"]  ~/config.toml:5
 store.kind = "fs"                     ~/config.toml:3
 `
@@ -154,7 +154,7 @@ func TestConfigShowDefaults(t *testing.T) {
 		return ""
 	}
 	for _, c := range []struct{ key, prefix, suffix string }{
-		{"learn.map_workers", "* learn.map_workers = 2 ", "  ~/config.d/50-x.local.toml:1"},
+		{"learn.observe_workers", "* learn.observe_workers = 2 ", "  ~/config.d/50-x.local.toml:1"},
 		{"harness.kiro.enabled", "* harness.kiro.enabled = false ", "  ~/config.d/50-x.local.toml:3"},
 		{"store.kind", `* store.kind = "fs" `, "  ~/config.toml:3"},
 		{"store.path", `  store.path = "~/recall-store"`, `"~/recall-store"`},
@@ -213,7 +213,7 @@ func TestShowDefaultsBold(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := b.String()
-	if !strings.Contains(out, "\x1b[1mlearn.map_workers = 2 ") || strings.Contains(out, "\n* ") {
+	if !strings.Contains(out, "\x1b[1mlearn.observe_workers = 2 ") || strings.Contains(out, "\n* ") {
 		t.Errorf("terminal output doesn't bold the set keys:\n%s", out)
 	}
 }
@@ -263,7 +263,7 @@ func TestConfigShowDefaultsKiroOnly(t *testing.T) {
 	resetConfigWarnings()
 	tempHome(t, "[harness.claude]\nenabled = false\n[harness.kiro]\n")
 	_, out, _ := capture(t, "config", "show", "--defaults")
-	for _, want := range []string{`  learn.runner = "kiro"`, `  learn.targets = ["~/.kiro/steering/AGENTS.md"]`, `  learn.map_model = "auto"`} {
+	for _, want := range []string{`  learn.runner = "kiro"`, `  learn.targets = ["~/.kiro/steering/AGENTS.md"]`, `  learn.observe_model = "auto"`} {
 		if !strings.Contains(out, want+"\n") {
 			t.Errorf("want %s in\n%s", want, out)
 		}

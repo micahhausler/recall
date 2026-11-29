@@ -190,7 +190,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		line("timer:", "%s, unreadable: %s", d.scheduler, clean(err))
 	} else if len(plan) > 0 {
 		does, _ := timerFix(plan)
-		line("timer:", "%s, out of date (%d %s); recall recur sync %s", d.scheduler, len(plan), plural(len(plan), "change", "changes"), does)
+		line("timer:", "%s, out of date; recall recur sync %s", d.scheduler, does)
 	} else if len(jobs) == 0 {
 		line("timer:", "none")
 	} else {
@@ -204,7 +204,8 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		_, on := jobs[config.SyncJob]
 		timerOff = declared && !on
 	}
-	for _, step := range config.LoopSteps {
+	steps := config.LoopStepsOn(config.SharedStore(s.Store.Kind))
+	for _, step := range steps {
 		label := step + ":"
 		if step == "propose" && storeDown == "" && reducer != s.Host {
 			if reducer == "" {
@@ -236,7 +237,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		more("off: %s && recall recur sync", strings.Join(off, " && "))
 		for _, n := range names {
 			var also []string
-			for _, other := range config.LoopSteps {
+			for _, other := range steps {
 				if other == "propose" && storeDown == "" && reducer != s.Host {
 					continue
 				}

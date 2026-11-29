@@ -646,6 +646,7 @@ cat > "$(dirname "$0")/tab"
 
 // cron's and busybox's messages for no crontab, in any case, read as empty.
 func TestCronNoCrontabForUser(t *testing.T) {
+	asUser(t, "you")
 	for _, msg := range []string{"no crontab for you", "crontab: No crontab for you", "crontab: can't open 'you': No such file or directory"} {
 		dir := t.TempDir()
 		fakeBin(t, dir, "crontab", `#!/bin/sh
@@ -659,6 +660,26 @@ cat > "$(dirname "$0")/tab"
 		if got, _ := os.ReadFile(filepath.Join(dir, "tab")); !strings.Contains(string(got), "recall recur run a") {
 			t.Errorf("%q: crontab = %q", msg, got)
 		}
+	}
+}
+
+func asUser(t *testing.T, name string) {
+	old := crontabUser
+	crontabUser = func() string { return name }
+	t.Cleanup(func() { crontabUser = old })
+}
+
+// busybox's can't open for any file but the user's stays an error.
+func TestCronBusyboxOtherFile(t *testing.T) {
+	asUser(t, "you")
+	for _, msg := range []string{"crontab: can't open 'other': No such file or directory", "crontab: can't open 'you.bak': No such file or directory"} {
+		if noCrontab(msg) {
+			t.Errorf("%q reads as no crontab", msg)
+		}
+	}
+	asUser(t, "")
+	if noCrontab("crontab: can't open 'you': No such file or directory") {
+		t.Error("with no user name, a can't open reads as no crontab")
 	}
 }
 

@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +14,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	"github.com/micahhausler/aws-iam-policy/policy"
+
+	"github.com/micahhausler/recall/internal/store"
 )
 
 // fakeAdmin records bucket calls.
@@ -151,85 +151,8 @@ func TestWriteCheckHost(t *testing.T) {
 	}
 }
 
-// The setup policy is the three actions on the one bucket.
-const setupJSON = `{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "RecallBucketSetup",
-      "Effect": "Allow",
-      "Action": ["s3:CreateBucket", "s3:PutBucketPolicy", "s3:ListBucket"],
-      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an"
-    }
-  ]
-}`
-
-const runJSON = `{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "ListRecallBucket",
-      "Effect": "Allow",
-      "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an"
-    },
-    {
-      "Sid": "ReadRecallObjects",
-      "Effect": "Allow",
-      "Action": "s3:GetObject",
-      "Resource": [
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer"
-      ]
-    },
-    {
-      "Sid": "WriteRecallObjects",
-      "Effect": "Allow",
-      "Action": "s3:PutObject",
-      "Resource": [
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
-        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer"
-      ]
-    },
-    {
-      "Sid": "ProposingMachinePrunesFoldedReviews",
-      "Effect": "Allow",
-      "Action": "s3:DeleteObject",
-      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/reviews/*"
-    },
-    {
-      "Sid": "InitWriteCheck",
-      "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/write-check/*"
-    }
-  ]
-}`
-
-// Both printed policies equal the documented JSON, as policy values.
-func TestPoliciesMatchTheDocs(t *testing.T) {
-	for name, tc := range map[string]struct {
-		got  policy.Policy
-		want string
-	}{
-		"setup": {SetupPolicy(bkt, "us-west-2"), setupJSON},
-		"run":   {RunPolicy(bkt, "us-west-2", []string{"claude", "kiro"}), runJSON},
-	} {
-		var want policy.Policy
-		if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
-			t.Fatal(err)
-		}
-		if !want.Equal(&tc.got) {
-			b, _ := json.MarshalIndent(tc.got, "", "  ")
-			t.Errorf("%s policy:\n%s", name, b)
-		}
-	}
+// Init prints both policies, each with who needs it.
+func TestPrintPolicies(t *testing.T) {
 	if len(SetupActions) != 3 {
 		t.Errorf("setup actions = %v", SetupActions)
 	}
@@ -240,19 +163,6 @@ func TestPoliciesMatchTheDocs(t *testing.T) {
 	for _, want := range []string{"The setup profile needs at least this IAM policy", "The run profile needs this one", `"s3:CreateBucket"`, "learn/write-check/*"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("printed policies miss %q:\n%s", want, out.String())
-		}
-	}
-}
-
-// The policies docs/store.md carries are the ones recall prints.
-func TestStoreDocPolicies(t *testing.T) {
-	data, err := readDoc("store.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{setupJSON, runJSON} {
-		if !strings.Contains(data, want) {
-			t.Errorf("docs/store.md lacks:\n%s", want)
 		}
 	}
 }
@@ -325,7 +235,13 @@ func TestWriteCheck(t *testing.T) {
 	}
 }
 
-func readDoc(name string) (string, error) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "docs", name))
-	return string(data), err
+// An AssumeRole 403 while getting credentials isn't a refused S3 call.
+func TestIsDeniedSkipsCredsFailures(t *testing.T) {
+	sts := errors.New("operation error S3: PutObject, get identity: get credentials: failed to refresh cached credentials, operation error STS: AssumeRole, https response error StatusCode: 403, api error AccessDenied: not authorized")
+	if IsDenied(sts) || IsDenied(store.CredsError("recall-run", sts)) {
+		t.Error("a credentials failure reads as a refusal")
+	}
+	if !IsDenied(errors.New("operation error S3: PutObject, https response error StatusCode: 403, api error AccessDenied: Access Denied")) {
+		t.Error("an S3 refusal doesn't read as one")
+	}
 }

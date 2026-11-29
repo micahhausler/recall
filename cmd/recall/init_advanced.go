@@ -49,6 +49,24 @@ type advancedQuestions struct {
 	reconfigure bool
 }
 
+// renamedValue is the value the highest-ranked file sets under key's old
+// name when it outranks every file that sets key, so Enter keeps it; cur
+// otherwise.
+func (q *advancedQuestions) renamedValue(key, cur string) string {
+	floor := -1
+	if o, set := q.c.Origin(key); set {
+		floor = rank(q.c.Base, o.File)
+	}
+	value, top := cur, floor
+	for _, w := range q.c.Warnings() {
+		v, ok := w.Value.(string)
+		if r := rank(q.c.Base, w.Origin.File); ok && w.RenamedTo == key && r > top {
+			value, top = v, r
+		}
+	}
+	return value
+}
+
 // unset: no file sets key, or init asks again anyway.
 func (q *advancedQuestions) unset(key string) bool {
 	_, ok := q.c.Get(key)
@@ -185,16 +203,16 @@ func (q *advancedQuestions) askModels(after *config.Settings) error {
 	a := &q.ch.answers
 	runner := after.Learn.Runner
 	levels := config.Efforts(runner)
-	models := map[string]string{"map": after.Learn.MapModel, "reduce": after.Learn.ReduceModel, "apply": after.Learn.ApplyModel}
-	efforts := map[string]string{"map": after.Learn.MapEffort, "reduce": after.Learn.ReduceEffort, "apply": after.Learn.ApplyEffort}
+	models := map[string]string{"observe": after.Learn.ObserveModel, "propose": after.Learn.ProposeModel, "apply": after.Learn.ApplyModel}
+	efforts := map[string]string{"observe": after.Learn.ObserveEffort, "propose": after.Learn.ProposeEffort, "apply": after.Learn.ApplyEffort}
 	a.Models, a.Efforts = map[string]string{}, map[string]string{}
 	for _, step := range config.Steps {
-		if step != "map" && !q.ch.proposes {
+		if step != "observe" && !q.ch.proposes {
 			continue
 		}
-		name := map[string]string{"map": "observe", "reduce": "propose", "apply": "apply"}[step]
 		if key := "learn." + step + "_model"; q.unset(key) {
-			m, err := q.text("Model for "+name+"?", "The "+runner+" runner's name for it; Enter keeps "+models[step]+".", models[step],
+			def := q.renamedValue(key, models[step])
+			m, err := q.text("Model for "+step+"?", "The "+runner+" runner's name for it; Enter keeps "+def+".", def,
 				func(s string) error {
 					if s == "" {
 						return errors.New("name a model")
@@ -209,7 +227,7 @@ func (q *advancedQuestions) askModels(after *config.Settings) error {
 			}
 		}
 		if key := "learn." + step + "_effort"; q.unset(key) {
-			e, err := q.askEffort(name, runner, levels, efforts[step])
+			e, err := q.askEffort(step, runner, levels, q.renamedValue(key, efforts[step]))
 			if err != nil {
 				return err
 			}

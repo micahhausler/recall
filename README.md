@@ -150,10 +150,11 @@ The first machine to set up the store claims that role, and `recall init --claim
 
 `recall status` shows what is on, the timer and its last run, the proposing machine, and pending proposals, and prints the command that turns an agent off.
 `recall init --reconfigure`, answered no at "Run automatically?", removes the timer.
-Recur jobs of your own that already run every step stay on, and a job that runs only some steps turns off with the timer.
+Recur jobs of your own that already run every step stay on.
+A job that runs only some steps turns off with a no while the timer is on, and stays on with a no once the timer is off.
 `recall config doctor` checks the setup against the machine and the store, says what broke, and offers the fix, such as reinstalling a timer that went missing.
 
-To uninstall, remove the timer as above, turn off any recur job of your own that runs a step, and confirm `recall status` shows none, then:
+To uninstall, delete every `[recur.jobs.<name>]` table from your recall config and run `recall recur sync`, which removes every job recall installed, then confirm `recall status` shows none, then:
 
 ```sh
 claude plugin uninstall recall@recall

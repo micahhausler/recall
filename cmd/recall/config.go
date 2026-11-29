@@ -32,89 +32,92 @@ func cmdConfig(args []string) int {
 		fmt.Fprint(os.Stderr, configUsage)
 		return 2
 	}
-	switch args[0] {
-	case "doctor":
+	switch {
+	case args[0] == "doctor":
 		return cmdConfigDoctor(args[1:])
-	case "show":
-		defaults := len(args) == 2 && args[1] == "--defaults"
-		if len(args) > 1 && !defaults {
-			fmt.Fprint(os.Stderr, configUsage)
-			return 2
-		}
-		c, err := loadConfig(base)
-		if err != nil {
-			return fail(err)
-		}
-		if defaults {
-			hostname, _ := osHostname()
-			if err := showDefaults(os.Stdout, c, home, shortHost(hostname), term.IsTerminal(int(os.Stdout.Fd()))); err != nil {
-				return fail(err)
-			}
-			return 0
-		}
-		leaves := c.Leaves()
-		width := 0
-		lines := make([]string, len(leaves))
-		for i, key := range leaves {
-			v, _ := c.Get(key)
-			lines[i] = fmt.Sprintf("%s = %s", key, formatValue(v))
-			if len(lines[i]) > width {
-				width = len(lines[i])
-			}
-		}
-		for i, key := range leaves {
-			o, _ := c.Origin(key)
-			fmt.Printf("%-*s  %s\n", width, lines[i], tilde(o.String(), home))
-		}
-		return 0
-	case "get":
-		if len(args) != 2 {
-			fmt.Fprint(os.Stderr, configUsage)
-			return 2
-		}
-		c, err := loadConfig(base)
-		if err != nil {
-			return fail(err)
-		}
-		v, ok := c.Get(args[1])
-		if !ok {
-			return 1
-		}
-		switch tv := v.(type) {
-		case []any:
-			for _, e := range tv {
-				fmt.Println(plainValue(e))
-			}
-		case map[string]any:
-			keys := make([]string, 0, len(tv))
-			for k := range tv {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			fmt.Println(strings.Join(keys, "\n"))
-		default:
-			fmt.Println(plainValue(v))
-		}
-		return 0
-	case "set":
-		if len(args) != 3 {
-			fmt.Fprint(os.Stderr, configUsage)
-			return 2
-		}
-		target, err := config.Set(base, args[1], args[2])
-		if err != nil {
-			return fail(err)
-		}
-		// Reload so a bad value is caught now, not on the next run.
-		if _, err := loadConfig(base); err != nil {
-			return fail(err)
-		}
-		fmt.Printf("wrote %s to %s\n", args[1], tilde(target, home))
-		return 0
-	default:
-		fmt.Fprint(os.Stderr, configUsage)
-		return 2
+	case args[0] == "show" && (len(args) == 1 || len(args) == 2 && args[1] == "--defaults"):
+		return configShow(base, home, len(args) == 2)
+	case args[0] == "get" && len(args) == 2:
+		return configGet(base, args[1])
+	case args[0] == "set" && len(args) == 3:
+		return configSet(base, home, args[1], args[2])
 	}
+	fmt.Fprint(os.Stderr, configUsage)
+	return 2
+}
+
+// configShow prints each key a file sets with its origin, or with
+// defaults every key with the value recall uses.
+func configShow(base, home string, defaults bool) int {
+	c, err := loadConfig(base)
+	if err != nil {
+		return fail(err)
+	}
+	if defaults {
+		hostname, _ := osHostname()
+		if err := showDefaults(os.Stdout, c, home, shortHost(hostname), term.IsTerminal(int(os.Stdout.Fd()))); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	leaves := c.Leaves()
+	width := 0
+	lines := make([]string, len(leaves))
+	for i, key := range leaves {
+		v, _ := c.Get(key)
+		lines[i] = fmt.Sprintf("%s = %s", key, formatValue(v))
+		if len(lines[i]) > width {
+			width = len(lines[i])
+		}
+	}
+	for i, key := range leaves {
+		o, _ := c.Origin(key)
+		fmt.Printf("%-*s  %s\n", width, lines[i], tilde(o.String(), home))
+	}
+	return 0
+}
+
+// configGet prints one key's value: an array one element a line, and a
+// table its keys; exit 1 when unset.
+func configGet(base, key string) int {
+	c, err := loadConfig(base)
+	if err != nil {
+		return fail(err)
+	}
+	v, ok := c.Get(key)
+	if !ok {
+		return 1
+	}
+	switch tv := v.(type) {
+	case []any:
+		for _, e := range tv {
+			fmt.Println(plainValue(e))
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(tv))
+		for k := range tv {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		fmt.Println(strings.Join(keys, "\n"))
+	default:
+		fmt.Println(plainValue(v))
+	}
+	return 0
+}
+
+// configSet writes one key, then reloads so a bad value fails now, not
+// on the next run.
+func configSet(base, home, key, value string) int {
+	target, err := config.Set(base, key, value)
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := loadConfig(base); err != nil {
+		return fail(err)
+	}
+	fmt.Printf("wrote %s to %s\n", key, tilde(target, home))
+	return 0
 }
 
 // osHostname is os.Hostname; tests replace it.

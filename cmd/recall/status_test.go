@@ -209,7 +209,7 @@ command = "recall learn run"
 	if err := os.WriteFile(f.tab, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, f.run(t), "timer:     cron, out of date (2 changes); recall recur sync reinstalls the timer")
+	wantLines(t, f.run(t), "timer:     cron, out of date; recall recur sync installs the recur jobs propose and weekly")
 	if got, _ := os.ReadFile(f.tab); len(got) != 0 {
 		t.Errorf("status wrote the crontab while it was out of date:\n%s", got)
 	}
@@ -378,7 +378,7 @@ func TestStatusTimerTurnedOffStillInstalled(t *testing.T) {
 	if err := os.WriteFile(f.tab, tab, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, f.run(t), "timer:     cron, out of date (1 change); recall recur sync removes the timer")
+	wantLines(t, f.run(t), "timer:     cron, out of date; recall recur sync removes the timer")
 }
 
 // A timer --reconfigure turned off stays off for plain init.
@@ -578,9 +578,9 @@ func TestStatusDoctorUnreadableCrontab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := doctorTimer(c, f.env, doctorDeps{home: f.home, scheduler: "cron", self: statusSelf})
+	got := doctorTimer(c, f.env, doctorDeps{home: f.home, scheduler: "cron", self: statusSelf}, false)
 	if len(got) != 1 || !strings.Contains(got[0].problem, "crontab -l: crontab: Permission denied") ||
-		got[0].fix != "recall changes the crontab only once `crontab -l` succeeds: fix what it says; with no crontab, `crontab /dev/null` creates an empty one" {
+		got[0].fix != "recall changes the crontab only once `crontab -l` succeeds: fix what it says; only if `crontab -l` says you have none, `crontab /dev/null` creates an empty one" {
 		t.Errorf("doctor = %+v", got)
 	}
 }
@@ -620,4 +620,21 @@ func TestPlanScheduleSkipsCronTZ(t *testing.T) {
 	if len(got) != 1 || got[0] != (schedChange{"remove", config.SyncJob}) {
 		t.Errorf("planSchedule = %v, want only the timer removed", got)
 	}
+}
+
+// On a shared store, upload is a step only `recall sync` runs.
+func TestStatusUploadStep(t *testing.T) {
+	s3 := "[store]\nkind = \"s3\"\n\n[store.s3]\nbucket = \"example-bucket\"\nregion = \"us-west-2\"\n"
+	steps := "[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive-chats run\"\n\n" +
+		"[recur.jobs.learn]\nschedule = \"0 10 * * 1\"\ncommand = \"recall learn run\"\n"
+	out := newStatusFixture(t, s3+steps).run(t)
+	wantLines(t, out,
+		"archive:   timer job archive-chats (0 9 * * 1), never run",
+		"upload:    off; recall init offers the timer",
+	)
+	if out := newStatusFixture(t, steps).run(t); strings.Contains(out, "upload:") {
+		t.Errorf("an fs store shows an upload step:\n%s", out)
+	}
+	out = newStatusFixture(t, s3+"[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n").run(t)
+	wantLines(t, out, "upload:    timer job recall-sync (0 12 * * 1), never run")
 }

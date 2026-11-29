@@ -2,25 +2,17 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 
-	"github.com/micahhausler/recall"
 	"github.com/micahhausler/recall/internal/config"
-	"github.com/micahhausler/recall/internal/harness/kiro"
-	"github.com/micahhausler/recall/internal/model"
-	"github.com/micahhausler/recall/internal/model/runners"
 	"github.com/micahhausler/recall/internal/prompt"
 	"github.com/micahhausler/recall/internal/recur"
-	"github.com/micahhausler/recall/internal/store"
 	"golang.org/x/term"
 )
 
@@ -152,6 +144,7 @@ func initPrompter(f initFlags) (ask *prompt.Prompter, code int, ok bool) {
 	interactive := initTerminal()
 	if interactive {
 		ask = prompt.New(initStdin, os.Stdout, initRaw)
+		ask.Asked = initAsked
 	}
 	if f.claim && !interactive && !f.dryRun {
 		fmt.Fprintln(os.Stderr, "recall: run `recall init --claim` in a terminal; it asks before it moves the claim")
@@ -213,19 +206,6 @@ func loadInitRun(f initFlags, ask *prompt.Prompter) (*initRun, error) {
 	return r, nil
 }
 
-// readClaim reads the store's claim, only for an fs store: nothing is
-// written before the confirmation, and another store isn't read until after.
-func (r *initRun) readClaim() {
-	if storeLater(r.env) {
-		return
-	}
-	if st, err := initStore(r.ctx, r.env, true); err != nil {
-		r.claimErr = err
-	} else if st != nil {
-		r.storeClaim, r.claimErr = storeReducer(r.ctx, st)
-	}
-}
-
 // askAll asks the plain questions, the advanced ones, and the window;
 // when done is true init exits with code.
 func (r *initRun) askAll() (code int, done bool) {
@@ -248,7 +228,7 @@ func (r *initRun) askAll() (code int, done bool) {
 			return initAborted(err), true
 		}
 		// The agents, runner, and observe model decide what observing costs.
-		if a := r.ch.answers; len(a.Off) > 0 || len(a.On) > 0 || a.Models["map"] != "" || a.Efforts["map"] != "" {
+		if a := r.ch.answers; len(a.Off) > 0 || len(a.On) > 0 || a.Models["observe"] != "" || a.Efforts["observe"] != "" {
 			planned, _ := config.Fresh(r.c, a, "")
 			env, err := advancedEnv(r.c, r.env, planned)
 			if err != nil {
@@ -305,6 +285,13 @@ func (r *initRun) summarize() error {
 	return nil
 }
 
+// initConfirmQuestion closes every init; proposeNowQuestion follows
+// "See results now?" on the proposing machine.
+const (
+	initConfirmQuestion = "Good to go?"
+	proposeNowQuestion  = "Send proposals now, or at the next sync?"
+)
+
 // confirm asks "Good to go?", unless no terminal asks; when done is true
 // init exits with code.
 func (r *initRun) confirm() (code int, done bool) {
@@ -312,7 +299,7 @@ func (r *initRun) confirm() (code int, done bool) {
 	if r.ask == nil {
 		return 0, false
 	}
-	ok, err := r.ask.Confirm("Good to go?", true)
+	ok, err := r.ask.Confirm(initConfirmQuestion, true)
 	if err != nil {
 		return initAborted(err), true
 	}
@@ -348,7 +335,8 @@ func (r *initRun) s3Confirmed() (code int, done bool) {
 		fmt.Printf("claim: %s is this store's proposing machine, so this machine archives and observes only, and init writes no review or repo keys; "+
 			"if %s is gone, `recall init --claim` moves the claim here\n", holder, holder)
 	}
-	r.plan, _ = config.Fresh(r.c, r.ch.answers, os.Getenv("PATH"))
+	plan, _ := config.Fresh(r.c, r.ch.answers, os.Getenv("PATH"))
+	r.plan = keepConfirmedRecur(r.plan, plan)
 	if r.pinHost {
 		r.plan = append([]config.KV{r.pin}, r.plan...)
 	}
@@ -387,13 +375,13 @@ func (r *initRun) setUp() int {
 		return fail(err)
 	}
 	r.recordClaim()
-	timerOK := r.schedErr == nil
+	timerErr := r.schedErr
 	_, declared := r.env.settings.Recur.Jobs[config.SyncJob]
 	switch {
-	case !timerOK:
+	case timerErr != nil:
 		// the summary named the error
 	case r.installTimer:
-		timerOK = installTimer(r.env)
+		timerErr = installTimer(r.env)
 	case declared:
 		fmt.Printf("timer: %s is installed and current; nothing changed\n", config.SyncJob)
 	}
@@ -403,7 +391,7 @@ func (r *initRun) setUp() int {
 		return code
 	}
 	observed := initBackfill(r.ctx, r.env, r.ch.window, r.ch.proposes && r.ch.proposeNow)
-	printInitNext(r.env.settings, r.ch, claude, observed, timerOK, crontabUnreadable(r.schedErr))
+	printInitNext(r.env, r.ch, claude, observed, timerErr)
 	return 0
 }
 
@@ -426,593 +414,11 @@ func (r *initRun) openStore() error {
 	return nil
 }
 
-// recordClaim claims the store for this machine when it proposes: the
-// first claim wins, and a rerun on the same host changes nothing.
-func (r *initRun) recordClaim() {
-	if !r.ch.proposes {
-		return
-	}
-	host := r.env.settings.Host
-	if st, _, err := openStore(r.ctx, r.env); err != nil {
-		fmt.Printf("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
-	} else if err := claimReducer(r.ctx, st, host); err != nil {
-		fmt.Printf("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
-	} else if holder, err := storeReducer(r.ctx, st); err == nil && holder != host {
-		fmt.Printf("claim: %s claimed this store first, so %s is its proposing machine and this machine won't propose; "+
-			"if %s is gone, `recall init --claim` moves the claim here\n", holder, holder, holder)
-		r.ch.proposes = false
-	}
-}
-
-// warn prints the runner CLI and GUI PATH warnings, and reports whether
-// the claude harness is on.
-func (r *initRun) warn() (claude bool) {
-	s := r.env.settings
-	if bin := config.DefaultCLI(s.Learn.Runner); bin != "" && r.env.runner == nil {
-		if _, err := exec.LookPath(bin); err != nil {
-			fmt.Printf("warning: %s isn't on PATH; observe, propose, and apply run through it\n", bin)
-		}
-	}
-	_, claude = s.Harnesses[config.HarnessClaude]
-	if exe, err := os.Executable(); err == nil && claude {
-		if msg := offGUIPath(exe, guiPaths(runtime.GOOS)); msg != "" {
-			fmt.Println(msg)
-		}
-	}
-	return claude
-}
-
-// printInitNext prints the numbered next steps; timerOK is false when
-// the scheduler couldn't be read or installing the timer failed, and
-// crontabErr when crontab -l failed.
-func printInitNext(s *config.Settings, ch initChoice, claude, observed, timerOK, crontabErr bool) {
-	fmt.Println("\nNext:")
-	n := 0
-	step := func(format string, args ...any) {
-		n++
-		fmt.Printf("  %d. "+format+"\n", append([]any{n}, args...)...)
-	}
-	if claude {
-		step("Install the plugin, which carries the keep skill and the session-start hook:")
-		fmt.Println("       claude plugin marketplace add micahhausler/recall && claude plugin install recall@recall")
-	}
-	timer, timerOn := s.Recur.Jobs[config.SyncJob]
-	switch {
-	case timerOn && !timerOK && crontabErr:
-		step("The timer isn't installed: recall changes your crontab only once `crontab -l` succeeds. " +
-			"Fix the error above; if you have no crontab, `crontab /dev/null` creates an empty one. Then run `recall recur sync`.")
-	case timerOn && !timerOK:
-		step("The timer isn't installed; fix the error above, then run `recall recur sync`.")
-	case timerOn:
-		step("The timer runs `recall sync` %s; `recall status` shows its last run.", config.ScheduleWords(timer.Schedule))
-	case s.Recur.RunsLoop(ch.proposes):
-		step("Your recur jobs run every step of the loop (`recall status` names them); `recall init --reconfigure` replaces them with the `recall sync` timer.")
-	default:
-		step("Run `recall sync` each week, or `recall init --reconfigure` to schedule it.")
-	}
-	if ch.proposes && !s.Recur.JobRuns("propose") {
-		step("Nothing proposes on a schedule on this machine; `recall sync` or `recall propose` sends proposals when you run it.")
-	}
-	if !observed {
-		step("See what a first pass over your sessions would cost, then run it:")
-		fmt.Printf("       recall observe --since %dd --dry-run\n", mapWindowDays)
-		if ch.proposes {
-			fmt.Printf("       recall observe --since %dd && recall propose\n", mapWindowDays)
-		} else {
-			fmt.Printf("       recall observe --since %dd\n", mapWindowDays)
-		}
-	}
-	if ch.s3 != nil && !ch.s3.join {
-		if p := s.Store.S3.Profile; p != "" {
-			step("On each other machine, run this and choose the run profile " + p + " when init asks:")
-		} else {
-			step("On each other machine, with the default credential chain's credentials there:")
-		}
-		fmt.Printf("       recall init --join s3://%s\n", s.Store.S3.Bucket)
-	}
-	if ch.s3 != nil && ch.s3.join {
-		step("`recall config doctor` checks the run profile can write to the bucket.")
-	}
-	if ch.proposes {
-		step("Review what it proposes: learn.review is %q (recall proposals).", s.Learn.Review)
-		if _, err := runners.OpenEditor(s.Learn.Runner); errors.Is(err, model.ErrNoEditor) {
-			fmt.Printf("     learn.runner %q %v, so it applies with no tools and recall writes the files it returns.\n", s.Learn.Runner, model.ErrNoEditor)
-		}
-	}
-}
-
-// initAborted ends an init whose question got no answer.
-func initAborted(err error) int {
-	switch {
-	case errors.Is(err, prompt.ErrInterrupt):
-		fmt.Println("init: interrupted; nothing changed")
-		return 130
-	case errors.Is(err, io.EOF):
-		fmt.Println("\ninit: no answer; nothing changed")
-		return 1
-	}
-	return fail(err)
-}
-
-// initFacts is what init read before asking.
-type initFacts struct {
-	existing, reconfigure bool
-	claim                 string
-	claimErr              error
-	survey                sessionSurvey
-	dryRun                bool
-	// joinBucket is --join's bucket.
-	joinBucket string
-}
-
-// askInit asks the questions whose keys no file sets, or all of them with
-// reconfigure; with no prompter every answer is its default.
-func askInit(ctx context.Context, ask *prompt.Prompter, c *config.Config, env *archiveEnv, f initFacts) (initChoice, error) {
-	q := &initQuestions{ctx: ctx, ask: ask, c: c, env: env, f: f}
-	q.ch.answers = config.Answers{Reconfigure: f.reconfigure}
-	for _, name := range config.KnownHarnesses {
-		if src := config.DefaultSource(name, env.home); src != "" && pathExists(src) {
-			q.ch.answers.Detected = append(q.ch.answers.Detected, name)
-		}
-	}
-	if err := q.askStore(); err != nil || q.ch.stop {
-		return q.ch, err
-	}
-	switch {
-	case q.ch.s3 != nil && q.ch.s3.join:
-		// A joining machine never proposes.
-		q.ch.proposes = false
-	case q.ch.s3 != nil:
-		q.ch.proposes = true
-	default:
-		q.ch.proposes = f.claimErr == nil && (f.claim == "" || f.claim == env.settings.Host)
-	}
-	q.ch.answers.Proposes = q.ch.proposes
-	for _, step := range []func() error{q.askReview, q.askRepos, q.askTimer} {
-		if err := step(); err != nil {
-			return q.ch, err
-		}
-	}
-	return q.ch, nil
-}
-
-// initQuestions is askInit's state: what it reads and what it was told.
-type initQuestions struct {
-	ctx context.Context
-	ask *prompt.Prompter
-	c   *config.Config
-	env *archiveEnv
-	f   initFacts
-	ch  initChoice
-}
-
-// unset: no file sets key, or init asks again anyway.
-func (q *initQuestions) unset(key string) bool {
-	_, ok := q.c.Get(key)
-	return !ok || q.f.reconfigure
-}
-
-func (q *initQuestions) choose(question, help string, opts []prompt.Option, def int) (int, error) {
-	if q.ask == nil {
-		return def, nil
-	}
-	return q.ask.Choose(question, help, opts, def)
-}
-
-// askStore asks whether this machine writes proposals.
-func (q *initQuestions) askStore() error {
-	if q.f.joinBucket != "" {
-		return q.s3Answer(askJoin(q.ctx, q.ask, q.c, q.env, q.f.joinBucket))
-	}
-	if !q.unset("store.kind") {
-		return nil
-	}
-	// The default keeps a configured shared store.
-	def, shared := answerOnly, false
-	if _, set := q.c.Get("store.kind"); set && q.env.settings.Store.Kind != "fs" {
-		shared, def = true, answerFirst
-		if q.f.claim != "" && q.f.claim != q.env.settings.Host {
-			def = answerJoin
-		}
-	}
-	i, err := q.choose("Will this machine write proposals?",
-		"One machine turns your sessions into proposals; any others only upload theirs.",
-		[]prompt.Option{{Label: "yes, it's my only machine"}, {Label: "yes, and other machines will join"}, {Label: "no, join an existing store"}}, def)
-	if err != nil {
-		return err
-	}
-	switch {
-	case i == answerOnly:
-		q.ch.answers.Store = "fs"
-	case shared && i == def:
-		// keep the configured store
-	case i == answerFirst:
-		return q.s3Answer(askS3First(q.ctx, q.ask, q.c, q.env))
-	default:
-		return q.s3Answer(askJoin(q.ctx, q.ask, q.c, q.env, ""))
-	}
-	return nil
-}
-
-// s3Answer records the shared store question 1 set up or joined; an
-// errStop stops init.
-func (q *initQuestions) s3Answer(p *s3Setup, err error) error {
-	var stop errStop
-	if errors.As(err, &stop) {
-		fmt.Printf("\ninit: %s; nothing changed.\n", stop.msg)
-		q.ch.stop = true
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	q.ch.s3 = p
-	q.ch.answers.Store, q.ch.answers.S3 = "s3", p.answer()
-	return nil
-}
-
-// askReview asks how to review proposals.
-func (q *initQuestions) askReview() error {
-	if !q.ch.proposes || !q.unset("learn.review") {
-		return nil
-	}
-	ghErr := ghSignedIn(q.ctx)
-	pr := prompt.Option{Label: "a pull request on each repo's remote"}
-	if ghErr != nil {
-		pr.Unavailable = ghErr.Error()
-	}
-	def := 0
-	current := q.env.settings.Learn.Review
-	if _, set := q.c.Get("learn.review"); ghErr == nil && current == "pr" && (set || q.f.existing) {
-		def = 1 // what this machine already uses
-	}
-	i, err := q.choose("How do you want to review proposals?", "Each proposal is one commit you can drop before it lands.",
-		[]prompt.Option{{Label: "a local branch in each checkout"}, pr}, def)
-	if err != nil {
-		return err
-	}
-	q.ch.answers.Review = []string{"branch", "pr"}[i]
-	return nil
-}
-
-// askRepos asks which repos may get proposals.
-func (q *initQuestions) askRepos() error {
-	env, a := q.env, &q.ch.answers
-	var items []prompt.Item
-	if q.ch.proposes && q.unset("learn.repos") {
-		seen := map[string]bool{}
-		for _, r := range q.f.survey.repos {
-			seen[r.root] = true
-			items = append(items, prompt.Item{Label: tilde(r.root, env.home), Note: fmt.Sprintf("%d %s", r.sessions, plural(r.sessions, "session", "sessions")),
-				Checked: q.f.reconfigure && containsString(env.settings.Learn.Repos, r.root)})
-		}
-		if q.f.reconfigure {
-			for _, r := range env.settings.Learn.Repos {
-				if !seen[r] {
-					items = append(items, prompt.Item{Label: tilde(r, env.home), Note: "configured", Checked: true})
-				}
-			}
-		}
-	}
-	if len(items) == 0 {
-		return nil
-	}
-	a.Repos = []string{}
-	if q.ask == nil {
-		return nil
-	}
-	picked, err := q.ask.Pick("Which of these repos may get proposals to their own context files?",
-		"A pull request there may be read by others. Type to filter, Space checks, Enter confirms; none is fine.", items)
-	if err != nil {
-		return err
-	}
-	for _, i := range picked {
-		a.Repos = append(a.Repos, items[i].Label)
-	}
-	return nil
-}
-
-// askTimer asks whether to run `recall sync` on the timer.
-func (q *initQuestions) askTimer() error {
-	c := q.c
-	if !q.unset("recur.jobs."+config.SyncJob+".command") || !(q.f.reconfigure || !q.env.settings.Recur.RunsLoop(q.ch.proposes)) {
-		return nil
-	}
-	what := "archives and observes"
-	if q.ch.proposes {
-		what = "archives, observes, and proposes"
-	}
-	def := 0
-	if on, ok := c.Get("recur.jobs." + config.SyncJob + ".enabled"); ok && on == false {
-		def = 1
-	}
-	no := "no: I'll run `recall sync` myself"
-	if old := stepJobs(q.env.settings); len(old) > 0 {
-		what += ", and turns off " + strings.Join(old, ", ") + ", which it replaces"
-		switch {
-		case q.f.reconfigure && q.env.settings.Recur.OwnJobsRunLoop(q.ch.proposes):
-			no = "no: keep " + strings.Join(old, ", ") + ", which already " + plural(len(old), "runs", "run") + " every step"
-		case q.f.reconfigure:
-			no += ", and turn off " + strings.Join(old, ", ")
-		}
-	}
-	i, err := q.choose("Run automatically?", "",
-		[]prompt.Option{{Label: "yes: " + config.ScheduleWords(config.TimerSchedule(c)) + ", `recall sync` " + what}, {Label: no}}, def)
-	if err != nil {
-		return err
-	}
-	q.ch.answers.Schedule = i == 0
-	return nil
-}
-
-// askWindow asks whether to observe now, counted with env and sv, and
-// whether to propose right after.
-func askWindow(ask *prompt.Prompter, env *archiveEnv, sv sessionSurvey, ch *initChoice) error {
-	choose := func(question, help string, opts []prompt.Option, def int) (int, error) {
-		if ask == nil {
-			return def, nil
-		}
-		return ask.Choose(question, help, opts, def)
-	}
-	if why := cantObserve(env, sv); why != "" {
-		fmt.Printf("\nSee results now? Not offered: %s\n", why)
-		return nil
-	}
-	opts := make([]prompt.Option, 0, len(initWindows)+1)
-	for _, w := range initWindows {
-		e := sv.window(w)
-		label := windowPhrase(w) + ": "
-		if n := e.observe + e.judge; n == 0 {
-			label += "nothing to observe"
-		} else {
-			label += mapEstimate(env.settings, n, e.chars, loadedContextChars(env.settings.Learn.Runner, env.home))
-		}
-		opts = append(opts, prompt.Option{Label: label})
-	}
-	opts = append(opts, prompt.Option{Label: "no, not now"})
-	def := 1
-	if ask == nil && ch.s3 != nil && ch.s3.join {
-		def = len(initWindows) // with no one at the terminal, no model calls
-	}
-	i, err := choose("See results now?", "Init observes your sessions after you confirm, then prints what recall noticed.", opts, def)
-	if err != nil {
-		return err
-	}
-	if i < len(initWindows) {
-		ch.window = initWindows[i]
-	}
-	if ch.proposes && ch.window != "" {
-		i, err := choose("Send proposals now, or at the next sync?", "",
-			[]prompt.Option{{Label: "now, right after the report"}, {Label: "at the next sync"}}, 0)
-		if err != nil {
-			return err
-		}
-		ch.proposeNow = i == 0
-	}
-	return nil
-}
-
-// stepJobs names the enabled recur jobs other than the timer that run a
-// loop step.
-func stepJobs(s *config.Settings) []string {
-	var out []string
-	for _, name := range sortedNames(s.Recur.Jobs) {
-		j := s.Recur.Jobs[name]
-		if name == config.SyncJob {
-			continue
-		}
-		for _, step := range config.LoopSteps {
-			if config.RunsStep(j.Command, step) {
-				out = append(out, name)
-				break
-			}
-		}
-	}
-	return out
-}
-
-// cantObserve says why init can't observe now, or "".
-func cantObserve(env *archiveEnv, sv sessionSurvey) string {
-	if env.runner == nil {
-		if bin := config.DefaultCLI(env.settings.Learn.Runner); bin != "" {
-			if _, err := exec.LookPath(bin); err != nil {
-				return bin + " isn't on PATH, and observe runs through it"
-			}
-		}
-	}
-	if sv.err != nil {
-		return "couldn't read the sessions on disk: " + firstLine(sv.err)
-	}
-	return ""
-}
-
-// ghSignedIn checks that gh is installed and signed in.
-func ghSignedIn(ctx context.Context) error {
-	if _, err := exec.LookPath(initGH); err != nil {
-		return fmt.Errorf("%s isn't installed", initGH)
-	}
-	if err := exec.CommandContext(ctx, initGH, "auth", "status").Run(); err != nil {
-		return fmt.Errorf("%s isn't signed in; run gh auth login, then recall init --reconfigure", initGH)
-	}
-	return nil
-}
-
-// recurPlanned reports whether the plan changes a recur key, so the
-// scheduler needs a sync.
-func recurPlanned(plan []config.KV) bool {
-	for _, kv := range plan {
-		if strings.HasPrefix(kv.Key, "recur.") {
-			return true
-		}
-	}
-	return false
-}
-
-// installTimer reconciles the recur jobs, the timer among them, with the
-// scheduler, and reports whether it did.
-func installTimer(env *archiveEnv) bool {
-	warn := func(err error) {
-		fmt.Printf("warning: couldn't install the timer: %v; `recall config doctor` installs it\n", err)
-	}
-	self, err := os.Executable()
-	if err != nil {
-		warn(err)
-		return false
-	}
-	setup, err := recur.LoadSetup(env.settings, self, os.Getenv(config.EnvVar), env.home)
-	if err != nil {
-		warn(err)
-		return false
-	}
-	sched, err := recur.New(initScheduler, setup)
-	if err != nil {
-		warn(err)
-		return false
-	}
-	if _, err := sched.Sync(env.settings.Recur.Jobs, false, prefixWriter{"timer: "}); err != nil {
-		warn(err)
-		return false
-	}
-	if j, ok := env.settings.Recur.Jobs[config.SyncJob]; ok {
-		fmt.Printf("timer: %s runs `%s` on %q (%s)\n", config.SyncJob, j.Command, j.Schedule, initScheduler)
-	} else {
-		fmt.Printf("timer: %s is off\n", config.SyncJob)
-	}
-	return true
-}
-
-// initClaim moves the store's claim to this machine once the owner says
-// yes. An fs store is read before the yes, and any other kind only after
-// it, so --dry-run reads it not at all; with pinHost, host is pinned first.
-func initClaim(ctx context.Context, env *archiveEnv, ask *prompt.Prompter, dryRun bool, base string, pinHost bool) int {
-	m := &claimMove{ctx: ctx, env: env, host: env.settings.Host, later: storeLater(env)}
-	if code, done := m.read(); done {
-		return code
-	}
-	m.describe(pinHost)
-	if dryRun {
-		fmt.Println("init --claim --dry-run: nothing changed")
-		return 0
-	}
-	return m.confirmAndWrite(ask, base, pinHost)
-}
-
-// claimMove is one init --claim: this machine, and the claim it replaces.
-type claimMove struct {
-	ctx   context.Context
-	env   *archiveEnv
-	host  string
-	later bool
-	// claim is the machine that holds the claim, "" for none.
-	claim string
-}
-
-// read reads an fs store's claim; when done is true init exits with code.
-func (m *claimMove) read() (code int, done bool) {
-	if m.later {
-		return 0, false
-	}
-	// A missing fs store reads as unclaimed.
-	if st, err := initStore(m.ctx, m.env, true); err != nil {
-		return fail(err), true
-	} else if st != nil {
-		if m.claim, err = storeReducer(m.ctx, st); err != nil {
-			return fail(err), true
-		}
-	}
-	if m.claim == m.host {
-		fmt.Printf("claim: %s (this machine) is already this store's proposing machine; nothing changed\n", m.host)
-		return 0, true
-	}
-	return 0, false
-}
-
-// describe prints what moving the claim changes.
-func (m *claimMove) describe(pinHost bool) {
-	switch {
-	case m.later:
-		fmt.Printf("This machine is %s; init reads which machine proposes for %s once you confirm.\n", m.host, storeLabel(m.env.settings, m.env.home))
-		fmt.Println("With the claim here, this machine's timer proposes and runs the configured imports, and any machine that held it stops doing both.")
-	case m.claim == "":
-		fmt.Printf("No machine proposes for this store yet; this machine is %s.\n", m.host)
-		fmt.Println("With the claim here, this machine's timer proposes and runs the configured imports.")
-	default:
-		fmt.Printf("%s is this store's proposing machine; this machine is %s.\n", m.claim, m.host)
-		fmt.Printf("With the claim here, this machine's timer proposes and runs the configured imports, and %s stops doing both.\n", m.claim)
-	}
-	fmt.Println("Each import remembers what it fetched on the machine that ran it, so the first import here fetches everything again.")
-	if pinHost {
-		fmt.Printf("host is unset, and macOS changes the hostname after a name clash on the network, so init first pins host to %s.\n", m.host)
-	}
-}
-
-// confirmAndWrite asks, then pins host and writes the claim.
-func (m *claimMove) confirmAndWrite(ask *prompt.Prompter, base string, pinHost bool) int {
-	host := m.host
-	q := fmt.Sprintf("Make %s the proposing machine?", host)
-	switch {
-	case m.later:
-		q = fmt.Sprintf("Make %s the proposing machine, moving the claim from any machine that holds it?", host)
-	case m.claim != "":
-		q = fmt.Sprintf("Move the claim from %s to %s?", m.claim, host)
-	}
-	ok, err := ask.Confirm(q, false)
-	if err != nil {
-		return initAborted(err)
-	}
-	if !ok {
-		fmt.Println("init: nothing changed")
-		return 0
-	}
-	if pinHost {
-		if _, err := config.Set(base, "host", strconv.Quote(host)); err != nil {
-			return fail(err)
-		}
-		fmt.Printf("config: host = %q\n", host)
-	}
-	st, _, err := openStore(m.ctx, m.env)
-	if err != nil {
-		return fail(err)
-	}
-	if m.later {
-		if m.claim, err = storeReducer(m.ctx, st); err != nil {
-			return fail(err)
-		}
-		if m.claim == host {
-			fmt.Printf("claim: %s (this machine) is already this store's proposing machine\n", host)
-			return 0
-		}
-	}
-	if err := st.Put(m.ctx, reducerKey, strings.NewReader(host+"\n")); err != nil {
-		return fail(err)
-	}
-	if m.claim == "" {
-		fmt.Printf("claim: %s proposes for this store now\n", host)
-	} else {
-		fmt.Printf("claim: moved from %s to %s; %s proposes for this store now\n", m.claim, host, host)
-	}
-	return 0
-}
-
-// storeLater: init reads the store only after the confirmation, since
-// it isn't a local directory.
-func storeLater(env *archiveEnv) bool { return env.settings.Store.Kind != "fs" }
-
-// hostPin is the host key init writes on macOS when no file sets it, so
-// the store's keys and claim don't follow a hostname that drifts.
-func hostPin(c *config.Config, goos, host string) (config.KV, bool) {
-	if _, set := c.Get("host"); set || goos != "darwin" || host == "" {
-		return config.KV{}, false
-	}
-	return config.KV{Key: "host", Value: strconv.Quote(host),
-		Why: "name this machine " + host + " in the store: host pins the short hostname, which macOS changes after a name clash on the network"}, true
-}
-
 // initEnv loads the config init works on, initStdin is where init reads
 // its answers, initTerminal says whether a person is there to give them,
 // initRaw puts that terminal in raw mode, initScheduler installs the
-// timer, initGH is the gh question 2 checks, and initGOOS decides whether
-// init pins host; tests swap them.
+// timer, initGH is the gh question 2 checks, initGOOS decides whether
+// init pins host, and initAsked hears each question; tests swap them.
 var (
 	initEnv                 = loadArchiveEnv
 	initStdin     io.Reader = os.Stdin
@@ -1021,121 +427,5 @@ var (
 	initScheduler           = recur.ForOS()
 	initGH                  = "gh"
 	initGOOS                = runtime.GOOS
+	initAsked     func(prompt.Kind, string)
 )
-
-// kiroPowerCLI is the Kiro CLI initKiroPower installs through.
-var kiroPowerCLI = config.DefaultCLI(config.HarnessKiro)
-
-// initKiroPower installs the skills built into the binary into Kiro as a
-// power when the kiro harness is on, and reports whether they are
-// installed. A missing or failing CLI is a warning: init never fails on it.
-func initKiroPower(ctx context.Context, w io.Writer, s *config.Settings) bool {
-	if _, on := s.Harnesses[config.HarnessKiro]; !on {
-		return false
-	}
-	power := recall.KiroPower()
-	names, err := kiro.PowerSkills(power)
-	if err != nil {
-		fmt.Fprintf(w, "warning: couldn't read the Kiro power built into recall: %v\n", err)
-		return false
-	}
-	skills := skillNames(names)
-	if _, err := exec.LookPath(kiroPowerCLI); err != nil {
-		fmt.Fprintf(w, "warning: %s isn't on PATH, so Kiro doesn't have the %s; rerun recall init once it is\n", kiroPowerCLI, skills)
-		return false
-	}
-	line, err := kiro.InstallPower(ctx, kiroPowerCLI, power)
-	if err != nil {
-		fmt.Fprintf(w, "warning: couldn't install the %s into Kiro: %v\n", skills, err)
-		return false
-	}
-	fmt.Fprintf(w, "kiro power: %s (%s)\n", line, skills)
-	return true
-}
-
-// skillNames names a power's skills: "keep skill", "a and b skills",
-// "a, b, and c skills".
-func skillNames(names []string) string {
-	switch len(names) {
-	case 0:
-		return "skills"
-	case 1:
-		return names[0] + " skill"
-	case 2:
-		return names[0] + " and " + names[1] + " skills"
-	}
-	return strings.Join(names[:len(names)-1], ", ") + ", and " + names[len(names)-1] + " skills"
-}
-
-// reducerKey is the store object that records the one host that runs the
-// reduce on that store, so two machines sharing it don't both propose.
-const reducerKey = "learn/reducer"
-
-// initStore opens the configured store for init's bookkeeping. In a dry run
-// a missing fs store is reported as absent rather than created, so
-// --dry-run changes nothing on disk.
-func initStore(ctx context.Context, env *archiveEnv, dryRun bool) (store.Store, error) {
-	if dryRun && env.settings.Store.Kind == "fs" {
-		if _, err := os.Stat(env.settings.Store.Path); os.IsNotExist(err) {
-			return nil, nil
-		}
-	}
-	st, _, err := openStore(ctx, env)
-	return st, err
-}
-
-// storeReducer reads the host that claimed the reduce on this store, or ""
-// when none has.
-func storeReducer(ctx context.Context, st store.Store) (string, error) {
-	r, err := st.Get(ctx, reducerKey)
-	if errors.Is(err, store.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	defer r.Close()
-	data, err := io.ReadAll(io.LimitReader(r, 1024))
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(data)), nil
-}
-
-// claimReducer records host as the store's reducer. The store writes only
-// absent keys, so the first claim wins and a later one changes nothing.
-func claimReducer(ctx context.Context, st store.Store, host string) error {
-	err := st.PutIfAbsent(ctx, reducerKey, strings.NewReader(host+"\n"))
-	if errors.Is(err, store.ErrExists) {
-		return nil
-	}
-	return err
-}
-
-// guiPaths is the PATH a GUI-launched harness gets, which reads no shell
-// profile: the system defaults, plus Homebrew's directories on macOS.
-func guiPaths(goos string) []string {
-	paths := []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
-	if goos == "darwin" {
-		paths = append(paths, "/opt/homebrew/bin", "/usr/local/bin")
-	}
-	return paths
-}
-
-// offGUIPath says when the recall binary at exe isn't reachable from the
-// PATH a GUI-launched harness gets, so the session hooks there would never
-// find it; empty when it is. A link on one of those paths counts, which is
-// how a Homebrew install lands.
-func offGUIPath(exe string, paths []string) string {
-	dir := filepath.Dir(exe)
-	for _, p := range paths {
-		if dir == p {
-			return ""
-		}
-		if st, err := os.Stat(filepath.Join(p, filepath.Base(exe))); err == nil && st.Mode().IsRegular() {
-			return ""
-		}
-	}
-	return fmt.Sprintf("warning: %s isn't on the PATH a GUI-launched harness gets (%s), so its session hooks won't find recall; "+
-		"link the binary into one of those directories", dir, strings.Join(paths, ":"))
-}

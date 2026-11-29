@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -62,8 +63,25 @@ func AWSConfig(ctx context.Context, c config.S3Settings) (aws.Config, error) {
 		opts = append(opts, awsconfig.WithRegion(c.Region))
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
-	return cfg, Safe(err, c.Profile)
+	if err != nil {
+		return cfg, Safe(err, c.Profile)
+	}
+	sharedCreds.Lock()
+	defer sharedCreds.Unlock()
+	if p, ok := sharedCreds.byProfile[c.Profile]; ok {
+		cfg.Credentials = p
+	} else if cfg.Credentials != nil {
+		sharedCreds.byProfile[c.Profile] = cfg.Credentials
+	}
+	return cfg, nil
 }
+
+// sharedCreds is one credential cache per profile in a process, so a
+// credential_process, AssumeRole, or MFA prompt runs once per profile.
+var sharedCreds = struct {
+	sync.Mutex
+	byProfile map[string]aws.CredentialsProvider
+}{byProfile: map[string]aws.CredentialsProvider{}}
 
 // S3Client builds the S3 client for the configured bucket; it sends nothing.
 func S3Client(ctx context.Context, c config.S3Settings) (*s3.Client, string, error) {

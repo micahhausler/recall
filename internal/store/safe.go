@@ -3,9 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-
 	"github.com/aws/aws-sdk-go-v2/credentials/processcreds"
 )
 
@@ -59,32 +59,41 @@ func CheckStoreCreds(ctx context.Context, st Store) error {
 	return nil
 }
 
-// Safe is err, or CredsFailed(profile) when err holds a credential_process
-// failure.
+// Safe is err, or CredsFailed(profile) when err is a failure to get
+// credentials, such as a credential_process's or an AssumeRole's.
 func Safe(err error, profile string) error {
-	var pe *processcreds.ProviderError
 	var se *safeError
-	if err == nil || errors.As(err, &se) || !errors.As(err, &pe) {
+	if err == nil || errors.As(err, &se) || !credsRetrieval(err) {
 		return err
 	}
 	return CredsError(profile, err)
 }
 
-// CredsFailure reports an error Safe replaced.
+// credsRetrieval: err is the SDK failing to get credentials, before any
+// call reached S3.
+func credsRetrieval(err error) bool {
+	var pe *processcreds.ProviderError
+	if errors.As(err, &pe) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "get identity: get credentials") || strings.Contains(msg, "failed to refresh cached credentials")
+}
+
+// CredsFailure reports an error Safe or CredsError made.
 func CredsFailure(err error) bool {
 	var se *safeError
 	return errors.As(err, &se)
 }
 
-// SafeText is err's text, with a credential_process failure Safe didn't
-// already replace printed as one plain line.
+// SafeText is err's text, with a credentials failure Safe didn't already
+// replace printed as one plain line.
 func SafeText(err error) string {
 	if err == nil {
 		return ""
 	}
-	var pe *processcreds.ProviderError
 	var se *safeError
-	if !errors.As(err, &se) && errors.As(err, &pe) {
+	if !errors.As(err, &se) && credsRetrieval(err) {
 		return "the AWS credentials didn't work"
 	}
 	return err.Error()

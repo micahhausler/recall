@@ -36,7 +36,7 @@ func TestKnownHarnessDefaults(t *testing.T) {
 		for what, got := range map[string]string{
 			"cli": DefaultCLI(name), "source": s.Harnesses[name].Source, "target": DefaultTarget(name, home),
 			"skills": l.Skills, "trailer": l.EvidenceTrailer,
-			"map model": l.MapModel, "reduce model": l.ReduceModel, "apply model": l.ApplyModel,
+			"map model": l.ObserveModel, "reduce model": l.ProposeModel, "apply model": l.ApplyModel,
 		} {
 			if got == "" {
 				t.Errorf("%s: no default %s", name, what)

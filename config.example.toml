@@ -10,8 +10,8 @@ learn.review = "branch"
 learn.repos = []
 # Model calls go through the primary harness's CLI, and the models default to that runner's.
 # learn.runner = "claude"
-# learn.map_model = "sonnet"
-# learn.reduce_model = "opus"
+# learn.observe_model = "sonnet"
+# learn.propose_model = "opus"
 # learn.apply_model = "sonnet"
 # The PATH init ran with, so the timer finds recall and the agent's CLI.
 recur.env = ["PATH=/usr/local/bin:/usr/bin:/bin"]

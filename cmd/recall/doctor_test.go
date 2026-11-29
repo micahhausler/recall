@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -12,11 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness/adapters"
 	"github.com/micahhausler/recall/internal/prompt"
+	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/store"
 )
 
@@ -47,6 +51,8 @@ func newDoctorFixture(t *testing.T, toml string) *doctorFixture {
 	f.script(t, "claude", "exit 0")
 	f.script(t, "gh", "exit 0")
 	t.Setenv("PATH", f.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	schedulerPATH = func(string) string { return f.bin }
+	t.Cleanup(func() { schedulerPATH = recur.DefaultPATH })
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +142,7 @@ func TestDoctorTimer(t *testing.T) {
 	if code != 1 {
 		t.Errorf("dry run = %d", code)
 	}
-	wantIn(t, out, "- timer: cron doesn't match the declared jobs", "declared, not installed: ", "fix: say yes, and doctor reinstalls the timer", "--dry-run changed nothing")
+	wantIn(t, out, "- timer: cron doesn't match the declared jobs", "declared, not installed: ", "fix: doctor installs the timer in a terminal, or with --yes", "--dry-run changed nothing")
 	if _, err := os.Stat(f.tab); err == nil {
 		t.Error("--dry-run wrote the crontab")
 	}
@@ -157,12 +163,12 @@ func TestDoctorTimer(t *testing.T) {
 	// Installed and no longer declared.
 	f.write(t, f.base, "")
 	_, out = f.run(t, doctorOpts{dryRun: true})
-	wantIn(t, out, "installed, not declared: ", "fix: say yes, and doctor removes the timer\n")
+	wantIn(t, out, "installed, not declared: ", "fix: doctor removes the timer in a terminal, or with --yes\n")
 
 	// Installed and turned off.
 	f.write(t, f.base, doctorTimerTOML+"enabled = false\n")
 	_, out = f.run(t, doctorOpts{dryRun: true})
-	wantIn(t, out, "installed, turned off: ", "fix: say yes, and doctor removes the timer\n")
+	wantIn(t, out, "installed, turned off: ", "fix: doctor removes the timer in a terminal, or with --yes\n")
 	if strings.Contains(out, "reinstall") {
 		t.Errorf("removal says reinstall:\n%s", out)
 	}
@@ -184,12 +190,12 @@ func TestDoctorTimerScheduleChange(t *testing.T) {
 	}
 	f.write(t, f.base, strings.Replace(doctorTimerTOML, "0 12 * * 1", "0 9 * * 2", 1))
 	_, out := f.run(t, doctorOpts{dryRun: true})
-	wantIn(t, out, "installed, out of date: 0 12 * * 1", "declared, not installed: 0 9 * * 2", "fix: say yes, and doctor reinstalls the timer\n")
+	wantIn(t, out, "installed, out of date: 0 12 * * 1", "declared, replaces the installed line: 0 9 * * 2", "fix: doctor updates the timer in a terminal, or with --yes\n")
 	if strings.Contains(out, "turned off") || strings.Contains(out, "not declared") {
 		t.Errorf("a schedule change reads as a removal:\n%s", out)
 	}
 	_, out = f.runWith(t, doctorOpts{}, "\r")
-	wantIn(t, out, "Reinstall the timer? [Y/n]")
+	wantIn(t, out, "Update the timer? [Y/n]", "fix: say yes, and doctor updates the timer\n")
 }
 
 // CRON_TZ is part of the block, not a job.
@@ -216,9 +222,9 @@ func TestDoctorRemovesTurnedOffJobs(t *testing.T) {
 	}
 	f.write(t, f.base, doctorTimerTOML+"\n"+weekly+"enabled = false\n")
 	_, out := f.run(t, doctorOpts{dryRun: true})
-	wantIn(t, out, "installed, turned off: ", "fix: say yes, and doctor removes the jobs the config turned off or no longer declares")
+	wantIn(t, out, "installed, turned off: ", "fix: doctor removes the recur job weekly in a terminal, or with --yes")
 	_, out = f.runWith(t, doctorOpts{}, "\r")
-	wantIn(t, out, "Remove the turned-off jobs? [Y/n]")
+	wantIn(t, out, "Remove the recur job weekly? [Y/n]")
 	if strings.Contains(out, "Remove the timer?") {
 		t.Errorf("asks to remove the timer:\n%s", out)
 	}
@@ -230,7 +236,7 @@ func TestDoctorNoTerminalChangesNothing(t *testing.T) {
 	if code != 1 {
 		t.Errorf("code = %d", code)
 	}
-	wantIn(t, out, "fix: say yes, and doctor reinstalls the timer", "run recall config doctor in a terminal")
+	wantIn(t, out, "fix: doctor installs the timer in a terminal, or with --yes", "run recall config doctor in a terminal")
 	if _, err := os.Stat(f.tab); err == nil {
 		t.Error("doctor without a terminal wrote the crontab")
 	}
@@ -248,7 +254,7 @@ func TestDoctorAsksBeforeTheTimer(t *testing.T) {
 	if code != 0 {
 		t.Errorf("default yes = %d:\n%s", code, out)
 	}
-	wantIn(t, out, "Reinstall the timer? [Y/n]")
+	wantIn(t, out, "Install the timer? [Y/n]")
 }
 
 func TestDoctorContextNotInGit(t *testing.T) {
@@ -474,7 +480,7 @@ func TestDoctorYesRemovesHooks(t *testing.T) {
 	drop := filepath.Join(filepath.Dir(f.base), "config.d", "50-mine.toml")
 	f.write(t, drop, "[learn]\nreview = \"branch\"\n\n[hooks]\nmap = true\narchive = true\nlearn_every = 7\n")
 	_, out := f.run(t, doctorOpts{yes: true})
-	wantIn(t, out, "recall config doctor removes the [hooks] table")
+	wantIn(t, out, "recall config doctor deletes each [hooks] key")
 	if got, _ := os.ReadFile(drop); strings.Contains(string(got), "hooks") || !strings.Contains(string(got), "review = \"branch\"") {
 		t.Errorf("drop-in =\n%s", got)
 	}
@@ -700,5 +706,251 @@ func TestDoctorRunnerOffTimerPath(t *testing.T) {
 	f.write(t, f.base, "[recur]\nenv = [\"PATH="+empty+":"+f.bin+"\"]\n\n"+doctorTimerTOML)
 	if _, out := f.run(t, doctorOpts{}); strings.Contains(out, "timer's PATH") {
 		t.Errorf("doctor flagged a kept directory:\n%s", out)
+	}
+}
+
+// The timer's PATH is the one the scheduler runs with: the last PATH in
+// recur.env, as recur run takes it; $PATH as the scheduler's default, not
+// the shell's; another variable's entry unchecked; and a relative entry
+// under home.
+func TestTimerPATHAsTheSchedulerRuns(t *testing.T) {
+	t.Setenv("PATH", "/shell/bin:/usr/bin")
+	t.Setenv("MYBIN", "/my/bin")
+	home := "/home/you"
+	for name, tc := range map[string]struct {
+		env  []string
+		want string
+		set  bool
+	}{
+		"last PATH wins": {[]string{"PATH=/first", "PATH=/last"}, "/last", true},
+		"$PATH":          {[]string{"PATH=/a:$PATH"}, "/a:/usr/bin:/bin", true},
+		"other var":      {[]string{"PATH=$MYBIN:/b"}, "/b", true},
+		"relative":       {[]string{"PATH=bin:~/x:$HOME/y"}, "/home/you/bin:/home/you/x:/home/you/y", true},
+		"no PATH":        {[]string{"LANG=C"}, "/usr/bin:/bin", false},
+	} {
+		s := &config.Settings{Recur: config.RecurSettings{Env: tc.env}}
+		dirs, set := timerPATH(s, home, "cron")
+		if got := strings.Join(dirs, ":"); got != tc.want || set != tc.set {
+			t.Errorf("%s: %s, %v; want %s, %v", name, got, set, tc.want, tc.set)
+		}
+	}
+	if got := recur.DefaultPATH("launchd"); got != "/usr/bin:/bin:/usr/sbin:/sbin" {
+		t.Errorf("launchd default = %s", got)
+	}
+}
+
+// Only a job that runs the runner is checked: an archive-only job gets no
+// runner finding, and with no PATH in recur.env the scheduler's default is
+// checked.
+func TestDoctorRunnerTimerJobs(t *testing.T) {
+	empty := t.TempDir()
+	archive := "[recur.jobs.weekly]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive\"\n"
+	f := newDoctorFixture(t, "[recur]\nenv = [\"PATH="+empty+"\"]\n\n"+archive)
+	if _, out := f.run(t, doctorOpts{}); strings.Contains(out, "runner:") {
+		t.Errorf("an archive-only job got a runner finding:\n%s", out)
+	}
+	f = newDoctorFixture(t, doctorTimerTOML)
+	schedulerPATH = func(string) string { return empty }
+	_, out := f.run(t, doctorOpts{})
+	wantIn(t, out, "runner: recur.env sets no PATH, and the scheduler's default, "+empty+", leaves out "+f.bin+", where claude is",
+		"fix: add PATH="+f.bin+":"+empty+" to recur.env")
+}
+
+// renamedDrop is the reviewer's repro: three renamed keys in init's drop-in.
+const renamedDrop = "[learn]\nmap_model = \"haiku\"\nreduce_effort = \"high\"\nmap_workers = 2\n"
+
+func (f *doctorFixture) setFile() string {
+	return filepath.Join(filepath.Dir(f.base), "config.d", config.SetFile)
+}
+
+// A renamed key in the drop-in moves to its new name with its value.
+func TestDoctorMovesRenamedKeys(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	f.write(t, f.setFile(), renamedDrop)
+	code, out := f.run(t, doctorOpts{yes: true})
+	if code != 0 {
+		t.Errorf("code = %d:\n%s", code, out)
+	}
+	wantIn(t, out, "moves learn.map_model to learn.observe_model", "moves learn.reduce_effort to learn.propose_effort", "moves learn.map_workers to learn.observe_workers")
+	c, err := config.Load(f.base)
+	if err != nil || len(c.Warnings()) != 0 {
+		t.Fatalf("after: %v, %v", c.Warnings(), err)
+	}
+	s, err := c.Settings(f.home, "laptop-a")
+	if err != nil || s.Learn.ObserveModel != "haiku" || s.Learn.ProposeEffort != "high" || s.Learn.ObserveWorkers != 2 {
+		t.Errorf("settings %+v, %v", s.Learn, err)
+	}
+	if o, _ := c.Origin("learn.observe_model"); o.File != f.setFile() {
+		t.Errorf("observe_model landed in %s", o.File)
+	}
+}
+
+// With the new key already set, doctor deletes the old one and says the
+// new value wins.
+func TestDoctorRenamedKeyAlreadySet(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	f.write(t, f.setFile(), renamedDrop+"observe_model = \"opus\"\n")
+	_, out := f.run(t, doctorOpts{yes: true})
+	wantIn(t, out, `learn.observe_model = "opus" is set and wins`)
+	c, _ := config.Load(f.base)
+	s, err := c.Settings(f.home, "laptop-a")
+	if err != nil || s.Learn.ObserveModel != "opus" || s.Learn.ProposeEffort != "high" {
+		t.Errorf("settings %+v, %v", s.Learn, err)
+	}
+	for _, w := range c.Warnings() {
+		t.Errorf("left %s", w)
+	}
+}
+
+// With the new key set in the drop-in, a renamed key in a shared file is
+// deleted by hand, and the shared file stays as it is.
+func TestDoctorRenamedKeySetElsewhereKeepsSharedFile(t *testing.T) {
+	f := newDoctorFixture(t, renamedDrop)
+	f.write(t, f.setFile(), "[learn]\nobserve_model = \"opus\"\n")
+	code, out := f.run(t, doctorOpts{yes: true})
+	if code != 1 {
+		t.Errorf("code = %d:\n%s", code, out)
+	}
+	wantIn(t, out, `learn.observe_model = "opus" is set and wins`,
+		"fix: delete learn.map_model from ~/.config/recall/config.toml by hand; learn.observe_model is set")
+	if got, _ := os.ReadFile(f.base); string(got) != renamedDrop {
+		t.Errorf("config.toml changed:\n%s", got)
+	}
+}
+
+// A renamed key in a file recall config set doesn't write is moved by
+// hand: doctor prints the move and deletes nothing.
+func TestDoctorRenamedKeyInSharedFile(t *testing.T) {
+	f := newDoctorFixture(t, renamedDrop)
+	code, out := f.run(t, doctorOpts{yes: true})
+	if code != 1 {
+		t.Errorf("code = %d:\n%s", code, out)
+	}
+	wantIn(t, out, `fix: move it by hand: in ~/.config/recall/config.toml, set learn.observe_model = "haiku" and delete learn.map_model`,
+		`set learn.observe_workers = 2 and delete learn.map_workers`)
+	if got, _ := os.ReadFile(f.base); string(got) != renamedDrop {
+		t.Errorf("config.toml changed:\n%s", got)
+	}
+	if _, err := os.Stat(f.setFile()); err == nil {
+		t.Error("doctor wrote the drop-in")
+	}
+}
+
+// renames is each renamed key the matrix sets, by its new name.
+var renames = [][2]string{{"map_model", "observe_model"}, {"reduce_effort", "propose_effort"}, {"map_workers", "observe_workers"}}
+
+// renamedWinners is the value each new name takes when every file is read
+// in rank order and an old name counts as its new one; in one file, the
+// new name wins.
+func renamedWinners(t *testing.T, files []string) map[string]any {
+	t.Helper()
+	won := map[string]any{}
+	for _, p := range files {
+		data, err := os.ReadFile(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tree struct{ Learn map[string]any }
+		if err := toml.Unmarshal(data, &tree); err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		for _, r := range renames {
+			if v, ok := tree.Learn[r[0]]; ok {
+				won[r[1]] = v
+			}
+			if v, ok := tree.Learn[r[1]]; ok {
+				won[r[1]] = v
+			}
+		}
+	}
+	return won
+}
+
+// For each place the old and new names sit, in each mode, doctor changes
+// only the drop-in (or deletes an old key beside its new name), and every
+// new name keeps the value that won before.
+func TestDoctorRenameMatrix(t *testing.T) {
+	ids := []string{"drop", "base", "team", "late"}
+	modes := []struct {
+		name string
+		o    doctorOpts
+		keys string
+	}{
+		{"enter", doctorOpts{}, strings.Repeat("\r", 20)},
+		{"yes", doctorOpts{yes: true}, ""},
+		{"dry-run", doctorOpts{dryRun: true}, ""},
+	}
+	for _, old := range ids {
+		for _, now := range append([]string{""}, ids...) {
+			for _, m := range modes {
+				t.Run(fmt.Sprintf("old=%s/new=%s/%s", old, now, m.name), func(t *testing.T) {
+					f := newDoctorFixture(t, "")
+					dir := filepath.Join(filepath.Dir(f.base), "config.d")
+					paths := map[string]string{
+						"base": f.base,
+						"team": filepath.Join(dir, "50-team.toml"),
+						"drop": f.setFile(),
+						"late": filepath.Join(dir, "95-late.toml"),
+					}
+					ranked := []string{paths["base"], paths["team"], paths["drop"], paths["late"]}
+					body := map[string]string{old: "[learn]\nmap_model = \"haiku\"\nreduce_effort = \"high\"\nmap_workers = 3\n"}
+					if now != "" {
+						if body[now] == "" {
+							body[now] = "[learn]\n"
+						}
+						body[now] += "observe_model = \"opus\"\n"
+					}
+					for id, b := range body {
+						f.write(t, paths[id], b)
+					}
+					want := renamedWinners(t, ranked)
+					var out string
+					if m.keys != "" {
+						_, out = f.runWith(t, m.o, m.keys)
+					} else {
+						_, out = f.run(t, m.o)
+					}
+					for id, b := range body {
+						got, _ := os.ReadFile(paths[id])
+						if string(got) == b {
+							continue
+						}
+						if m.o.dryRun || (id != "drop" && !(id == old && id == now)) {
+							t.Errorf("doctor changed %s:\n%s\noutput:\n%s", id, got, out)
+						}
+					}
+					if _, err := os.Stat(paths["drop"]); body["drop"] == "" && err == nil && m.o.dryRun {
+						t.Errorf("dry run wrote the drop-in")
+					}
+					rank := map[string]int{"base": 0, "team": 1, "drop": 2, "late": 3}
+					if old != "drop" && now != "" && rank[old] > rank[now] && !m.o.dryRun {
+						wantIn(t, out, `set learn.observe_model = "haiku" and delete learn.map_model`)
+					}
+					if got := renamedWinners(t, ranked); fmt.Sprint(got) != fmt.Sprint(want) {
+						t.Errorf("winners = %v, want %v\noutput:\n%s", got, want, out)
+					}
+				})
+			}
+		}
+	}
+}
+
+// On a shared store, step jobs without `recall sync` leave the upload
+// unrun; on fs, or with a sync job, nothing is reported.
+func TestDoctorUpload(t *testing.T) {
+	s3 := "[store]\nkind = \"s3\"\n[store.s3]\nbucket = \"chat-archive-example\"\n"
+	steps := "[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive-chats run\"\n" +
+		"[recur.jobs.learn]\nschedule = \"0 10 * * 1\"\ncommand = \"recall learn run\"\n"
+	sync := "[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n"
+	_, out := newDoctorFixture(t, s3+steps).run(t, doctorOpts{dryRun: true})
+	wantIn(t, out, "upload: the recur jobs archive-chats and learn run loop steps, and no recur job runs `recall sync`",
+		"fix: recall init offers the timer")
+	for name, toml := range map[string]string{"fs": steps, "sync job": s3 + sync} {
+		if _, out := newDoctorFixture(t, toml).run(t, doctorOpts{dryRun: true}); strings.Contains(out, "upload:") {
+			t.Errorf("%s: doctor reports the upload:\n%s", name, out)
+		}
 	}
 }

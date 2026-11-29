@@ -171,7 +171,7 @@ func (h *s3Init) calls(prefixes ...string) []string {
 }
 
 // s3Reads is the reads line every s3 call list ends with.
-const s3Reads = "reads, with the run profile recall-run: ListObjectsV2 on claude/ and GetObject on learn/reducer, then ListObjectsV2, GetObject, and HeadObject under ledger/ and analysis/, to sync the rule ledger and skip stored work"
+const s3Reads = "reads, with the run profile recall-run: ListObjectsV2 on claude/ and GetObject on learn/reducer and learn/proposer, then ListObjectsV2, GetObject, and HeadObject under ledger/ and analysis/, to sync the rule ledger and skip stored work"
 
 // Without "propose now" the first machine lists no upload or ledger write.
 func TestInitS3CallsWithoutProposeNow(t *testing.T) {
@@ -269,11 +269,11 @@ func TestInitS3FirstMachine(t *testing.T) {
 			"  4. PutBucketPolicy on " + testBucket + ", only when this run created it: deny every request not made over HTTPS, with the setup profile recall-setup\n" +
 			"  5. retrieve the run profile recall-run's credentials, to check they work\n" +
 			"  6. PutObject then DeleteObject learn/write-check/laptop-a, with the run profile recall-run\n" +
-			"  7. GetObject learn/reducer, then PutIfAbsent it naming this machine when no machine has claimed the store, with the run profile recall-run\n" +
+			"  7. GetObject learn/reducer and learn/proposer, then PutIfAbsent both naming this machine when no machine has claimed the store, with the run profile recall-run\n" +
 			"  8. DeleteObject on each analysis/reviews/ object the rule ledger has folded in, as the proposing machine, with the run profile recall-run\n" +
 			"  9. PutIfAbsent under analysis/: the observations and rule hits the backfill makes, then PutIfAbsent ledger/<timestamp>Z.json as it proposes, with the run profile recall-run\n" +
 			"  10. " + s3Reads + "\n\nGood to go? [Y/n] ",
-		"unless another machine claimed it first; init reads the claim from s3://" + testBucket + "/learn/reducer once you confirm",
+		"unless another machine claimed it first; init reads the claim from s3://" + testBucket + "/learn/reducer and s3://" + testBucket + "/learn/proposer once you confirm",
 		"bucket: created s3://" + testBucket + " in us-west-2, with the HTTPS-only policy",
 		"bucket: the run profile recall-run wrote and deleted learn/write-check/laptop-a",
 		"apply: 1 change(s) for review",
@@ -345,7 +345,7 @@ func TestInitS3OldKeyStops(t *testing.T) {
 // An AWS error's ARN and account ID stay in what init prints, to debug by.
 func TestInitS3KeepsARNsInErrors(t *testing.T) {
 	h := newS3Init(t, nil)
-	h.loadErr = errors.New("failed to refresh cached credentials\noperation error STS: AssumeRole, arn:aws:sts::111122223333:assumed-role/recall-setup/you is not authorized, account 111122223333")
+	h.loadErr = errors.New("failed to load the profile recall-setup: source_profile names arn:aws:sts::111122223333:assumed-role/recall-setup/you is not authorized, account 111122223333")
 	_, out, _ := h.runInitCode(t, true, "2"+enter+"3"+enter+"2"+enter)
 	if !strings.Contains(out, "arn:aws:sts::111122223333:assumed-role/recall-setup/you is not authorized, account 111122223333") {
 		t.Errorf("output:\n%s", out)
@@ -403,6 +403,23 @@ func TestInitS3RerunClaimedElsewhere(t *testing.T) {
 	}
 	if strings.Contains(out, "apply:") {
 		t.Errorf("proposed on a machine that doesn't hold the claim:\n%s", out)
+	}
+}
+
+// A claim found after the summary keeps the timer the summary showed,
+// though this machine's own job runs every step a non-proposer needs.
+func TestInitS3ClaimedElsewhereKeepsConfirmedTimer(t *testing.T) {
+	h := newS3Init(t, vetSessions)
+	h.admin.exists = true
+	writeConfig(t, h.home, "[recur.jobs.weekly]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive; recall observe\"\n")
+	h.mem.Put(context.Background(), reducerKey, strings.NewReader("laptop-b\n"))
+	out := h.runInit(t, "2"+enter+"3"+enter+"2"+enter+enter+enter+enter+enter+enter)
+	s := setKeys(t, h.home)
+	if _, on := s.Recur.Jobs[config.SyncJob]; !on {
+		t.Errorf("the confirmed timer isn't on: %v\n%s", s.Recur.Jobs, out)
+	}
+	if _, on := s.Recur.Jobs["weekly"]; on {
+		t.Errorf("the job the timer replaces is still on:\n%s", out)
 	}
 }
 
@@ -858,7 +875,7 @@ func TestInitJoinDryRun(t *testing.T) {
 	if len(h.log) != 0 || h.retrieved != 0 {
 		t.Errorf("calls %v, retrieved %d", h.log, h.retrieved)
 	}
-	if !strings.Contains(out, "AWS calls, after you confirm:\n  1. retrieve the run profile recall-run's credentials, to check they work\n  2. ListObjectsV2 claude/, and GetObject learn/reducer, with the run profile recall-run: which machines archive to s3://"+testBucket+" and which proposes\n") ||
+	if !strings.Contains(out, "AWS calls, after you confirm:\n  1. retrieve the run profile recall-run's credentials, to check they work\n  2. ListObjectsV2 claude/, and GetObject learn/reducer and learn/proposer, with the run profile recall-run: which machines archive to s3://"+testBucket+" and which proposes\n") ||
 		!strings.Contains(out, "init reads which machines archive to the store and which proposes once you confirm") ||
 		!strings.Contains(out, "  3. "+s3Reads+"\n") {
 		t.Errorf("output:\n%s", out)

@@ -29,7 +29,7 @@ Context files:
 Writes:
   - ~/.config/recall/config.d/90-set.local.toml: store.kind, store.path, learn.review, recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command, recur.env
   - ~/recall-store/: the store's directory
-  - ~/recall-store/learn/reducer: names this machine as the store's proposing machine
+  - ~/recall-store/learn/reducer and ~/recall-store/learn/proposer: name this machine as the store's proposing machine
   - ~/.local/state/recall/ledger.json: the rules in your context files
   - your crontab: adds the line for the timer, which runs `recall recur run recall-sync`
   - observations in ~/recall-store/, and state in ~/.local/state/recall/

@@ -1,0 +1,52 @@
+{
+  "Statement": [
+    {
+      "Action": "s3:ListBucket",
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an",
+      "Sid": "ListRecallBucket"
+    },
+    {
+      "Action": "s3:GetObject",
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/proposer"
+      ],
+      "Sid": "ReadRecallObjects"
+    },
+    {
+      "Action": "s3:PutObject",
+      "Effect": "Allow",
+      "Resource": [
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/proposer"
+      ],
+      "Sid": "WriteRecallObjects"
+    },
+    {
+      "Action": "s3:DeleteObject",
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/reviews/*",
+      "Sid": "ProposingMachinePrunesFoldedReviews"
+    },
+    {
+      "Action": [
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Effect": "Allow",
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/write-check/*",
+      "Sid": "InitWriteCheck"
+    }
+  ],
+  "Version": "2012-10-17"
+}

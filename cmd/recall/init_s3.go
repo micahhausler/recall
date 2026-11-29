@@ -104,7 +104,7 @@ func (p *s3Setup) calls(host string, proposes, proposeNow bool) []string {
 		for _, h := range p.harnesses {
 			lists = append(lists, "ListObjectsV2 "+h+"/")
 		}
-		return []string{runCreds, strings.Join(lists, ", ") + ", and GetObject " + reducerKey + run +
+		return []string{runCreds, strings.Join(lists, ", ") + ", and GetObject " + claimObjects + run +
 			": which machines archive to s3://" + p.bucket + " and which proposes", p.reads()}
 	}
 	var out []string
@@ -122,9 +122,9 @@ func (p *s3Setup) calls(host string, proposes, proposeNow bool) []string {
 	}
 	out = append(out, runCreds, "PutObject then DeleteObject "+archive.WriteCheckKey(host)+run)
 	if !proposes {
-		return append(out, "GetObject "+reducerKey+", to see which machine proposes"+run, p.reads())
+		return append(out, "GetObject "+claimObjects+", to see which machine proposes"+run, p.reads())
 	}
-	out = append(out, "GetObject "+reducerKey+", then PutIfAbsent it naming this machine when no machine has claimed the store"+run,
+	out = append(out, "GetObject "+claimObjects+", then PutIfAbsent both naming this machine when no machine has claimed the store"+run,
 		"DeleteObject on each analysis/reviews/ object the rule ledger has folded in, as the proposing machine"+run)
 	if proposeNow {
 		out = append(out, "PutIfAbsent under analysis/: the observations and rule hits the backfill makes, then PutIfAbsent ledger/<timestamp>Z.json as it proposes"+run)
@@ -138,9 +138,12 @@ func (p *s3Setup) reads() string {
 	for _, h := range p.harnesses {
 		lists = append(lists, h+"/")
 	}
-	return "reads, with the run profile " + profileName(p.run) + ": ListObjectsV2 on " + strings.Join(lists, ", ") + " and GetObject on " + reducerKey +
+	return "reads, with the run profile " + profileName(p.run) + ": ListObjectsV2 on " + strings.Join(lists, ", ") + " and GetObject on " + claimObjects +
 		", then ListObjectsV2, GetObject, and HeadObject under ledger/ and analysis/, to sync the rule ledger and skip stored work"
 }
+
+// claimObjects names the claim's objects in the calls init lists.
+const claimObjects = reducerKey + " and " + proposerKey
 
 func profileName(p string) string {
 	if p == "" {
@@ -418,6 +421,9 @@ func askJoin(ctx context.Context, ask *prompt.Prompter, c *config.Config, env *a
 func (p *s3Setup) readStore(ctx context.Context) error {
 	fmt.Printf("Reading s3://%s with the profile %s: which machines archive there, and which proposes.\n", p.bucket, profileName(p.run))
 	st, err := storeOpen(ctx, p.storeSettings())
+	if store.CredsFailure(err) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("the bucket %s doesn't open with the profile %s: %s", p.bucket, profileName(p.run), sdkErr(err, p.home))
 	}
@@ -443,7 +449,9 @@ func (p *s3Setup) readStore(ctx context.Context) error {
 		p.hosts = append(p.hosts, h)
 	}
 	sort.Strings(p.hosts)
-	if p.claim, err = storeReducer(ctx, st); err != nil {
+	if p.claim, err = storeReducer(ctx, st); store.CredsFailure(err) {
+		return err
+	} else if err != nil {
 		return fmt.Errorf("the bucket %s didn't read with the profile %s: %s", p.bucket, profileName(p.run), sdkErr(err, p.home))
 	}
 	p.claimed = true
@@ -557,7 +565,7 @@ func (p *s3Setup) setUp(ctx context.Context, host string) error {
 	if p.claim, err = storeReducer(ctx, st); store.CredsFailure(err) {
 		return err
 	} else if err != nil {
-		return fmt.Errorf("reading %s with the profile %s: %s", reducerKey, profileName(p.run), sdkErr(err, p.home))
+		return fmt.Errorf("reading %s with the profile %s: %s", claimObjects, profileName(p.run), sdkErr(err, p.home))
 	}
 	p.claimed = true
 	return nil

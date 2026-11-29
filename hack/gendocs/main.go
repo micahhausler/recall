@@ -1,8 +1,10 @@
 // Command gendocs renders docs/commands.md from the built recall binary's
-// help, and docs/config.md from its template and the config schema's
-// defaults. TestDocsAreGenerated fails when a checked-in file differs.
+// help, docs/config.md from its template and the config schema's
+// defaults, and docs/store.md from its template and docs/policies.
+// TestDocsAreGenerated fails when a checked-in file differs.
 package main
 
+//go:generate go test ../../internal/archive -run TestPolicyFiles -update
 //go:generate go run . -root ../..
 
 import (
@@ -25,6 +27,8 @@ var (
 	commandsTmpl string
 	//go:embed config.md.tmpl
 	configTmpl string
+	//go:embed store.md.tmpl
+	storeTmpl string
 )
 
 // Placeholders the generated docs show for this machine.
@@ -83,9 +87,22 @@ func render(root string) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	pol := map[string]string{}
+	for _, name := range []string{"setup", "run", "https-only"} {
+		data, err := os.ReadFile(filepath.Join(root, "docs", "policies", name+".json"))
+		if err != nil {
+			return nil, err
+		}
+		pol[name] = strings.TrimRight(string(data), "\n")
+	}
+	st, err := execute(storeTmpl, struct{ Setup, Run, HTTPSOnly string }{pol["setup"], pol["run"], pol["https-only"]})
+	if err != nil {
+		return nil, err
+	}
 	return map[string][]byte{
 		filepath.Join("docs", "commands.md"): commands,
 		filepath.Join("docs", "config.md"):   cfg,
+		filepath.Join("docs", "store.md"):    st,
 	}, nil
 }
 
