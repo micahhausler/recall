@@ -396,7 +396,7 @@ def main():
             for theme in ("light", "dark"):
                 suffix = "" if theme == "light" else "-dark"
                 svg = os.path.join(svg_dir, f"{name}{suffix}.svg")
-                with open(svg, "w") as f:
+                with open(svg, "w", encoding="utf-8") as f:
                     f.write(themed(light, theme))
                 if args.svg_dir:
                     print(svg)

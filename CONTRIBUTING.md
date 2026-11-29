@@ -44,7 +44,8 @@ claude plugin validate .
   `internal/config/examples_test.go` holds both to the schema and to `Fresh`.
 - `hack/gendocs`: renders `docs/commands.md` and `docs/config.md`; edit its templates, then run `go generate ./hack/gendocs`.
 - `hack/prices`: refreshes the model price table, `internal/config/prices.json`, which a person may also edit by hand.
-- `hack/diagrams.py`: redraws the learning-loop diagram in `docs/img/`; run `python3 hack/diagrams.py` (needs `rsvg-convert` from librsvg).
+- `hack/diagrams.py`: redraws the learning-loop diagram in `docs/img/`; run `python3 hack/diagrams.py`.
+  It needs `rsvg-convert` and the Inter and JetBrains Mono fonts: `brew install librsvg font-inter font-jetbrains-mono` on macOS, or `sudo apt-get install librsvg2-bin fonts-inter fonts-jetbrains-mono` on Debian and Ubuntu.
 
 ## Conventions
 
