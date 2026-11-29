@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"sort"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/events"
 	"github.com/micahhausler/recall/internal/skills"
+	"github.com/spf13/cobra"
 )
 
 const skillsUsage = `Usage:
@@ -24,27 +24,38 @@ is the harness's own, as a session started in your home directory sees it
 counts as found when the transcript recorded where it loaded from.
 `
 
+// dirList is the --skills-dir directories.
 type dirList []string
 
-func (d *dirList) String() string     { return fmt.Sprint(*d) }
-func (d *dirList) Set(v string) error { *d = append(*d, v); return nil }
+// skillsOpts are recall skills' flags.
+type skillsOpts struct {
+	since       string
+	json, taken bool
+	dirs        []string
+}
 
-func cmdSkills(args []string) int {
-	fs := flag.NewFlagSet("skills", flag.ContinueOnError)
-	since := fs.String("since", "90d", "window to count invocations over")
-	jsonOut := fs.Bool("json", false, "print JSON instead of a table")
-	takenOut := fs.Bool("taken", false, "print every skill and slash command name already taken, one per line")
-	var dirs dirList
-	fs.Var(&dirs, "skills-dir", "an extra directory of <name>/SKILL.md (repeatable)")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, skillsUsage) }
-	if err := fs.Parse(args); err != nil {
-		return 2
+func newSkillsCmd() *cobra.Command {
+	var o skillsOpts
+	c := &cobra.Command{
+		Use:  "skills",
+		Long: skillsUsage,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(*cobra.Command, []string) error { return exit(cmdSkills(o)) },
 	}
+	fs := c.Flags()
+	fs.StringVar(&o.since, "since", "90d", "window to count invocations over")
+	fs.BoolVar(&o.json, "json", false, "print JSON instead of a table")
+	fs.BoolVar(&o.taken, "taken", false, "print every skill and slash command name already taken, one per line")
+	fs.StringArrayVar(&o.dirs, "skills-dir", nil, "an extra directory of <name>/SKILL.md (repeatable)")
+	return c
+}
+
+func cmdSkills(o skillsOpts) int {
 	env, err := loadArchiveEnv()
 	if err != nil {
 		return fail(err)
 	}
-	cutoff, err := parseSince(*since, env.clk.Now())
+	cutoff, err := parseSince(o.since, env.clk.Now())
 	if err != nil {
 		return fail(err)
 	}
@@ -52,11 +63,11 @@ func cmdSkills(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	n, err := takenNames(context.Background(), env, dirs, evs)
+	n, err := takenNames(context.Background(), env, o.dirs, evs)
 	if err != nil {
 		return fail(err)
 	}
-	if *takenOut {
+	if o.taken {
 		for _, name := range n.taken() {
 			fmt.Println(name)
 		}
@@ -64,7 +75,7 @@ func cmdSkills(args []string) int {
 	}
 	found := n.skills
 	rows := skills.Report(found, n.commands, evs)
-	if *jsonOut {
+	if o.json {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(rows); err != nil {

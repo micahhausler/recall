@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,6 +26,8 @@ import (
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 const learnUsage = `Usage:
@@ -112,10 +113,8 @@ type learnOpts struct {
 	harness  string
 }
 
-// learnFlags registers the flags the named learn verbs use.
-func learnFlags(name, usage string, verbs ...string) (*flag.FlagSet, *learnOpts) {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+// learnFlags registers on fs the flags the named learn verbs use.
+func learnFlags(fs *pflag.FlagSet, name string, verbs ...string) *learnOpts {
 	o := &learnOpts{since: fmt.Sprintf("%dd", mapWindowDays)}
 	uses := func(want ...string) bool {
 		for _, v := range verbs {
@@ -159,59 +158,62 @@ func learnFlags(name, usage string, verbs ...string) (*flag.FlagSet, *learnOpts)
 	if uses("observations") {
 		fs.StringVar(&o.harness, "harness", "", "observations: which harness (default the primary one: claude, or kiro with claude off)")
 	}
-	return fs, o
+	return o
 }
 
 var learnVerbs = []string{"map", "observations", "candidates", "report", "rules-sync", "targets", "age", "reduce", "apply", "reviews", "reducer", "run"}
 
-func cmdLearn(args []string) int {
-	fs, o := learnFlags("learn", learnUsage, learnVerbs...)
-	cmd := ""
-	rest := args
-	if len(args) > 0 && args[0][0] != '-' {
-		cmd = args[0]
-		rest = args[1:]
+// newLearnCmd is recall learn: every verb takes every learn flag.
+func newLearnCmd() *cobra.Command {
+	c := &cobra.Command{
+		Use:  "learn",
+		Long: learnUsage,
+		Args: cobra.ArbitraryArgs,
+		RunE: usageOnly,
 	}
-	if cmd == "rules" && len(rest) > 0 && rest[0] == "sync" {
-		cmd, rest = "rules-sync", rest[1:]
+	o := learnFlags(c.PersistentFlags(), "learn", learnVerbs...)
+	verb := func(use, verb string) *cobra.Command {
+		return &cobra.Command{
+			Use:  use,
+			Args: cobra.ArbitraryArgs,
+			RunE: func(c *cobra.Command, _ []string) error { return startLearn(c, verb, *o) },
+		}
 	}
-	if err := fs.Parse(rest); err != nil {
-		return 2
+	rules := &cobra.Command{Use: "rules", Args: cobra.ArbitraryArgs, RunE: usageOnly}
+	rules.AddCommand(verb("sync", "rules-sync"))
+	for _, v := range learnVerbs {
+		if v == "rules-sync" {
+			c.AddCommand(rules)
+			continue
+		}
+		c.AddCommand(verb(v, v))
 	}
-	if cmd == "run" && o.dryRun {
-		return noProposeDryRun()
-	}
-	if _, err := parseWindow(o.window); err != nil {
-		return usageErr(fs, err)
-	}
-	return learnExec(cmd, *o)
+	return c
 }
 
 // learnCommand is a top-level spelling of one learn verb, with only that
 // verb's flags.
-func learnCommand(name, verb, usage string, args []string) int {
-	fs, o := learnFlags(name, usage, verb)
-	if err := fs.Parse(args); err != nil {
-		return 2
+func learnCommand(name, verb, usage string) *cobra.Command {
+	var o *learnOpts
+	c := &cobra.Command{
+		Use:  name,
+		Long: usage,
+		Args: noArgs,
+		RunE: func(c *cobra.Command, _ []string) error { return startLearn(c, verb, *o) },
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "recall: %s takes no argument %q\n", name, fs.Arg(0))
-		fs.Usage()
-		return 2
-	}
-	if verb == "run" && o.dryRun {
-		return noProposeDryRun()
-	}
-	if _, err := parseWindow(o.window); err != nil {
-		return usageErr(fs, err)
-	}
-	return learnExec(verb, *o)
+	o = learnFlags(c.Flags(), name, verb)
+	return c
 }
 
-func usageErr(fs *flag.FlagSet, err error) int {
-	fmt.Fprintf(os.Stderr, "recall: %v\n", err)
-	fs.Usage()
-	return 2
+// startLearn checks the flags, then runs one learn verb.
+func startLearn(c *cobra.Command, verb string, o learnOpts) error {
+	if verb == "run" && o.dryRun {
+		return exit(noProposeDryRun())
+	}
+	if _, err := parseWindow(o.window); err != nil {
+		return usageError{c, err.Error()}
+	}
+	return exit(learnExec(verb, o))
 }
 
 // reduceWindow is --window: days back, or every observation; zero is learn.retire_days.
@@ -281,12 +283,10 @@ const reportUsage = `Usage:
         The same step as recall learn report.
 `
 
-func cmdObserve(args []string) int { return learnCommand("observe", "map", observeUsage, args) }
-func cmdPropose(args []string) int { return learnCommand("propose", "run", proposeUsage, args) }
-func cmdProposals(args []string) int {
-	return learnCommand("proposals", "reviews", proposalsUsage, args)
-}
-func cmdReport(args []string) int { return learnCommand("report", "report", reportUsage, args) }
+func newObserveCmd() *cobra.Command   { return learnCommand("observe", "map", observeUsage) }
+func newProposeCmd() *cobra.Command   { return learnCommand("propose", "run", proposeUsage) }
+func newProposalsCmd() *cobra.Command { return learnCommand("proposals", "reviews", proposalsUsage) }
+func newReportCmd() *cobra.Command    { return learnCommand("report", "report", reportUsage) }
 
 // learnExec runs one learn verb; tests swap it to see what a spelling
 // reaches.

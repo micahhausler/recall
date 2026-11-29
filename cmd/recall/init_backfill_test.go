@@ -274,7 +274,7 @@ func (h *initHome) runInitCode(t *testing.T, terminal bool, keys string, args ..
 	}
 	stdout, stderr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = o, e
-	code = cmdInit(args)
+	code = run(append([]string{"init"}, args...))
 	os.Stdout, os.Stderr = stdout, stderr
 	o.Close()
 	e.Close()

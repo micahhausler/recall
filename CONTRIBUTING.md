@@ -46,7 +46,7 @@ go mod tidy -diff
 - `hooks/hooks.json`: the plugin's session-start hook.
 - `config.reference.toml`: the reference, every config key commented out with its default or a marked example, decisions first and "Advanced" last; `config.example.toml`: only what `recall init` writes, with the runner and its models commented out at their defaults.
   `internal/config/examples_test.go` holds both to the schema and to `Fresh`.
-- `hack/gendocs`: renders `docs/commands.md`, `docs/config.md`, and `docs/store.md`; edit its templates, then run `go generate ./hack/gendocs`.
+- `hack/gendocs`: renders `docs/config.md` and `docs/store.md`, and runs `cmd/recall`'s `TestCommandsDoc`, which renders `docs/commands.md` from the command tree and `cmd/recall/testdata/commands.md.tmpl`; edit a template, then run `go generate ./hack/gendocs`.
 - `hack/prices`: refreshes the model price table, `internal/config/prices.json`, which a person may also edit by hand, `checked` date included.
   No pricing API returns prices, so the table names each provider's public pricing page and the date it was checked.
   When prices change, `go run ./hack/prices` sends that page and the current table through the configured runner, writes the file only when the answer passes the table's checks, and prints the diff.

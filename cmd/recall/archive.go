@@ -3,11 +3,12 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/model/runners"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 const archiveUsage = `Usage:
@@ -126,10 +129,8 @@ type archiveOpts struct {
 	offline  bool
 }
 
-// archiveFlags registers the flags the named archive verbs use.
-func archiveFlags(name, usage string, verbs ...string) (*flag.FlagSet, *archiveOpts) {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+// archiveFlags registers on fs the flags the named archive verbs use.
+func archiveFlags(fs *pflag.FlagSet, verbs ...string) *archiveOpts {
 	o := &archiveOpts{}
 	uses := func(want string) bool {
 		for _, v := range verbs {
@@ -146,70 +147,70 @@ func archiveFlags(name, usage string, verbs ...string) (*flag.FlagSet, *archiveO
 	if uses("run") {
 		fs.BoolVar(&o.dryRun, "dry-run", false, "build tarballs and report, upload nothing")
 	}
-	return fs, o
+	return o
 }
 
-func cmdArchiveChats(args []string) int {
-	fs, o := archiveFlags("archive-chats", archiveUsage, "run", "build")
-	// Flags may follow the subcommand word; parse around it.
-	cmd := "run"
-	rest := args
-	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
-		cmd = args[0]
-		rest = args[1:]
+func newArchiveChatsCmd() *cobra.Command {
+	var o *archiveOpts
+	c := &cobra.Command{
+		Use:  "archive-chats",
+		Long: archiveUsage,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return usageError{c, ""}
+			}
+			return startArchive(c, "run", *o, args)
+		},
 	}
-	if moved, ok := movedVerbs[cmd]; ok {
-		fmt.Fprintf(os.Stderr, "recall: archive-chats %s was removed; %s\n", cmd, moved)
-		return 2
+	o = archiveFlags(c.PersistentFlags(), "run", "build")
+	for _, verb := range []string{"run", "build"} {
+		c.AddCommand(&cobra.Command{
+			Use:  verb,
+			Args: cobra.ArbitraryArgs,
+			RunE: func(c *cobra.Command, args []string) error { return startArchive(c, c.Name(), *o, args) },
+		})
 	}
-	if err := fs.Parse(rest); err != nil {
-		return 2
+	for _, verb := range slices.Sorted(maps.Keys(movedVerbs)) {
+		c.AddCommand(&cobra.Command{
+			Use:                verb,
+			DisableFlagParsing: true,
+			Args:               cobra.ArbitraryArgs,
+			RunE: func(c *cobra.Command, _ []string) error {
+				fmt.Fprintf(os.Stderr, "recall: archive-chats %s was removed; %s\n", c.Name(), movedVerbs[c.Name()])
+				return exitCode(2)
+			},
+		})
 	}
-	if !lookbackOK(fs, o) {
-		return 2
-	}
-	return archiveExec(cmd, *o, fs.Args())
+	return c
 }
 
-// cmdArchive is recall archive: the upload, or build with a word.
-func cmdArchive(args []string) int {
-	verb, rest := "run", args
-	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
-		if args[0] != "build" {
-			fmt.Fprintf(os.Stderr, "recall: archive takes no %q\n", args[0])
-			fmt.Fprint(os.Stderr, archiveCmdUsage)
-			return 2
-		}
-		verb, rest = "build", args[1:]
+// newArchiveCmd is recall archive: the upload, or build with a word.
+func newArchiveCmd() *cobra.Command {
+	var o *archiveOpts
+	c := &cobra.Command{
+		Use:  "archive",
+		Long: archiveCmdUsage,
+		Args: noArgs,
+		RunE: func(c *cobra.Command, args []string) error { return startArchive(c, "run", *o, args) },
 	}
-	fs, o := archiveFlags("archive", archiveCmdUsage, verb)
-	if err := fs.Parse(rest); err != nil {
-		return 2
-	}
-	if !lookbackOK(fs, o) {
-		return 2
-	}
-	if verb == "run" && fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "recall: archive takes no argument %q\n", fs.Arg(0))
-		fmt.Fprint(os.Stderr, archiveCmdUsage)
-		return 2
-	}
-	if verb == "build" && fs.NArg() != 2 {
-		fmt.Fprint(os.Stderr, archiveCmdUsage)
-		return 2
-	}
-	return archiveExec(verb, *o, fs.Args())
+	o = archiveFlags(c.Flags(), "run")
+	c.AddCommand(&cobra.Command{
+		Use:  "build WEEK OUT",
+		Args: exactly(2),
+		RunE: func(c *cobra.Command, args []string) error { return startArchive(c, "build", archiveOpts{}, args) },
+	})
+	return c
 }
 
-// lookbackOK rejects a --lookback below 1; unset, the run checks DefaultLookback.
-func lookbackOK(fs *flag.FlagSet, o *archiveOpts) bool {
-	set := false
-	fs.Visit(func(f *flag.Flag) { set = set || f.Name == "lookback" })
-	if set && o.lookback < 1 {
+// startArchive rejects a --lookback below 1, then runs one archive verb;
+// unset, the run checks DefaultLookback.
+func startArchive(c *cobra.Command, verb string, o archiveOpts, args []string) error {
+	if c.Flags().Changed("lookback") && o.lookback < 1 {
 		fmt.Fprintln(os.Stderr, "recall: --lookback must be at least 1")
-		return false
+		return exitCode(2)
 	}
-	return true
+	return exit(archiveExec(verb, o, args))
 }
 
 // archiveExec runs one archive verb; tests swap it to see what a spelling

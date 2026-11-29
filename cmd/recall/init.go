@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/prompt"
 	"github.com/micahhausler/recall/internal/recur"
+	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
 
@@ -53,11 +53,30 @@ type initChoice struct {
 	s3 *s3Setup
 }
 
-func cmdInit(args []string) int {
-	f, code, ok := parseInitFlags(args)
-	if !ok {
-		return code
+func newInitCmd() *cobra.Command {
+	var f initFlags
+	var join string
+	c := &cobra.Command{
+		Use:  "init",
+		Long: initUsage,
+		Args: noArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if err := checkInitFlags(c, &f, join); err != nil {
+				return err
+			}
+			return exit(cmdInit(f))
+		},
 	}
+	fs := c.Flags()
+	fs.BoolVar(&f.dryRun, "dry-run", false, "print the summary; change nothing")
+	fs.BoolVar(&f.reconfigure, "reconfigure", false, "ask every question again")
+	fs.BoolVar(&f.claim, "claim", false, "make this machine the store's proposing machine")
+	fs.BoolVar(&f.advanced, "advanced", false, "ask the questions with a default right for nearly everyone")
+	fs.StringVar(&join, "join", "", "join the shared store at s3://<bucket>")
+	return c
+}
+
+func cmdInit(f initFlags) int {
 	ask, code, ok := initPrompter(f)
 	if !ok {
 		return code
@@ -100,42 +119,26 @@ type initFlags struct {
 	joinBucket string
 }
 
-// parseInitFlags parses init's flags; when ok is false init exits with code.
-func parseInitFlags(args []string) (f initFlags, code int, ok bool) {
-	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	fs.BoolVar(&f.dryRun, "dry-run", false, "print the summary; change nothing")
-	fs.BoolVar(&f.reconfigure, "reconfigure", false, "ask every question again")
-	fs.BoolVar(&f.claim, "claim", false, "make this machine the store's proposing machine")
-	fs.BoolVar(&f.advanced, "advanced", false, "ask the questions with a default right for nearly everyone")
-	join := fs.String("join", "", "join the shared store at s3://<bucket>")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, initUsage) }
-	if err := fs.Parse(args); err != nil {
-		return f, 2, false
-	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "recall: init takes no argument %q\n", fs.Arg(0))
-		fs.Usage()
-		return f, 2, false
-	}
+// checkInitFlags rejects flags that don't go together and sets the
+// --join bucket.
+func checkInitFlags(c *cobra.Command, f *initFlags, join string) error {
 	if f.claim && (f.advanced || f.reconfigure) {
-		fmt.Fprintln(os.Stderr, "recall: init --claim asks only about the claim; run it without --advanced and --reconfigure")
-		fs.Usage()
-		return f, 2, false
+		return usageError{c, "init --claim asks only about the claim; run it without --advanced and --reconfigure"}
 	}
-	if *join != "" {
-		b, ok := strings.CutPrefix(*join, "s3://")
+	if join != "" {
+		b, ok := strings.CutPrefix(join, "s3://")
 		b = strings.TrimSuffix(b, "/")
 		if !ok || b == "" || strings.Contains(b, "/") {
-			fmt.Fprintf(os.Stderr, "recall: --join takes s3://<bucket>, not %q\n", *join)
-			return f, 2, false
+			fmt.Fprintf(os.Stderr, "recall: --join takes s3://<bucket>, not %q\n", join)
+			return exitCode(2)
 		}
 		if f.claim {
 			fmt.Fprintln(os.Stderr, "recall: --join never takes the claim; join, then run recall init --claim")
-			return f, 2, false
+			return exitCode(2)
 		}
 		f.joinBucket = b
 	}
-	return f, 0, true
+	return nil
 }
 
 // initPrompter is the terminal init asks through, nil with no terminal;

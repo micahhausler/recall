@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/micahhausler/recall/internal/lint"
+	"github.com/spf13/cobra"
 )
 
 const lintUsage = `Usage:
@@ -26,17 +26,22 @@ at a missing note, and a note unchanged for longer than learn.retire_days.
 It only reports; recall never edits a harness's memory.
 `
 
-func cmdLint(args []string) int {
-	fs := flag.NewFlagSet("lint", flag.ContinueOnError)
-	var dirs dirList
-	fs.Var(&dirs, "skills-dir", "an extra directory of <name>/SKILL.md (repeatable)")
-	memory := fs.Bool("memory", false, "lint each harness's own memory notes instead of context files")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, lintUsage) }
-	if err := fs.Parse(args); err != nil {
-		return 2
+func newLintCmd() *cobra.Command {
+	var dirs []string
+	var memory bool
+	c := &cobra.Command{
+		Use:  "lint [FILES...]",
+		Long: lintUsage,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(_ *cobra.Command, args []string) error { return exit(cmdLint(dirs, memory, args)) },
 	}
-	files := fs.Args()
-	if *memory && len(files) > 0 {
+	c.Flags().StringArrayVar(&dirs, "skills-dir", nil, "an extra directory of <name>/SKILL.md (repeatable)")
+	c.Flags().BoolVar(&memory, "memory", false, "lint each harness's own memory notes instead of context files")
+	return c
+}
+
+func cmdLint(dirs dirList, memory bool, files []string) int {
+	if memory && len(files) > 0 {
 		fmt.Fprintln(os.Stderr, "recall: lint --memory takes no files; it reads each harness's own memory")
 		return 2
 	}
@@ -44,7 +49,7 @@ func cmdLint(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	if len(files) == 0 && !*memory {
+	if len(files) == 0 && !memory {
 		files = contextFiles(env)
 		if len(files) == 0 {
 			fmt.Fprintln(os.Stderr, "recall: nothing to lint: no enabled harness has a context file and no files were given")
@@ -56,7 +61,7 @@ func cmdLint(args []string) int {
 		return fail(err)
 	}
 	var findings []lint.Finding
-	if *memory {
+	if memory {
 		var notes []lint.Note
 		for _, h := range env.harnesses {
 			mems, err := h.Memories()

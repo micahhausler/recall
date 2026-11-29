@@ -28,7 +28,7 @@ Each package's Go doc comment says what it holds; this map covers what code can'
 ## Rules
 
 - Standard library first.
-  Allowed dependencies: `pelletier/go-toml/v2`, AWS SDK for Go v2, `klauspost/compress/zstd`, any `github.com/micahhausler/` module, `spf13/pflag`, any `golang.org/x/` package, `google/go-tpm` and `google/go-tpm-tools` (`internal/githubapp` only), and their dependencies.
+  Allowed dependencies: `pelletier/go-toml/v2`, AWS SDK for Go v2, `klauspost/compress/zstd`, any `github.com/micahhausler/` module, `spf13/cobra` and `spf13/pflag` (one command tree drives dispatch, both help tiers, and `docs/commands.md`), any `golang.org/x/` package, `google/go-tpm` and `google/go-tpm-tools` (`internal/githubapp` only), and their dependencies.
   Anything else needs a written reason.
 - Every pluggable part is a Go interface with a small registry keyed by the config name, and an in-memory fake in its package.
   Don't add an interface with only one plausible implementation.

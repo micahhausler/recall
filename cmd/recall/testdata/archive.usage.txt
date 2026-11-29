@@ -1,0 +1,6 @@
+Usage:
+  recall archive [--lookback N] [--dry-run [--offline]]
+        upload each finished week missing from the store; the same step as
+        recall archive-chats run
+  recall archive build WEEK OUT
+        write one week's tarball locally (WEEK like 2026-W45)

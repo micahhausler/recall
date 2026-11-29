@@ -1,0 +1,8 @@
+Usage:
+  recall propose [--out DIR] [--window 365d|all] [--force]
+        sync the rules, fold the window's observations into proposals, and
+        send them for review. The window defaults to learn.retire_days;
+        --window reads that many days back, or every observation with all.
+        --force runs on a machine that isn't the store's proposing machine,
+        leaving the store ledger unwritten.
+        The same step as recall learn run.

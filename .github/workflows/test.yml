@@ -2,8 +2,9 @@
 name: test
 # Docs-only changes skip these checks; gitleaks still scans them. List paths
 # one by one rather than "**.md": the learn prompts and skills are Markdown
-# that the binary embeds and the plugin ships, and hack/gendocs's test
-# checks docs/commands.md, docs/config.md, and docs/store.md. Keep the two lists the same.
+# that the binary embeds and the plugin ships, cmd/recall's TestCommandsDoc
+# checks docs/commands.md, and hack/gendocs's test checks docs/config.md and
+# docs/store.md. Keep the two lists the same.
 on:
   push:
     branches: [main]

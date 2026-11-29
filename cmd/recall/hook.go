@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/spf13/cobra"
 )
 
 const hookUsage = `Usage:
@@ -31,21 +33,27 @@ func hookStateDir(env *archiveEnv) string {
 // hookStdin is the hook's input; tests swap it.
 var hookStdin = func() io.Reader { return os.Stdin }
 
-func cmdHook(args []string) int {
-	if len(args) != 1 {
-		fmt.Fprint(os.Stderr, hookUsage)
-		return 2
+func newHookCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:       "hook session-start",
+		Long:      hookUsage,
+		ValidArgs: []string{"session-start", "session-end", "work"},
+		Args: func(c *cobra.Command, args []string) error {
+			if len(args) != 1 || !slices.Contains(c.ValidArgs, args[0]) {
+				return usageError{c, ""}
+			}
+			return nil
+		},
+		RunE: func(_ *cobra.Command, args []string) error { return exit(cmdHook(args[0])) },
 	}
-	switch args[0] {
-	case "session-end", "work":
+}
+
+func cmdHook(event string) int {
+	if event != "session-start" {
 		// An older plugin's SessionEnd hook; read its input so the harness's
 		// write doesn't fail.
 		io.Copy(io.Discard, io.LimitReader(hookStdin(), 1<<20))
 		return 0
-	case "session-start":
-	default:
-		fmt.Fprint(os.Stderr, hookUsage)
-		return 2
 	}
 	// A hook must never fail or slow a session: every path below answers
 	// 0, and says what went wrong only on stderr.

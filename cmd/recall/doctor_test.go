@@ -541,9 +541,9 @@ func TestDoctorEncryptKeyStopsTheLoad(t *testing.T) {
 
 func TestConfigDoctorHelp(t *testing.T) {
 	tempHome(t, "")
-	code, _, errText := capture(t, "config", "doctor", "-h")
-	if code != 0 || !strings.Contains(errText, "recall config doctor [--yes] [--dry-run]") {
-		t.Errorf("config doctor -h = %d, %q", code, errText)
+	code, out, _ := capture(t, "config", "doctor", "-h")
+	if code != 0 || !strings.Contains(out, "recall config doctor [--yes] [--dry-run]") {
+		t.Errorf("config doctor -h = %d, %q", code, out)
 	}
 	_, plain, _ := capture(t, "--help")
 	if !strings.Contains(plain, "recall config show|get|set|doctor") {

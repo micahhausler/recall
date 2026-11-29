@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -23,6 +22,7 @@ import (
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/spf13/cobra"
 )
 
 const doctorUsage = `Usage:
@@ -70,23 +70,20 @@ type finding struct {
 	onYes bool
 }
 
-func cmdConfigDoctor(args []string) int {
-	fs := flag.NewFlagSet("config doctor", flag.ContinueOnError)
+func newDoctorCmd() *cobra.Command {
 	var o doctorOpts
-	fs.BoolVar(&o.yes, "yes", false, "apply each fix without asking")
-	fs.BoolVar(&o.dryRun, "dry-run", false, "print the findings and fixes; change nothing")
-	fs.Usage = func() { fmt.Fprint(os.Stderr, doctorUsage) }
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	c := &cobra.Command{
+		Use:  "doctor",
+		Long: doctorUsage,
+		Args: noArgs,
+		RunE: func(*cobra.Command, []string) error { return exit(cmdConfigDoctor(o)) },
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "recall: config doctor takes no argument %q\n", fs.Arg(0))
-		fs.Usage()
-		return 2
-	}
+	c.Flags().BoolVar(&o.yes, "yes", false, "apply each fix without asking")
+	c.Flags().BoolVar(&o.dryRun, "dry-run", false, "print the findings and fixes; change nothing")
+	return c
+}
+
+func cmdConfigDoctor(o doctorOpts) int {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fail(err)

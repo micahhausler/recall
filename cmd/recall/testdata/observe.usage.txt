@@ -1,0 +1,7 @@
+Usage:
+  recall observe [--since 30d|all] [--limit N] [--idle 6h] [--archives] [--dry-run]
+        observe new or changed sessions with learn.observe_model; cached in the store.
+        --idle skips a session active more recently than that, 6h by
+        default; --idle 0 turns it off.
+        --archives also observes archived weeks from the store.
+        The same step as recall learn map.

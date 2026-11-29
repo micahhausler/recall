@@ -6,6 +6,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/extension"
+	"github.com/spf13/cobra"
 )
 
 const extensionUsage = `Usage:
@@ -18,21 +19,23 @@ skipped; the command always exits 0, so a skill that injects its output
 never aborts.
 `
 
-func cmdExtension(args []string) int {
-	if len(args) != 1 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprint(os.Stderr, extensionUsage)
-		if len(args) == 1 {
-			return 0
-		}
-		return 2
+func newExtensionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:  "extension NAME",
+		Long: extensionUsage,
+		Args: exactly(1),
+		RunE: func(_ *cobra.Command, args []string) error { return exit(cmdExtension(args[0])) },
 	}
+}
+
+func cmdExtension(name string) int {
 	s, err := loadSettings()
 	if err != nil {
 		// Even a broken config mustn't abort the skill; say why and stop.
-		fmt.Fprintf(os.Stderr, "recall: extension %s: %v (skipped)\n", args[0], err)
+		fmt.Fprintf(os.Stderr, "recall: extension %s: %v (skipped)\n", name, err)
 		return 0
 	}
-	fmt.Print(extension.Read(s.Extensions[args[0]], os.Stderr))
+	fmt.Print(extension.Read(s.Extensions[name], os.Stderr))
 	return 0
 }
 
