@@ -16,25 +16,46 @@ type KV struct {
 	Why string
 }
 
-// The commands behind the loop's three steps. A hook step is covered when
-// an enabled recur job's command runs the same step, judged by the step's
-// command and never by whether any job exists: the hook worker skips a
-// covered step, and recall init leaves its key off, so a step never runs
-// twice.
-const (
-	StepArchive = "recall archive"
-	StepMap     = "recall observe"
-	StepLearn   = "recall propose"
-)
+// LoopSteps are the loop's steps a recur job's command can run, by their
+// user-facing names.
+var LoopSteps = []string{"archive", "observe", "propose"}
 
-// Covers reports whether an enabled recur job's command already runs step.
-func (r RecurSettings) Covers(step string) bool {
+// JobRuns reports whether an enabled recur job's command runs step, one of
+// LoopSteps.
+func (r RecurSettings) JobRuns(step string) bool {
 	for _, j := range r.Jobs {
 		if RunsStep(j.Command, step) {
 			return true
 		}
 	}
 	return false
+}
+
+// RunsLoop reports whether enabled recur jobs run every step a machine
+// needs: archive and observe, plus propose when it proposes.
+func (r RecurSettings) RunsLoop(proposes bool) bool {
+	return runsLoop(r.JobRuns, proposes)
+}
+
+// OwnJobsRunLoop is RunsLoop without the timer.
+func (r RecurSettings) OwnJobsRunLoop(proposes bool) bool {
+	return runsLoop(func(step string) bool {
+		for name, j := range r.Jobs {
+			if name != SyncJob && RunsStep(j.Command, step) {
+				return true
+			}
+		}
+		return false
+	}, proposes)
+}
+
+func runsLoop(runs func(step string) bool, proposes bool) bool {
+	for _, step := range LoopSteps {
+		if (step != "propose" || proposes) && !runs(step) {
+			return false
+		}
+	}
+	return true
 }
 
 // RunsStep reports whether command runs step under its new or old spelling,
@@ -92,15 +113,15 @@ func wordsRunStep(words []string, step string) bool {
 			return true // runs every step
 		}
 		switch step {
-		case StepArchive:
+		case "archive":
 			if (w1 == "archive-chats" && (w2 == "run" || w2 == "")) || (w1 == "archive" && w2 == "") {
 				return true
 			}
-		case StepMap:
+		case "observe":
 			if (w1 == "learn" && w2 == "map") || w1 == "observe" {
 				return true
 			}
-		case StepLearn:
+		case "propose":
 			if (w1 == "learn" && w2 == "run") || w1 == "propose" {
 				return true
 			}
@@ -192,7 +213,7 @@ func DefaultAnswers() Answers {
 }
 
 // Fresh returns what `recall init` sets for a: the store, review, repos,
-// and the weekly timer, plus any detected harness not yet on. It never
+// and the recall sync timer, plus any detected harness not yet on. It never
 // changes a key a config file already sets unless a.Reconfigure, and it
 // says in notes what it kept. path, the PATH init runs with, becomes
 // recur.env's PATH so the scheduler finds recall and the harness CLI.
@@ -336,12 +357,23 @@ func (f *fresh) timer(path string) {
 			f.note("%s.command is already set; left as it is", base)
 			f.recurEnv(path)
 		}
-	case !a.Reconfigure && coveredStep(c) != "":
-		f.notes = append(f.notes, "no "+SyncJob+" job: a recur job already runs `"+coveredStep(c)+"`")
+	case !a.Reconfigure && jobsRunLoop(c, a.Proposes):
+		f.note("no %s job: recur jobs already run every step this machine needs", SyncJob)
 	case a.Schedule:
 		f.timerOn(path)
-	case a.Reconfigure && f.set(base+".command"):
-		f.add(KV{base + ".enabled", "false", "turn the timer off"})
+	case a.Reconfigure:
+		if f.set(base + ".command") {
+			f.add(KV{base + ".enabled", "false", "turn the timer off"})
+		}
+		if jobsRunLoop(c, a.Proposes) {
+			f.note("the recur jobs that already run every step this machine needs stay on")
+			return
+		}
+		for _, name := range jobsCovering(c) {
+			if name != SyncJob {
+				f.add(KV{"recur.jobs." + name + ".enabled", "false", "turn off the recur job " + name})
+			}
+		}
 	}
 }
 
@@ -443,7 +475,7 @@ func jobsCovering(c *Config) []string {
 		}
 		cmd, _ := c.Get(base + ".command")
 		s, _ := cmd.(string)
-		for _, step := range []string{StepArchive, StepMap, StepLearn} {
+		for _, step := range LoopSteps {
 			if RunsStep(s, step) {
 				out = append(out, name)
 				break
@@ -496,16 +528,26 @@ func cleanRecurPath(path string) string {
 	return strings.Join(keep, string(os.PathListSeparator))
 }
 
-// coveredStep is a loop step an enabled recur job already runs, or "".
-func coveredStep(c *Config) string {
-	for _, cmd := range jobCommands(c) {
-		for _, step := range []string{StepArchive, StepMap, StepLearn} {
+// jobsRunLoop reports whether c's enabled recur jobs, other than the
+// timer, run every step a machine needs.
+func jobsRunLoop(c *Config, proposes bool) bool {
+	var cmds []string
+	for _, name := range jobsCovering(c) {
+		if name == SyncJob {
+			continue
+		}
+		v, _ := c.Get("recur.jobs." + name + ".command")
+		s, _ := v.(string)
+		cmds = append(cmds, s)
+	}
+	return runsLoop(func(step string) bool {
+		for _, cmd := range cmds {
 			if RunsStep(cmd, step) {
-				return step
+				return true
 			}
 		}
-	}
-	return ""
+		return false
+	}, proposes)
 }
 
 // tomlValue renders a loaded value for a note.
@@ -532,25 +574,6 @@ func (c *Config) harnessOn(name string) bool {
 	}
 	_, declared := c.Get("harness." + name)
 	return declared || name == HarnessClaude
-}
-
-// jobCommands lists the commands of the enabled recur jobs.
-func jobCommands(c *Config) []string {
-	var out []string
-	for _, name := range c.tableNames("recur.jobs") {
-		base := "recur.jobs." + name
-		if v, ok := c.Get(base + ".enabled"); ok {
-			if enabled, ok := v.(bool); ok && !enabled {
-				continue
-			}
-		}
-		if v, ok := c.Get(base + ".command"); ok {
-			if cmd, ok := v.(string); ok {
-				out = append(out, cmd)
-			}
-		}
-	}
-	return out
 }
 
 // With is c with plan's values set, in memory only.

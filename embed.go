@@ -7,8 +7,7 @@ import (
 	"io/fs"
 )
 
-// The power ships only keep; the other skills wrap one subcommand each and
-// aren't worth a Kiro install.
+// The power ships only keep; the other skills aren't worth a Kiro install.
 //
 //go:embed plugin.json skills/keep
 var kiroPower embed.FS

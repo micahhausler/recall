@@ -1,4 +1,23 @@
-# Harnesses recall has no adapter for
+# Harnesses: the coding agents recall reads
+
+A harness is a coding agent whose transcripts recall reads.
+recall has adapters for Claude Code and Kiro CLI, and reads any other agent through one of their formats or through recall's own normalized events.
+
+## Claude Code and Kiro CLI have adapters
+
+| Harness | Transcripts | Context files | Runner |
+| --- | --- | --- | --- |
+| `claude` (on by default) | `~/.claude/projects` | `~/.claude/CLAUDE.md` and its `@` imports | `claude -p` |
+| `kiro` | `~/.kiro/sessions`, both the v2 and v3 engine layouts | `~/.kiro/steering/**/*.md`, including `AGENTS.md`, and the Markdown files they link | `kiro-cli chat --no-interactive` |
+
+- `recall init --advanced` asks which agents stay on, and `recall config set harness.kiro.enabled true` turns Kiro on.
+- Claude Code isn't required: with `harness.claude` off, the loop's defaults follow Kiro, so `learn.runner` is `kiro` and graduated skills land in `~/.kiro/skills`.
+- The kiro runner applies through text mode: Kiro trusts a tool on any path, so it can't keep edits inside the apply worktrees, and it gets no tools.
+  Its input carries the files the proposals change, it answers with each changed file whole, and recall writes only the paths it listed, inside the worktrees.
+- With the kiro harness on, `recall init` installs the `keep` skill into Kiro CLI as a power, from files built into the binary, and rerunning it after an upgrade replaces the installed power.
+- The Kiro IDE imports the repository as a power from its GitHub URL.
+
+## A harness recall has no adapter for reads through a known format
 
 A `[harness.<name>]` table recall doesn't know by name is a harness of its own, read through a `format` recall does know.
 recall archives and maps its sessions under its own name, and gives it no `learn.targets` entry and no runner.
@@ -49,7 +68,7 @@ timeout = "10m"
 
 ## An import runs on one machine
 
-- `import.command` belongs in that machine's config drop-in, and the `format` line in config every machine reads, since the reducer reads only the harnesses its own config declares.
+- `import.command` belongs in that machine's config drop-in, and the `format` line in config every machine reads, since the proposing machine reads only the harnesses its own config declares.
 - `recall sync` runs every import on the proposing machine, and skips them on every other machine, so a config shared across machines imports each source once.
 - `recall import <name>` runs one import by hand on any machine whose config names its command, and that machine's next sync archives and observes what it stored.
 - On a timer, a bare-named plugin must be on `recur.env`'s `PATH`.

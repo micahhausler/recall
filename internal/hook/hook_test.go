@@ -48,14 +48,6 @@ func TestDueAndLock(t *testing.T) {
 		t.Error("due should turn on exactly when the interval has passed")
 	}
 
-	since := filepath.Join(dir, "state", "map.since")
-	if got := Since(since, now); !got.Equal(now) {
-		t.Errorf("first asked: since = %v, want now", got)
-	}
-	if got := Since(since, now.Add(48*time.Hour)); !got.Equal(now) {
-		t.Errorf("asked again: since = %v, want the first time", got)
-	}
-
 	lock := filepath.Join(dir, "state", "worker.lock")
 	release, ok := Lock(lock, time.Hour, now)
 	if !ok {

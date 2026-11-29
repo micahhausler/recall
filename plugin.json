@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "recall",
-  "version": "0.4.5",
-  "description": "Keeps an agent's memory honest: archives coding-agent transcripts, reports skill use, lints context files, and schedules the jobs that do so.",
+  "version": "0.5.0",
+  "description": "Keeps an agent's memory honest: archives coding-agent transcripts, observes each session, and proposes context-file changes for your review on a timer.",
   "author": {
     "name": "Micah Hausler"
   },

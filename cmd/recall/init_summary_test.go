@@ -105,7 +105,7 @@ func TestInitSummaryJoinsClaimedStore(t *testing.T) {
 	}
 }
 
-// A Kiro-only machine: recur jobs instead of hooks, and the Kiro power.
+// A Kiro-only machine: the same timer, and the Kiro power.
 func TestInitSummaryKiroOnly(t *testing.T) {
 	h := newInitHome(t, nil)
 	rec := fakeKiroCLI(t, recordingKiroCLI)
@@ -265,8 +265,8 @@ func writesNamed(t *testing.T, out string) []string {
 	return named
 }
 
-// A store another machine claimed keeps its claim, even with
-// hooks.learn_every already set here: this machine observes only.
+// A store another machine claimed keeps its claim, even with a leftover
+// hooks.learn_every from an older init: this machine observes only.
 func TestInitSummaryForeignClaimWithLearnEvery(t *testing.T) {
 	h := newInitHome(t, vetSessions)
 	claimStore(t, h.home, "laptop-b")
@@ -372,7 +372,7 @@ func TestObservationsRedactByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	captureStdout(t, func() {
-		if code := p.execute(ctx, nil, nil); code != 0 {
+		if code := p.execute(ctx, nil); code != 0 {
 			t.Fatalf("observe exited %d", code)
 		}
 	})

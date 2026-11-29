@@ -68,8 +68,7 @@ func TestOffGUIPath(t *testing.T) {
 }
 
 // With two machines on one store, only one runs the reduce: the first init
-// claims learn/reducer, and the second reads the claim and leaves
-// hooks.learn_every off.
+// claims learn/reducer, and the second reads the claim and observes only.
 func TestOneReducerPerStore(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMem()

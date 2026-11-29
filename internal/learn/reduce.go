@@ -14,6 +14,7 @@ import (
 	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/review"
+	"github.com/micahhausler/recall/internal/version"
 )
 
 // Reducer runs the weekly pass: observations + rules + aging in, proposals
@@ -286,7 +287,7 @@ func (r *Reducer) Run(ctx context.Context, window []SessionObservations, outDir 
 	if err != nil {
 		return "", usage, err
 	}
-	run := ReduceRecord{Model: r.Model, Effort: r.Effort, ModelID: usage.ModelID}
+	run := ReduceRecord{Model: r.Model, Effort: r.Effort, ModelID: usage.ModelID, RecallVersion: version.Version}
 	// The reduce cites candidates; spell out the sessions behind each, and
 	// mark the cited candidates as used.
 	out = ExpandEvidence(out, open)
@@ -355,7 +356,8 @@ func (r *Reducer) Run(ctx context.Context, window []SessionObservations, outDir 
 
 // ReduceRecord is what answered a reduce run, saved as reduce.json beside
 // proposals.md: the model and effort each call asked for, and the model the
-// harness resolved, for the reduce and, with learn.replay on, its replays.
+// harness resolved, for the reduce and, with learn.replay on, its replays,
+// and the recall that ran it.
 type ReduceRecord struct {
 	Model         string `json:"model"`
 	Effort        string `json:"effort,omitempty"`
@@ -363,6 +365,7 @@ type ReduceRecord struct {
 	ReplayModel   string `json:"replay_model,omitempty"`
 	ReplayEffort  string `json:"replay_effort,omitempty"`
 	ReplayModelID string `json:"replay_model_id,omitempty"`
+	RecallVersion string `json:"recall_version,omitempty"`
 }
 
 const reduceFile = "reduce.json"

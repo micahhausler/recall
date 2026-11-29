@@ -13,6 +13,7 @@ import (
 	"github.com/micahhausler/recall/internal/events"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/review"
+	"github.com/micahhausler/recall/internal/version"
 )
 
 // replaySession is a transcript with a decision point: the owner asks, the
@@ -81,7 +82,7 @@ func TestReplayHoldsBackAddWithNoDifference(t *testing.T) {
 	var run ReduceRecord
 	if data, err := os.ReadFile(filepath.Join(dir, reduceFile)); err != nil || json.Unmarshal(data, &run) != nil ||
 		run != (ReduceRecord{Model: "opus", Effort: "max", ModelID: "claude-full-id",
-			ReplayModel: "sonnet", ReplayEffort: "high", ReplayModelID: "claude-full-id"}) {
+			ReplayModel: "sonnet", ReplayEffort: "high", ReplayModelID: "claude-full-id", RecallVersion: version.Version}) {
 		t.Errorf("reduce.json = %+v (%v)", run, err)
 	}
 	if recs, err := LoadReplays(dir); err != nil || len(recs) != 1 || recs[0].ModelID != "claude-full-id" {

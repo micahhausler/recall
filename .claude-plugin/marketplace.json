@@ -8,7 +8,7 @@
     {
       "name": "recall",
       "source": "./",
-      "description": "Keeps an agent's memory honest: archives coding-agent transcripts, reports skill use, lints context files, and schedules the jobs that do so."
+      "description": "Keeps an agent's memory honest: archives coding-agent transcripts, observes each session, and proposes context-file changes for your review on a timer."
     }
   ]
 }

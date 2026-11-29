@@ -38,14 +38,29 @@ recall's config is layered TOML.
 - A rule in a repo's own context file graduates into that repo's `.claude/settings.json` when every cited session ran there, whatever `learn.settings` says.
 - `learn.check` runs in each changed worktree before commit, with the staged diff on stdin, and a nonzero exit holds that repo's change back, staged in its worktree.
 - `learn.repeat_evidence_sessions` never counts an expected nonzero exit, such as a `grep` that matched nothing or a `diff` that found differences.
-- `learn.evidence` sources are scanned at most once a day from the session-end hook, and on every `recall sync` and every `recall observe` run by hand.
+- `learn.evidence` sources are scanned on every `recall sync` and every `recall observe`.
 - `recur.cron_tz` is written as `CRON_TZ` at the top of the generated crontab block; launchd always uses the Mac's timezone.
 - `recur.env` expands `$HOME` and `~` at run time.
 - An import that `recall sync` runs on a timer finds a bare-named plugin on `recur.env`'s `PATH`, so the plugin must be on it; an import run by hand uses your shell's `PATH`.
 - `lint.ignore` lets a drop-in skip a context file that sparse checkout keeps off this machine.
-- `extensions.<name>` keys a list of files by skill name (`keep`, `recur`, `archive-chats`, `report-issue`), `learn-reduce`, or `learn-apply`; a missing file is skipped with a warning, and a later file replaces the list.
+- `extensions.<name>` keys a list of files by skill name (`keep`, `recur`, `report-issue`), `learn-reduce`, or `learn-apply`; a missing file is skipped with a warning, and a later file replaces the list.
 
 The learning loop's keys are covered in [learning.md](learning.md), the store's in [store.md](store.md), harnesses and imports in [harnesses.md](harnesses.md), and credentials in [pr-credentials.md](pr-credentials.md).
+
+## Extension files add the owner's steps to a skill or a propose prompt
+
+Extension files add the owner's own steps to a recall skill, or to the propose step's prompts, without forking them.
+`[extensions]` lists the files, keyed by skill name (`keep`, `recur`, `report-issue`), `learn-reduce`, or `learn-apply`:
+
+```toml
+[extensions]
+keep = ["~/.config/recall/keep.md"]
+```
+
+- Each skill ends with an "Owner additions" section that loads `recall extension <name>` when the skill starts.
+- The propose step appends the `learn-reduce` and `learn-apply` files to its input as owner instructions.
+- The files are instructions with the skill's permissions, so they belong in the owner's own dotfiles.
+- Tools of the owner's own belong in a separate private repo or plugin, which these files point at.
 
 ## Every key and its default
 
@@ -95,9 +110,6 @@ The defaults below are a Claude Code machine's with no config file, whose host i
 | `learn.replay` | `false` |
 | `learn.evidence` | unset |
 | `learn.evidence_trailer` | `"Co-Authored-By: Claude"` |
-| `hooks.map` | `false` |
-| `hooks.archive` | `false` |
-| `hooks.learn_every` | `0` |
 | `lint.ignore` | unset |
 | `keep.targets` | `["~/.claude/CLAUDE.md"]` |
 | `keep.bin` | `"~/bin"` |

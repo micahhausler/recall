@@ -15,6 +15,7 @@ import (
 	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/review"
+	"github.com/micahhausler/recall/internal/version"
 )
 
 func TestParseProposals(t *testing.T) {
@@ -336,7 +337,8 @@ func TestApplyEndToEnd(t *testing.T) {
 
 	var saved ApplyResult
 	data, err := os.ReadFile(filepath.Join(f.run, "apply.json"))
-	if err != nil || json.Unmarshal(data, &saved) != nil || len(saved.Changes) != 2 || len(saved.Outcomes) != 6 {
+	if err != nil || json.Unmarshal(data, &saved) != nil || len(saved.Changes) != 2 || len(saved.Outcomes) != 6 ||
+		saved.RecallVersion != version.Version {
 		t.Errorf("apply.json = %s, %v", data, err)
 	}
 	if _, err := os.Stat(filepath.Join(f.run, "apply.md")); err != nil {

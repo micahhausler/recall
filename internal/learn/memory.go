@@ -9,6 +9,7 @@ import (
 	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/redact"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/version"
 )
 
 // CategoryMemory marks an observation read from a harness's own memory: a
@@ -51,7 +52,7 @@ func MemoryRecord(m harness.Memory, harnessName, host, home string, locate Locat
 	}
 	modified := m.Modified.UTC().Format(time.RFC3339)
 	so = SessionObservations{
-		Harness: harnessName, Host: host,
+		Harness: harnessName, Host: host, RecallVersion: version.Version,
 		// Its own key, never the origin session's: a note must not replace
 		// that session's observations as the newest record. Every machine
 		// reuses this key for its own copy of the note; the record's

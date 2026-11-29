@@ -159,7 +159,7 @@ func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int
 	if r.stop != nil {
 		return r.stopped()
 	}
-	fs = append(fs, doctorTimer(env, d)...)
+	fs = append(fs, doctorTimer(c, env, d)...)
 	fs = append(fs, doctorHostAndStore(ctx, c, env, d)...)
 	fs = append(fs, doctorWaiting(env, d)...)
 	fs = append(fs, doctorGH(ctx, env, d)...)
@@ -429,7 +429,7 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 }
 
 // doctorTimer compares the declared recur jobs with the scheduler.
-func doctorTimer(env *archiveEnv, d doctorDeps) []finding {
+func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps) []finding {
 	s := env.settings
 	setup, err := recur.LoadSetup(s, d.self, os.Getenv(config.EnvVar), d.home)
 	var sched recur.Scheduler
@@ -441,7 +441,7 @@ func doctorTimer(env *archiveEnv, d doctorDeps) []finding {
 		plan, err = sched.Sync(s.Recur.Jobs, true, io.Discard)
 	}
 	if err != nil {
-		fix := "recall recur check shows the whole error"
+		fix := "check that " + d.scheduler + " works for your user, then run recall config doctor again"
 		if crontabUnreadable(err) {
 			fix = crontabFix
 		}
@@ -450,15 +450,17 @@ func doctorTimer(env *archiveEnv, d doctorDeps) []finding {
 	if len(plan) == 0 {
 		return nil
 	}
+	does, ask := timerFix(plan)
 	f := finding{
 		problem: fmt.Sprintf("timer: %s doesn't match the declared jobs", d.scheduler),
-		fix:     "recall recur sync",
-		ask:     "Reinstall the timer?", def: true, onYes: true,
+		fix:     "say yes, and doctor " + does,
+		ask:     ask, def: true, onYes: true,
 		apply: func() error {
 			_, err := sched.Sync(s.Recur.Jobs, false, io.Discard)
 			return err
 		},
 	}
+	re := replaced(plan)
 	for _, a := range plan {
 		switch a.Op {
 		case "add", "load":
@@ -466,12 +468,84 @@ func doctorTimer(env *archiveEnv, d doctorDeps) []finding {
 		case "update":
 			f.detail = append(f.detail, "installed, out of date: "+tilde(a.What, d.home))
 		case "remove":
-			f.detail = append(f.detail, "installed, not declared: "+tilde(a.What, d.home))
+			job := actionJob(a)
+			_, declared := c.Get("recur.jobs." + job + ".command")
+			_, on := s.Recur.Jobs[job]
+			state := "not declared"
+			switch {
+			case job == "" || re[job]:
+				state = "out of date"
+			case declared && !on:
+				state = "turned off"
+			}
+			f.detail = append(f.detail, "installed, "+state+": "+tilde(a.What, d.home))
 		default:
 			f.detail = append(f.detail, a.Op+": "+tilde(a.What, d.home))
 		}
 	}
 	return []finding{f}
+}
+
+// actionJob names the job an action is about: cron's `recur run <name>`
+// line, or launchd's label; "" for anything else, such as CRON_TZ.
+func actionJob(a recur.Action) string {
+	if a.Op == "rewrite" {
+		return ""
+	}
+	f := strings.Fields(a.What)
+	if len(f) == 1 && strings.HasPrefix(f[0], config.RecurPrefix+".") {
+		return strings.TrimPrefix(f[0], config.RecurPrefix+".")
+	}
+	unq := func(s string) string { return strings.Trim(s, "'") }
+	if n := len(f); n >= 3 && unq(f[n-3]) == "recur" && unq(f[n-2]) == "run" {
+		return unq(f[n-1])
+	}
+	return ""
+}
+
+// replaced names the jobs plan both removes and adds: cron's new line for
+// a changed job.
+func replaced(plan []recur.Action) map[string]bool {
+	added, out := map[string]bool{}, map[string]bool{}
+	for _, a := range plan {
+		if a.Op != "remove" {
+			added[actionJob(a)] = true
+		}
+	}
+	for _, a := range plan {
+		if j := actionJob(a); a.Op == "remove" && j != "" && added[j] {
+			out[j] = true
+		}
+	}
+	return out
+}
+
+// timerFix says what a sync of plan does, and the question that asks it.
+func timerFix(plan []recur.Action) (does, ask string) {
+	re := replaced(plan)
+	var removed []string
+	other := false
+	for _, a := range plan {
+		job := actionJob(a)
+		switch {
+		case job == "": // CRON_TZ or the layout
+		case a.Op == "remove" && !re[job]:
+			removed = append(removed, job)
+		default:
+			other = true
+		}
+	}
+	switch {
+	case len(removed) == 0 && other:
+		return "reinstalls the timer", "Reinstall the timer?"
+	case len(removed) == 0:
+		return "brings the timer in line with the config", "Update the timer?"
+	case other:
+		return "brings the timer in line with the config", "Update the timer?"
+	case len(removed) == 1 && removed[0] == config.SyncJob:
+		return "removes the timer", "Remove the timer?"
+	}
+	return "removes the jobs the config turned off or no longer declares", "Remove the turned-off jobs?"
 }
 
 // doctorHostAndStore checks the store opens and that this machine's host
@@ -553,7 +627,8 @@ func archiveHosts(ctx context.Context, st store.Store, env *archiveEnv) (map[str
 	return hosts, nil
 }
 
-// archivedHere: this machine's last sync archived, or its hook did.
+// archivedHere: this machine's last sync archived, or an older release's
+// session-end hook did.
 func archivedHere(env *archiveEnv) bool {
 	if st, ok := loadSyncState(config.SyncStatePath(env.home)); ok {
 		for _, step := range st.Steps {

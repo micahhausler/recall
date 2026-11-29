@@ -24,8 +24,7 @@ const syncUsage = `Usage:
         propose on the proposing machine only, then archive and observe on
         every machine. Imports run every sync; archive uploads each finished
         week the store lacks; observe reads sessions quiet for 6 hours and
-        uploads its observations; propose runs a week after its last run,
-        whatever hooks.learn_every says.
+        uploads its observations; propose runs a week after its last run.
         --force runs every step whether or not it is due, and observes
         sessions with no quiet period; it still never imports or proposes
         off the proposing machine.
@@ -33,6 +32,13 @@ const syncUsage = `Usage:
 
 // proposeEvery is how long after a propose run the next is due.
 const proposeEvery = 7 * 24 * time.Hour
+
+// A sync that hasn't finished in workerStale is taken for dead, and a
+// failed propose is tried again retryGap later.
+const (
+	workerStale = 2 * time.Hour
+	retryGap    = 24 * time.Hour
+)
 
 type syncOpts struct {
 	force bool
@@ -101,7 +107,7 @@ func (s *syncRun) failed() bool {
 	return false
 }
 
-// runSync runs each due step under the hook worker's lock; a failed step
+// runSync runs each due step under the state lock; a failed step
 // is reported and the later steps still run.
 func runSync(ctx context.Context, env *archiveEnv, o syncOpts,
 	newSource func(name string, imp *config.ImportSettings) imports.Source) int {
@@ -110,7 +116,7 @@ func runSync(ctx context.Context, env *archiveEnv, o syncOpts,
 	lock := filepath.Join(dir, "hook.lock")
 	release, ok := hook.Lock(lock, workerStale, now)
 	if !ok {
-		fmt.Fprintf(os.Stderr, "recall: sync: another sync or the session hook's worker holds %s; nothing ran\n", tilde(lock, env.home))
+		fmt.Fprintf(os.Stderr, "recall: sync: another sync or an init backfill holds %s; nothing ran\n", tilde(lock, env.home))
 		return 1
 	}
 	defer release()
@@ -232,7 +238,7 @@ func (s *syncRun) observe(ctx context.Context, runner model.Runner, force bool) 
 		return
 	}
 	p.syncing = true
-	code := p.execute(ctx, nil, nil)
+	code := p.execute(ctx, nil)
 	r := p.run
 	detail := fmt.Sprintf("%d observed, %d cached", r.mapped, r.cached)
 	switch {
@@ -281,10 +287,9 @@ func uploadObservations(ctx context.Context, env *archiveEnv) (int, error) {
 	return p.Upload(ctx, os.Stderr)
 }
 
-// proposeStep proposes on the proposing machine once a week, through the
-// hook worker's two stamps: hook-learn.stamp marks a settled run, and
-// hook-learn-tried.stamp spaces tries a day apart. force skips both, never
-// the claim.
+// proposeStep proposes on the proposing machine once a week, through two
+// stamps: hook-learn.stamp marks a settled run, and hook-learn-tried.stamp
+// spaces tries a day apart. force skips both, never the claim.
 func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, force bool) (result, detail string) {
 	say := func(result, detail string) (string, string) {
 		fmt.Printf("propose: %s; %s\n", result, scrubOut(detail))

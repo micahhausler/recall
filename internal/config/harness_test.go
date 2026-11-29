@@ -57,24 +57,6 @@ func TestUnknownHarnessHasNoDefaults(t *testing.T) {
 	}
 }
 
-func TestHookRunsLoop(t *testing.T) {
-	on := HarnessSettings{Enabled: true}
-	for _, tc := range []struct {
-		enabled map[string]HarnessSettings
-		want    bool
-	}{
-		{map[string]HarnessSettings{HarnessClaude: on}, true},
-		{map[string]HarnessSettings{HarnessClaude: on, HarnessKiro: on}, true},
-		{map[string]HarnessSettings{HarnessKiro: on}, false},
-		{map[string]HarnessSettings{"other": on}, false},
-		{nil, false},
-	} {
-		if got := HookRunsLoop(tc.enabled); got != tc.want {
-			t.Errorf("HookRunsLoop(%v) = %v, want %v", tc.enabled, got, tc.want)
-		}
-	}
-}
-
 func TestRepoNoteHarnesses(t *testing.T) {
 	on := HarnessSettings{Enabled: true}
 	for _, tc := range []struct {

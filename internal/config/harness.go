@@ -58,9 +58,6 @@ type harnessDefaults struct {
 	// promptTokens is about how many tokens the CLI's own system prompt
 	// adds to every headless call, before any context file; approximate.
 	promptTokens int
-	// hookRunsLoop says its session-end hook can start the detached worker
-	// that runs the loop. Without one, recur jobs run the loop instead.
-	hookRunsLoop bool
 	// loadsRepoNotes says its session-start hook adds the owner's notes for
 	// the repo a session starts in (learn.repo_notes).
 	loadsRepoNotes bool
@@ -86,7 +83,6 @@ var harnesses = []harnessDefaults{
 		applyModel:     "sonnet",
 		efforts:        []string{"low", "medium", "high", "xhigh", "max"},
 		promptTokens:   3000,
-		hookRunsLoop:   true,
 		loadsRepoNotes: true,
 	},
 	{
@@ -103,9 +99,8 @@ var harnesses = []harnessDefaults{
 		applyModel:  "auto",
 		// GPT models also take none.
 		efforts: []string{"none", "low", "medium", "high", "xhigh", "max"},
-		// Kiro's session-end hook kills every process it starts, the
-		// detached worker included. recall installs no session-start hook
-		// for Kiro, so it loads no repo notes.
+		// recall installs no session-start hook for Kiro, so it loads no
+		// repo notes.
 	},
 }
 
@@ -156,17 +151,6 @@ func PrimaryHarness(enabled map[string]HarnessSettings) string {
 		}
 	}
 	return KnownHarnesses[0]
-}
-
-// HookRunsLoop reports whether an enabled harness has a session-end hook
-// that can run the loop. With none, recur jobs run it.
-func HookRunsLoop(enabled map[string]HarnessSettings) bool {
-	for _, h := range harnesses {
-		if _, on := enabled[h.name]; on && h.hookRunsLoop {
-			return true
-		}
-	}
-	return false
 }
 
 // RepoNoteHarnesses are the enabled harnesses whose session-start hook

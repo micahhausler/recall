@@ -17,6 +17,7 @@ import (
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/redact"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/version"
 )
 
 //go:embed prompts/map.md
@@ -61,6 +62,8 @@ type SessionObservations struct {
 	Model   string `json:"model"`
 	Effort  string `json:"effort,omitempty"`
 	ModelID string `json:"model_id,omitempty"`
+	// RecallVersion is the recall that wrote the record; never in a cache key.
+	RecallVersion string `json:"recall_version,omitempty"`
 	// ObservedAt is when the map step read the session; FirstEvent and
 	// LastEvent are when the session itself ran. Evidence and rule hits are
 	// dated by the session, so mapping an old session today is not new
@@ -347,7 +350,7 @@ func (m *Mapper) MapSession(ctx context.Context, harnessName, session string, ev
 		// learn from a person here; cache the empty result without a call.
 		if p.cached == nil {
 			res.Observations = &SessionObservations{Fingerprint: Fingerprint(p.rendered, m.mapCall()), Harness: harnessName,
-				Host: m.Host, Session: session, Model: m.Model, Effort: m.Effort, ObservedAt: now, FirstEvent: p.first, LastEvent: p.last,
+				Host: m.Host, Session: session, Model: m.Model, Effort: m.Effort, RecallVersion: version.Version, ObservedAt: now, FirstEvent: p.first, LastEvent: p.last,
 				Scope: p.scope, Prompts: p.prompts, Signals: p.signals, Failures: p.failures, Models: p.models}
 			return res, putJSON(ctx, m.Store, p.obsKey, res.Observations)
 		}
@@ -391,7 +394,7 @@ func (m *Mapper) MapSession(ctx context.Context, harnessName, session string, ev
 		res.Observed = true
 		res.Observations = &SessionObservations{
 			Fingerprint: Fingerprint(p.rendered, m.mapCall()), Harness: harnessName, Host: m.Host, Session: session,
-			Model: m.Model, Effort: m.Effort, ModelID: res.Usage.ModelID, ObservedAt: now, FirstEvent: p.first, LastEvent: p.last,
+			Model: m.Model, Effort: m.Effort, ModelID: res.Usage.ModelID, RecallVersion: version.Version, ObservedAt: now, FirstEvent: p.first, LastEvent: p.last,
 			Scope: p.scope, Prompts: p.prompts, Signals: p.signals, Failures: p.failures, Models: p.models,
 			Spend: spendOf(res.Usage), Observations: obs, Partial: partial,
 		}
@@ -404,7 +407,7 @@ func (m *Mapper) MapSession(ctx context.Context, harnessName, session string, ev
 		res.Judged = true
 		res.Hits = &SessionHits{
 			Harness: harnessName, Host: m.Host, Session: session, Content: p.content, Prompt: hitsPromptHash(),
-			Model: m.Model, Effort: m.Effort, ModelID: res.Usage.ModelID, JudgedAt: now, FirstEvent: p.first, LastEvent: p.last,
+			Model: m.Model, Effort: m.Effort, ModelID: res.Usage.ModelID, RecallVersion: version.Version, JudgedAt: now, FirstEvent: p.first, LastEvent: p.last,
 			Rules: shown, Hits: known(hits, p.judge), Partial: partial, Refused: refused,
 		}
 		if !observe {

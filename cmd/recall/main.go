@@ -33,6 +33,7 @@ var commands = []command{
 	{"status", true, [][2]string{{"status", "what is on, the timer and its last run, the proposing machine, pending proposals"}}, cmdStatus},
 	{"proposals", true, [][2]string{{"proposals", "list sent proposals and what became of them"}}, cmdProposals},
 	{"config", true, [][2]string{{"config show|get|set|doctor", "read, write, and repair the layered TOML config"}}, cmdConfig},
+	{"recur", true, [][2]string{{"recur sync|check|list|run", "install, check, list, or run the recurring jobs the config declares, in cron or launchd"}}, cmdRecur},
 
 	{"observe", false, [][2]string{{"observe [--since 30d|all]", "observe new or changed sessions, one model call each"}}, cmdObserve},
 	{"archive", false, [][2]string{
@@ -44,8 +45,7 @@ var commands = []command{
 	{"lint", false, [][2]string{{"lint [FILES...]", "find stale paths and commands in context files"}}, cmdLint},
 	{"skills", false, [][2]string{{"skills", "report which skills sessions actually invoke"}}, cmdSkills},
 	{"events", false, [][2]string{{"events [PATH...]", "print normalized transcript events as JSONL"}}, cmdEvents},
-	{"recur", false, [][2]string{{"recur sync|check|list|run", "reconcile declared recurring jobs with cron or launchd"}}, cmdRecur},
-	{"hook", false, [][2]string{{"hook ...", "what the plugin's session hooks run"}}, cmdHook},
+	{"hook", false, [][2]string{{"hook ...", "what the plugin's session-start hook runs"}}, cmdHook},
 	{"extension", false, [][2]string{{"extension NAME", "print the owner's extension files for a skill"}}, cmdExtension},
 	{"learn", false, [][2]string{{"learn ...", "the learning loop's steps under their earlier names"}}, cmdLearn},
 	{"archive-chats", false, [][2]string{{"archive-chats ...", "the archive verbs under their earlier names"}}, cmdArchiveChats},

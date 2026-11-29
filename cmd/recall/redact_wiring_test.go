@@ -75,7 +75,7 @@ func tokenTranscript(t *testing.T, f *hookFixture, session, tok string, when tim
 // propose, and replay.
 func TestRedactReachesEveryModelCall(t *testing.T) {
 	tok := "gh" + "p_" + strings.Repeat("A1b2", 9)
-	const toml = "[learn]\nreview = \"branch\"\nreplay = true\n\n[hooks]\nmap = true\nlearn_every = 7\n"
+	const toml = "[learn]\nreview = \"branch\"\nreplay = true\n"
 	ctx := context.Background()
 	// set nil leaves archive-chats.redact unset.
 	run := func(t *testing.T, set *bool) (*probeRunner, bool) {
@@ -90,7 +90,7 @@ func TestRedactReachesEveryModelCall(t *testing.T) {
 		// propose input proves its own redaction.
 		tokenTranscript(t, f, "s1", tok, f.clk.T.Add(-9*time.Hour))
 		captureStdout(t, func() {
-			if code := learnMap(ctx, f.env, r, "30d", 0, false, false, 0, nil); code != 0 {
+			if code := learnMap(ctx, f.env, r, "30d", 0, false, false, 0); code != 0 {
 				t.Fatalf("observe = %d", code)
 			}
 		})
@@ -103,7 +103,7 @@ func TestRedactReachesEveryModelCall(t *testing.T) {
 		f.env.settings.Archive.Redact = false
 		tokenTranscript(t, f, "s2", tok, f.clk.T.Add(-8*time.Hour))
 		captureStdout(t, func() {
-			if code := learnMap(ctx, f.env, r, "30d", 0, false, false, 0, nil); code != 0 {
+			if code := learnMap(ctx, f.env, r, "30d", 0, false, false, 0); code != 0 {
 				t.Fatalf("observe = %d", code)
 			}
 		})

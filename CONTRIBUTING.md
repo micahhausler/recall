@@ -36,12 +36,12 @@ claude plugin validate .
 
 - `cmd/recall/`: the single binary.
 - `internal/`: the packages behind each subcommand.
-- `skills/`: Claude Code skills that drive the subcommands.
+- `skills/`: Claude Code skills for what a person asks for from inside a session.
 - `docs/`: design docs, including the [events schema](docs/events.md), the [learning loop design](docs/learning.md), and the [store's keys and IAM permissions](docs/store.md).
 - `api/credentials/v1/`: the public credential contract and its Go helper, the only packages another project can import.
-- `hooks/hooks.json`: the plugin's session-end hook.
+- `hooks/hooks.json`: the plugin's session-start hook.
 - `config.reference.toml`: the reference, every config key commented out with its default or a marked example, decisions first and "Advanced" last; `config.example.toml`: only what `recall init` writes, with the runner and its models commented out at their defaults.
-  `internal/config/examples_test.go` holds both to the schema and to `Fresh`, and lists the keys the reference leaves out, each named for the change that removes it.
+  `internal/config/examples_test.go` holds both to the schema and to `Fresh`.
 - `hack/gendocs`: renders `docs/commands.md` and `docs/config.md`; edit its templates, then run `go generate ./hack/gendocs`.
 - `hack/prices`: refreshes the model price table, `internal/config/prices.json`, which a person may also edit by hand.
 
@@ -57,7 +57,7 @@ claude plugin validate .
 
 ## Common changes
 
-- **A harness adapter.** Implement `harness.Harness` in a new `internal/harness/<name>` package and list its `New` in `internal/harness/adapters` under its config name. It must emit the schema in `docs/events.md`, and nothing downstream should need to change. Test it against fixture transcripts in a temp dir, then add it to the README's harness table and `config.reference.toml`.
+- **A harness adapter.** Implement `harness.Harness` in a new `internal/harness/<name>` package and list its `New` in `internal/harness/adapters` under its config name. It must emit the schema in `docs/events.md`, and nothing downstream should need to change. Test it against fixture transcripts in a temp dir, then add it to the harness table in `docs/harnesses.md` and `config.reference.toml`.
 - **An evidence source.** Add it in `internal/evidence` beside `github`. It is turned on by name in `learn.evidence`.
 - **A store backend.** Implement the interface in `internal/store` beside `fs` and `s3`, and say in `docs/store.md` what permissions it needs.
 - **A skill.** Each skill is `skills/<name>/SKILL.md` and ends with an "Owner additions" block. Run `claude plugin validate .` after changing one.

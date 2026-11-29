@@ -680,13 +680,12 @@ func TestWithMatchesSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := []KV{{Key: "learn.review", Value: `"branch"`}, {Key: "hooks.learn_every", Value: "7"},
-		{Key: "recur.env", Value: `["PATH=/usr/bin"]`}}
+	plan := []KV{{Key: "learn.review", Value: `"branch"`}, {Key: "recur.env", Value: `["PATH=/usr/bin"]`}}
 	in, err := c.With(plan).Settings("/home/you", "laptop-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, err := c.Settings("/home/you", "laptop-a"); err != nil || s.Learn.Review != "pr" || s.Hooks.LearnEvery != 0 {
+	if s, err := c.Settings("/home/you", "laptop-a"); err != nil || s.Learn.Review != "pr" || len(s.Recur.Env) != 0 {
 		t.Errorf("With changed c: %+v, %v", s, err)
 	}
 	if _, err := os.Stat(filepath.Dir(base)); err != nil {
@@ -774,22 +773,22 @@ func TestKiroOnlyTargetsAndExplicitModels(t *testing.T) {
 	}
 }
 
-func TestRecurCovers(t *testing.T) {
+func TestRecurJobRuns(t *testing.T) {
 	r := RecurSettings{Jobs: map[string]Job{
 		"weekly": {Command: "recall archive-chats run; recall learn map --since 15d"},
 	}}
-	if !r.Covers(StepArchive) || !r.Covers(StepMap) {
-		t.Error("a chained command should cover both its steps")
+	if !r.JobRuns("archive") || !r.JobRuns("observe") {
+		t.Error("a chained command should run both its steps")
 	}
-	if r.Covers(StepLearn) {
-		t.Error("nothing runs the reduce, but the step reads as covered")
+	if r.JobRuns("propose") {
+		t.Error("nothing runs propose, but the step reads as run")
 	}
 	r = RecurSettings{Jobs: map[string]Job{
 		"weekly": {Command: "recall archive && /usr/local/bin/recall observe --idle 6h; recall propose"},
 	}}
-	for _, step := range []string{StepArchive, StepMap, StepLearn} {
-		if !r.Covers(step) {
-			t.Errorf("the new spellings should cover %q", step)
+	for _, step := range LoopSteps {
+		if !r.JobRuns(step) {
+			t.Errorf("the new spellings should run %q", step)
 		}
 	}
 }
@@ -801,47 +800,47 @@ func TestRunsStep(t *testing.T) {
 		command, step string
 		want          bool
 	}{
-		{"recall archive-chats run", StepArchive, true},
-		{"recall archive-chats", StepArchive, true},
-		{"recall archive-chats --lookback 4", StepArchive, true},
-		{"recall archive", StepArchive, true},
-		{"recall archive --dry-run", StepArchive, true},
-		{"recall archive-chats check", StepArchive, false},
-		{"recall archive-chats info", StepArchive, false},
-		{"recall archive-chats build 2026-W45 out.tar.zst", StepArchive, false},
-		{"recall archive build 2026-W45 out.tar.zst", StepArchive, false},
-		{"recall archive-chats setup", StepArchive, false},
-		{"recall learn map --since 15d", StepMap, true},
-		{"recall observe", StepMap, true},
-		{"recall observe-later", StepMap, false},
-		{"recall learn mapper", StepMap, false},
-		{"recall learn run", StepLearn, true},
-		{"recall propose --force", StepLearn, true},
-		{"recall learn reduce", StepLearn, false},
-		{"recall proposals", StepLearn, false},
-		{"backup-home", StepArchive, false},
-		{"recall learn run; recall archive", StepArchive, true},
-		{"cd /tmp && recall learn map", StepMap, true},
-		{"recall archive >> /var/log/recall.log 2>&1", StepArchive, true},
-		{"recall archive 2>&1 | logger", StepArchive, true},
-		{"recall archive # weekly", StepArchive, true},
-		{"recall archive-chats >> log", StepArchive, true},
-		{"recall archive-chats &>log", StepArchive, true},
-		{"recall archive < /dev/null", StepArchive, true},
-		{"recall archive-chats run>log", StepArchive, true},
-		{"recall learn map>log", StepMap, true},
-		{"recall learn run 2>log", StepLearn, true},
-		{"recall archive&", StepArchive, true},
-		{"recall archive build x y >> log", StepArchive, false},
-		{"# recall archive", StepArchive, false},
-		{"echo hi # recall propose", StepLearn, false},
-		{"recall sync", StepArchive, true},
-		{"recall sync", StepMap, true},
-		{"recall sync --force", StepLearn, true},
-		{"recall recur sync", StepArchive, false},
-		{"recall recur sync", StepMap, false},
-		{"recall recur sync", StepLearn, false},
-		{"recall syncer", StepMap, false},
+		{"recall archive-chats run", "archive", true},
+		{"recall archive-chats", "archive", true},
+		{"recall archive-chats --lookback 4", "archive", true},
+		{"recall archive", "archive", true},
+		{"recall archive --dry-run", "archive", true},
+		{"recall archive-chats check", "archive", false},
+		{"recall archive-chats info", "archive", false},
+		{"recall archive-chats build 2026-W45 out.tar.zst", "archive", false},
+		{"recall archive build 2026-W45 out.tar.zst", "archive", false},
+		{"recall archive-chats setup", "archive", false},
+		{"recall learn map --since 15d", "observe", true},
+		{"recall observe", "observe", true},
+		{"recall observe-later", "observe", false},
+		{"recall learn mapper", "observe", false},
+		{"recall learn run", "propose", true},
+		{"recall propose --force", "propose", true},
+		{"recall learn reduce", "propose", false},
+		{"recall proposals", "propose", false},
+		{"backup-home", "archive", false},
+		{"recall learn run; recall archive", "archive", true},
+		{"cd /tmp && recall learn map", "observe", true},
+		{"recall archive >> /var/log/recall.log 2>&1", "archive", true},
+		{"recall archive 2>&1 | logger", "archive", true},
+		{"recall archive # weekly", "archive", true},
+		{"recall archive-chats >> log", "archive", true},
+		{"recall archive-chats &>log", "archive", true},
+		{"recall archive < /dev/null", "archive", true},
+		{"recall archive-chats run>log", "archive", true},
+		{"recall learn map>log", "observe", true},
+		{"recall learn run 2>log", "propose", true},
+		{"recall archive&", "archive", true},
+		{"recall archive build x y >> log", "archive", false},
+		{"# recall archive", "archive", false},
+		{"echo hi # recall propose", "propose", false},
+		{"recall sync", "archive", true},
+		{"recall sync", "observe", true},
+		{"recall sync --force", "propose", true},
+		{"recall recur sync", "archive", false},
+		{"recall recur sync", "observe", false},
+		{"recall recur sync", "propose", false},
+		{"recall syncer", "observe", false},
 	} {
 		if got := RunsStep(tc.command, tc.step); got != tc.want {
 			t.Errorf("RunsStep(%q, %q) = %v, want %v", tc.command, tc.step, got, tc.want)
@@ -1247,12 +1246,12 @@ func TestFresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := c.Settings("/home/you", "laptop-a")
-	if err != nil || s.Learn.Review != "branch" || s.Store.Path != "/home/you/recall-store" || s.Hooks.Map || s.Hooks.LearnEvery != 0 {
+	if err != nil || s.Learn.Review != "branch" || s.Store.Path != "/home/you/recall-store" {
 		t.Fatalf("settings after init = %+v, %v", s, err)
 	}
-	for _, step := range []string{StepArchive, StepMap, StepLearn} {
-		if !s.Recur.Covers(step) {
-			t.Errorf("the timer doesn't cover %q", step)
+	for _, step := range LoopSteps {
+		if !s.Recur.JobRuns(step) {
+			t.Errorf("the timer doesn't run %q", step)
 		}
 	}
 	if plan, notes := Fresh(c, DefaultAnswers(), "/usr/bin:/bin"); len(plan) != 0 || len(notes) != 4 {
@@ -1295,25 +1294,39 @@ func TestFreshOneReducerPerStore(t *testing.T) {
 	}
 }
 
-// No timer when a recur job already runs a step; no timer on a no.
+// No timer when recur jobs already run every step this machine needs; a
+// job that runs only some of them is replaced. No timer on a no.
 func TestFreshTimer(t *testing.T) {
+	all := "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"recall archive; recall observe; recall propose\"\n"
+	plan, notes := Fresh(loadText(t, all), DefaultAnswers(), "/usr/bin")
+	if got := planKeys(plan); strings.Contains(got, "recur.") {
+		t.Errorf("every step run: plan = %s", got)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "no recall-sync job") {
+		t.Errorf("every step run: notes = %v", notes)
+	}
+	a := DefaultAnswers()
+	a.Proposes = false
+	observer := "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"recall archive && recall observe\"\n"
+	if plan, _ := Fresh(loadText(t, observer), a, "/usr/bin"); strings.Contains(planKeys(plan), "recur.") {
+		t.Errorf("a machine that doesn't propose, every step it needs run: plan = %s", planKeys(plan))
+	}
 	for _, tc := range []struct{ name, toml string }{
-		{"learn job", "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"recall learn run\"\n"},
-		{"observe job", "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"recall observe --idle 6h\"\n"},
+		{"archive job", "[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive\"\n"},
+		{"observe job", "[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall observe --idle 6h\"\n"},
+		{"no propose", strings.Replace(observer, "recur.jobs.j", "recur.jobs.archive-chats", 1)},
 	} {
-		plan, notes := Fresh(loadText(t, tc.toml), DefaultAnswers(), "/usr/bin")
-		if got := planKeys(plan); strings.Contains(got, "recur.") {
+		plan, _ := Fresh(loadText(t, tc.toml), DefaultAnswers(), "/usr/bin")
+		got := planKeys(plan)
+		if !strings.Contains(got, "recur.jobs.recall-sync.command") || !strings.Contains(got, "recur.jobs.archive-chats.enabled=false") {
 			t.Errorf("%s: plan = %s", tc.name, got)
 		}
-		if !strings.Contains(strings.Join(notes, "\n"), "no recall-sync job") {
-			t.Errorf("%s: notes = %v", tc.name, notes)
-		}
 	}
-	plan, _ := Fresh(loadText(t, "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"backup-home\"\n"), DefaultAnswers(), "")
+	plan, _ = Fresh(loadText(t, "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"backup-home\"\n"), DefaultAnswers(), "")
 	if !strings.Contains(planKeys(plan), "recall-sync") {
 		t.Errorf("an unrelated job blocks the timer: %s", planKeys(plan))
 	}
-	a := DefaultAnswers()
+	a = DefaultAnswers()
 	a.Schedule = false
 	if plan, _ := Fresh(loadText(t, ""), a, "/usr/bin"); strings.Contains(planKeys(plan), "recur.") {
 		t.Errorf("no timer planned %s", planKeys(plan))
@@ -1323,6 +1336,33 @@ func TestFreshTimer(t *testing.T) {
 	c := loadText(t, "[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n")
 	if plan, _ := Fresh(c, a, ""); planKeys(plan) != `store.kind="fs" store.path="~/recall-store" learn.review="branch" learn.repos=[] recur.jobs.recall-sync.enabled=false` {
 		t.Errorf("reconfigure no = %s", planKeys(plan))
+	}
+	// Reconfigured to no, an older step job turns off too.
+	c = loadText(t, "[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive\"\n"+
+		"[recur.jobs.backup]\nschedule = \"0 1 * * *\"\ncommand = \"backup-home\"\n")
+	plan, _ = Fresh(c, a, "")
+	if got := planKeys(plan); !strings.Contains(got, "recur.jobs.archive-chats.enabled=false") || strings.Contains(got, "backup") || strings.Contains(got, "recall-sync") {
+		t.Errorf("reconfigure no with an old step job = %s", got)
+	}
+	// Reconfigured to no, jobs that run the whole loop stay, and only the timer turns off.
+	loop := "[recur.jobs.j]\nschedule = \"0 14 * * 1\"\ncommand = \"recall archive; recall observe; recall propose\"\n"
+	c = loadText(t, loop+"[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\nenabled = false\n")
+	plan, notes = Fresh(c, a, "")
+	if got := planKeys(plan); strings.Contains(got, "recur.jobs.j") {
+		t.Errorf("reconfigure no with loop jobs = %s", got)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "the recur jobs that already run every step this machine needs stay on") {
+		t.Errorf("reconfigure no with loop jobs: notes = %v", notes)
+	}
+	c = loadText(t, loop+"[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n")
+	if got := planKeys(func() []KV { p, _ := Fresh(c, a, ""); return p }()); strings.Contains(got, "recur.jobs.j") || !strings.Contains(got, "recur.jobs.recall-sync.enabled=false") {
+		t.Errorf("reconfigure no with loop jobs and the timer on = %s", got)
+	}
+	// The timer alone running the loop is not the machine's own jobs.
+	c = loadText(t, "[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive\"\n"+
+		"[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n")
+	if got := planKeys(func() []KV { p, _ := Fresh(c, a, ""); return p }()); !strings.Contains(got, "recur.jobs.archive-chats.enabled=false") || !strings.Contains(got, "recur.jobs.recall-sync.enabled=false") {
+		t.Errorf("reconfigure no with the timer and a step job = %s", got)
 	}
 }
 
@@ -1355,12 +1395,12 @@ func TestFreshTimerSchedule(t *testing.T) {
 	}
 }
 
-// A Kiro-only machine gets the same one timer, and no hook key.
+// A Kiro-only machine gets the same plan as a Claude Code one.
 func TestFreshWithoutClaude(t *testing.T) {
-	plan, _ := Fresh(loadText(t, "[harness.claude]\nenabled = false\n\n[harness.kiro]\n"), DefaultAnswers(), "/usr/bin:/bin")
-	got := planKeys(plan)
-	if strings.Contains(got, "hooks.") || strings.Contains(got, "recall-map") || !strings.Contains(got, "recall-sync") {
-		t.Errorf("plan = %s", got)
+	kiro, _ := Fresh(loadText(t, "[harness.claude]\nenabled = false\n\n[harness.kiro]\n"), DefaultAnswers(), "/usr/bin:/bin")
+	claude, _ := Fresh(loadText(t, ""), DefaultAnswers(), "/usr/bin:/bin")
+	if got, want := planKeys(kiro), planKeys(claude); got != want || !strings.Contains(got, "recall-sync") {
+		t.Errorf("Kiro-only plan = %s\nClaude plan    = %s", got, want)
 	}
 }
 
@@ -1378,19 +1418,21 @@ func TestFreshDetectedHarness(t *testing.T) {
 	}
 }
 
-// A machine an older init left with hooks.map on and that gains the timer
-// observes once: the timer covers every hook step.
-func TestSyncJobCoversLeftoverHooks(t *testing.T) {
-	c := loadText(t, "[hooks]\nmap = true\narchive = true\nlearn_every = 7\n")
-	plan, _ := Fresh(c, DefaultAnswers(), "")
-	s, err := c.With(plan).Settings("/home/you", "laptop-a")
+// A machine an older init left with [hooks] gets the same plan as one
+// without: the removed keys are ignored.
+func TestFreshIgnoresLeftoverHooks(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(base, []byte("[hooks]\nmap = true\narchive = true\nlearn_every = 7\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []string{StepArchive, StepMap, StepLearn} {
-		if !s.Recur.Covers(step) {
-			t.Errorf("the hook would also run %q", step)
-		}
+	old, _ := Fresh(c, DefaultAnswers(), "")
+	fresh, _ := Fresh(loadText(t, ""), DefaultAnswers(), "")
+	if got, want := planKeys(old), planKeys(fresh); got != want {
+		t.Errorf("plan with [hooks] = %s\nwant %s", got, want)
 	}
 }
 
@@ -1432,7 +1474,7 @@ func TestFreshReconfigureReplacesStepJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []string{StepArchive, StepMap, StepLearn} {
+	for _, step := range LoopSteps {
 		n := 0
 		for _, j := range s.Recur.Jobs {
 			if RunsStep(j.Command, step) {

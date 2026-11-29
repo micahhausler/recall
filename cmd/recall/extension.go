@@ -11,10 +11,11 @@ import (
 const extensionUsage = `Usage:
   recall extension NAME
 
-Prints the owner's extension files for NAME (a skill name, or
-learn-reduce), from extensions.NAME in config, in order. Prints nothing when
-none are set. A missing file is warned about on stderr and skipped; the
-command always exits 0, so a skill that injects its output never aborts.
+Prints the owner's extension files for NAME (a skill name, learn-reduce, or
+learn-apply), from extensions.NAME in config, in order. Prints nothing
+when none are set. A missing file is warned about on stderr and
+skipped; the command always exits 0, so a skill that injects its output
+never aborts.
 `
 
 func cmdExtension(args []string) int {

@@ -14,6 +14,7 @@ import (
 	importsv1 "github.com/micahhausler/recall/api/imports/v1"
 	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/evidence"
 	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/imports"
@@ -499,7 +500,7 @@ func TestSyncForce(t *testing.T) {
 }
 
 // F4: a Monday sync uploads the week before and observes its sessions.
-func TestSyncMondayCoversTheWeekItArchives(t *testing.T) {
+func TestSyncMondayArchivesAndObservesTheWeekBefore(t *testing.T) {
 	newSyncStore(t)
 	claim(t, "laptop-a")
 	f := newSyncFixture(t, "memtest", "laptop-a", "")
@@ -577,14 +578,73 @@ func TestSyncHeldLockRunsNothing(t *testing.T) {
 	}
 }
 
-func TestHookWorkerSkipsWhatASyncJobRuns(t *testing.T) {
-	t.Setenv(config.EnvVar, "")
-	f := newHookFixtureWith(t, "[learn]\nreview = \"branch\"\n\n[hooks]\nmap = true\narchive = true\nlearn_every = 7\n\n"+
-		"[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n").noOwnerEvidence()
-	f.transcript(t, "sess", f.clk.T.AddDate(0, 0, -2))
-	hookWork(f.env)
-	if len(f.runner.calls) != 0 || exists(f.stamp("archive")) || exists(f.stamp("learn-tried")) {
-		t.Error("the hook worker ran a step the recall sync job runs")
+// The first sync reaches back over the transcripts on disk, bounded by the
+// window init prints, so the first proposal comes from the first sync.
+func TestSyncFirstRunObservesTheWindow(t *testing.T) {
+	newSyncStore(t)
+	claim(t, "laptop-a")
+	f := newSyncFixture(t, "memtest", "laptop-a", "")
+	f.clk.T = monday
+	f.transcript(t, "sess-recent", monday.AddDate(0, 0, -5))
+	promptTranscript(t, f.hookFixture, "sess-old", "ask me before any force push", monday.AddDate(0, 0, -mapWindowDays-2))
+	if code, out, errOut := f.sync(t, false); code != 0 {
+		t.Fatalf("sync = %d\n%s\n%s", code, out, errOut)
+	}
+	if !observed(f.runner.calls, "always run go vet") {
+		t.Error("the first sync didn't observe a session 5 days old")
+	}
+	if observed(f.runner.calls, "force push") {
+		t.Error("the first sync observed a session older than the window")
+	}
+	if got := f.pending(t); got != 1 {
+		t.Errorf("pending reviews after the first sync = %d, want 1", got)
+	}
+}
+
+// A propose with no candidates to read isn't the week's run, so the first
+// sessions to arrive are proposed from a day later, not a week out.
+func TestSyncProposeWaitsForCandidates(t *testing.T) {
+	newSyncStore(t)
+	claim(t, "laptop-a")
+	f := newSyncFixture(t, "memtest", "laptop-a", "")
+	f.clk.T = monday
+	f.sync(t, false)
+	if exists(f.stamp("learn")) {
+		t.Error("a propose over nothing was stamped as the week's run")
+	}
+	if !exists(f.stamp("learn-tried")) {
+		t.Error("the empty propose wasn't marked as tried")
+	}
+	f.clk.T = monday.Add(25 * time.Hour)
+	f.transcript(t, "sess-new", f.clk.T.Add(-7*time.Hour))
+	if code, out, errOut := f.sync(t, false); code != 0 {
+		t.Fatalf("sync a day later = %d\n%s\n%s", code, out, errOut)
+	}
+	if got := f.pending(t); got != 1 {
+		t.Errorf("pending reviews a day later = %d, want 1", got)
+	}
+	if !exists(f.stamp("learn")) {
+		t.Error("the propose that read candidates wasn't stamped")
+	}
+}
+
+// Each sync scans each evidence source once; no daily gate holds a scan back.
+func TestSyncScansEvidenceEachRun(t *testing.T) {
+	src := &evidence.Fake{}
+	t.Cleanup(evidence.Register("fake", func(o evidence.Options) (evidence.Source, error) { return src, nil }))
+	newSyncStore(t)
+	claim(t, "laptop-a")
+	f := newSyncFixture(t, "memtest", "laptop-a", "")
+	f.env.settings.Learn.Evidence = []string{"fake"}
+	f.clk.T = monday
+	f.sync(t, false)
+	if got := len(src.Since); got != 1 {
+		t.Fatalf("evidence scans after the first sync = %d, want 1", got)
+	}
+	f.clk.T = monday.Add(2 * time.Hour)
+	f.sync(t, false)
+	if got := len(src.Since); got != 2 {
+		t.Errorf("evidence scans after a second sync the same day = %d, want 2", got)
 	}
 }
 

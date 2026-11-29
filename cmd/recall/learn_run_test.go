@@ -63,13 +63,9 @@ func promptTranscript(t *testing.T, f *hookFixture, session, prompt string, when
 }
 
 // A second reduce the same day must not overwrite a run an apply already
-// finished: the owner's morning `recall propose` applies the day's dated
-// directory, and the evening hook's run lands in a -2 sibling, applies it
-// on its own branch, and stamps the learn step. Before, the second reduce
-// reused the dated directory, the apply saw its apply.json and answered
-// "already applied", and the new proposals were silently dropped while the
-// hook stamped the step done.
-func TestHookWorkerSecondSameDayRunAppliesFreshDir(t *testing.T) {
+// finished: the morning run applies the day's dated directory, and the
+// evening run lands in a -2 sibling and applies it on its own branch.
+func TestSecondSameDayRunAppliesFreshDir(t *testing.T) {
 	f := newHookFixture(t)
 	runner := lessonRunner{}
 	f.env.runner = runner
@@ -77,7 +73,7 @@ func TestHookWorkerSecondSameDayRunAppliesFreshDir(t *testing.T) {
 
 	// The morning, by hand: map a session, then run the loop.
 	f.transcript(t, "sess-vet", f.clk.T.Add(-8*time.Hour))
-	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0, nil); code != 0 {
+	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
 		t.Fatalf("learn map = %d", code)
 	}
 	code, done := learnRun(ctx, f.env, runner, "", reduceWindow{}, false)
@@ -92,10 +88,10 @@ func TestHookWorkerSecondSameDayRunAppliesFreshDir(t *testing.T) {
 		t.Fatalf("pending reviews after the first run = %d, want 1", got)
 	}
 
-	// The evening, from the hook: a new session with a different lesson.
+	// The evening: a new session with a different lesson.
 	f.clk.T = f.clk.T.Add(4 * time.Hour)
 	promptTranscript(t, f, "sess-push", "ask me before any force push", f.clk.T.Add(-7*time.Hour))
-	hookWork(f.env)
+	settled := f.loopOnce(t)
 
 	rerun := day + "-2"
 	md, err := os.ReadFile(filepath.Join(rerun, "proposals.md"))
@@ -118,8 +114,8 @@ func TestHookWorkerSecondSameDayRunAppliesFreshDir(t *testing.T) {
 	if got := f.pending(t); got != 2 {
 		t.Errorf("pending reviews after the second run = %d, want 2", got)
 	}
-	if !exists(f.stamp("learn")) {
-		t.Error("the applied -2 run didn't stamp the learn step")
+	if !settled {
+		t.Error("the applied -2 run didn't settle")
 	}
 }
 
@@ -203,7 +199,7 @@ func TestSecondSameDayReduceNeverOverwritesAnUnappliedRun(t *testing.T) {
 
 	// The morning, by hand: map a session and reduce, but don't apply.
 	f.transcript(t, "sess-vet", f.clk.T.Add(-8*time.Hour))
-	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0, nil); code != 0 {
+	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
 		t.Fatalf("learn map = %d", code)
 	}
 	if code := learnReduce(ctx, f.env, runner, "", false, reduceWindow{}, false); code != 0 {
@@ -215,7 +211,7 @@ func TestSecondSameDayReduceNeverOverwritesAnUnappliedRun(t *testing.T) {
 	// still before the morning run is applied.
 	f.clk.T = f.clk.T.Add(4 * time.Hour)
 	promptTranscript(t, f, "sess-push", "ask me before any force push", f.clk.T.Add(-7*time.Hour))
-	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0, nil); code != 0 {
+	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
 		t.Fatalf("second learn map = %d", code)
 	}
 	if code := learnReduce(ctx, f.env, runner, "", false, reduceWindow{}, false); code != 0 {
@@ -247,7 +243,7 @@ func TestSecondSameDayReduceNeverOverwritesAnUnappliedRun(t *testing.T) {
 }
 
 // An already-applied run isn't a success the caller may stamp: applyRun
-// answers done=false, so the hook's learn step never counts a dropped run
+// answers done=false, so a sync never counts a dropped run
 // as the period's pass.
 func TestApplyRunAlreadyAppliedIsNotDone(t *testing.T) {
 	f := newHookFixture(t)
@@ -304,7 +300,7 @@ func TestLearnRunWithoutAnEditorAppliesInTextMode(t *testing.T) {
 	ctx := context.Background()
 
 	f.transcript(t, "sess-vet", f.clk.T.Add(-8*time.Hour))
-	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0, nil); code != 0 {
+	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
 		t.Fatalf("learn map = %d", code)
 	}
 	code, done := learnRun(ctx, f.env, runner, "", reduceWindow{}, false)

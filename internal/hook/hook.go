@@ -1,6 +1,6 @@
-// Package hook is what the harness's own hooks need from recall, so the
-// learning loop runs with no scheduler: a session end that starts the
-// loop's work in the background. Session start only reads a local file.
+// Package hook is what the harness's session-start hook needs from
+// recall, which only reads a local file, plus the recursion guard and the
+// state lock and stamps a sync and an init backfill share.
 package hook
 
 import (
@@ -13,8 +13,8 @@ import (
 )
 
 // GuardEnv is set in the environment of every harness process recall
-// starts. A recall hook that sees it does nothing: the session ending is
-// one of recall's own model calls, and working on it would start another.
+// starts. A recall hook that sees it does nothing: the session is one of
+// recall's own model calls.
 const GuardEnv = "RECALL_HOOK"
 
 // Guard is GuardEnv as the environment entry every harness run recall
@@ -63,21 +63,6 @@ func Touch(stamp string, now time.Time) error {
 		return err
 	}
 	return os.Chtimes(stamp, now, now)
-}
-
-// Since returns the moment a step works from, recording start as that
-// moment the first time it is asked. Later calls return what was recorded,
-// so the step carries on from where it began, whatever start they pass.
-func Since(stamp string, start time.Time) time.Time {
-	if data, err := os.ReadFile(stamp); err == nil {
-		if t, err := time.Parse(time.RFC3339, string(data)); err == nil {
-			return t
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err == nil {
-		_ = os.WriteFile(stamp, []byte(start.UTC().Format(time.RFC3339)), 0o644)
-	}
-	return start
 }
 
 // Lock takes a lock directory so one background worker runs at a time. ok

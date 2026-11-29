@@ -11,13 +11,13 @@ import (
 // tool evidence is held back, and the removed key can't turn the check off.
 func TestOwnerEvidenceCheckAlwaysOn(t *testing.T) {
 	for name, toml := range map[string]string{
-		"default":    "[learn]\nreview = \"branch\"\n\n[hooks]\nmap = true\nlearn_every = 7\n",
-		"key is off": "[learn]\nreview = \"branch\"\nrequire_owner_evidence = false\n\n[hooks]\nmap = true\nlearn_every = 7\n",
+		"default":    "[learn]\nreview = \"branch\"\n",
+		"key is off": "[learn]\nreview = \"branch\"\nrequire_owner_evidence = false\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHookFixtureWith(t, toml)
 			f.transcript(t, "sess-old", f.clk.T.AddDate(0, 0, -5))
-			hookWork(f.env)
+			f.loopOnce(t)
 			proposed := false
 			for _, in := range f.runner.calls {
 				if strings.Contains(in, "# CANDIDATES") && strings.Contains(in, "Candidate[") {

@@ -16,7 +16,8 @@ const recurUsage = `Usage:
   recall recur check        change nothing; list each job as installed and what
                             a sync would change; exit 1 on drift
   recall recur list         show the declared jobs and which file each comes from
-  recall recur run NAME     run one job now, as the scheduler would
+  recall recur run NAME     run one job now with recur.env and its log, on top
+                            of this shell's environment
   --quiet                   with sync: print only changes, never fail
 `
 

@@ -147,20 +147,22 @@ func planSchedule(home string, after *config.Settings) (changes []schedChange, s
 	if err != nil {
 		return nil, false, err
 	}
+	re := replaced(actions)
 	var out []schedChange
 	for _, a := range actions {
-		// cron names a line ending in the job, launchd a label.
-		f := strings.Fields(a.What)
 		if a.Op == "rewrite" {
 			out = append(out, schedChange{op: "rewrite"})
 			continue
 		}
-		if len(f) == 0 {
+		job := actionJob(a)
+		if job == "" || (re[job] && a.Op == "remove") {
 			continue
 		}
-		job := strings.TrimPrefix(f[len(f)-1], config.RecurPrefix+".")
 		op := a.Op
-		if op == "load" {
+		switch {
+		case re[job]:
+			op = "update"
+		case op == "load":
 			op = "add"
 		}
 		out = append(out, schedChange{op: op, job: job})
@@ -369,10 +371,10 @@ func newSummaryView(w io.Writer, sum *initSummary) *summaryView {
 	est := sum.sessions
 	calls := est.observe + est.judge
 	observesNow := sum.window != "" && est.err == nil && calls > 0
-	observes := (s.Hooks.Map && config.HookRunsLoop(s.Harnesses)) || s.Recur.Covers(config.StepMap)
+	observes := s.Recur.JobRuns("observe")
 	foreign := sum.claim != "" && sum.claim != s.Host
 	// proposesWeekly: something on this machine runs propose each week.
-	proposesWeekly := sum.proposes && ((s.Hooks.LearnEvery > 0 && config.HookRunsLoop(s.Harnesses)) || s.Recur.Covers(config.StepLearn))
+	proposesWeekly := sum.proposes && s.Recur.JobRuns("propose")
 	proposals := sum.proposeNow || proposesWeekly
 	var roots []string
 	for _, c := range sum.contexts {
@@ -667,7 +669,7 @@ func (v *summaryView) undo() {
 		if len(removed) > 0 {
 			does = append(does, "puts back "+strings.Join(removed, ", "))
 		}
-		fmt.Fprintf(w, "  - then recall recur sync, which %s\n", strings.Join(does, " and "))
+		fmt.Fprintf(w, "  - then recall config doctor, which %s when you say yes\n", strings.Join(does, " and "))
 	}
 	if sum.kiroSkills != "" {
 		fmt.Fprintf(w, "  - %s powers uninstall recall\n", kiroPowerCLI)

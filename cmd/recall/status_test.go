@@ -146,9 +146,9 @@ func TestStatusFreshMachine(t *testing.T) {
 		"proposing: none yet; recall init --claim makes this machine the proposing one",
 		"sync:      never run; recall sync runs each step that's due",
 		"timer:     none",
-		"archive:   off",
-		"observe:   off",
-		"propose:   off",
+		"archive:   off; recall init offers the timer",
+		"observe:   off; recall init offers the timer",
+		"propose:   no machine proposes for this store yet; recall init --claim makes this one the proposing machine",
 		"proposals: none pending",
 	)
 	if strings.Contains(out, f.home) {
@@ -156,27 +156,23 @@ func TestStatusFreshMachine(t *testing.T) {
 	}
 }
 
-func TestStatusHookMachine(t *testing.T) {
+// A config an older init left with [hooks] shows no hook line: nothing
+// runs a step a timer job doesn't.
+func TestStatusIgnoresLeftoverHooks(t *testing.T) {
 	f := newStatusFixture(t, "[hooks]\nmap = true\narchive = true\nlearn_every = 7\n")
 	dir := hookStateDir(f.env)
 	writeAt(t, filepath.Join(dir, "hook-archive.stamp"), "", time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC))
-	writeAt(t, filepath.Join(dir, "hook-learn-tried.stamp"), "", time.Date(2026, 11, 17, 8, 0, 0, 0, time.UTC))
-	writeAt(t, filepath.Join(dir, "hook.log"),
-		"--- 2026-11-18T09:00:00Z recall hook work\nmap: 1 session\n--- 2026-11-19T10:30:00Z recall hook work\n", statusNow)
-	if err := claimReducer(context.Background(), f.st, "laptop-a"); err != nil {
-		t.Fatal(err)
-	}
+	writeAt(t, filepath.Join(dir, "hook.log"), "--- 2026-11-18T09:00:00Z recall hook work\n", statusNow)
 	out := f.run(t)
 	wantLines(t, out,
-		"proposing: this machine",
 		"timer:     none",
-		"archive:   session-end hook, last tried 2026-11-18 09:00",
-		"           off: recall config set hooks.archive false",
-		"observe:   session-end hook, last tried 2026-11-19 10:30",
-		"           off: recall config set hooks.map false",
-		"propose:   session-end hook, last tried 2026-11-17 08:00",
-		"           off: recall config set hooks.learn_every 0",
+		"archive:   off; recall init offers the timer",
+		"observe:   off; recall init offers the timer",
+		"propose:   no machine proposes for this store yet; recall init --claim makes this one the proposing machine",
 	)
+	if strings.Contains(out, "session-end") || strings.Contains(out, "hooks.") {
+		t.Errorf("status prints a hook line:\n%s", out)
+	}
 }
 
 func TestStatusRecurMachine(t *testing.T) {
@@ -187,12 +183,12 @@ command = "recall archive && recall observe"
 [recur.jobs.propose]
 schedule = "0 13 * * 1"
 command = "recall learn run"
-
-[hooks]
-map = true
 `
 	f := newStatusFixture(t, toml)
 	f.installJobs(t)
+	if err := claimReducer(context.Background(), f.st, "laptop-a"); err != nil {
+		t.Fatal(err)
+	}
 	writeAt(t, filepath.Join(recur.StateDir(f.home), "weekly.log"),
 		"=== 2026-11-09T12:00:00Z start weekly: x\n=== 2026-11-09T12:01:00Z exit 0\n"+
 			"=== 2026-11-16T12:00:00Z start weekly: x\nboom\n=== 2026-11-16T12:02:00Z exit 3\n", statusNow)
@@ -203,7 +199,7 @@ map = true
 		"           off: recall config set recur.jobs.weekly.enabled false && recall recur sync",
 		"           turning off job weekly also turns off observe",
 		"observe:   timer job weekly (0 12 * * 1), last run 2026-11-16 12:00, exit 3",
-		"           off: recall config set recur.jobs.weekly.enabled false && recall config set hooks.map false && recall recur sync",
+		"           off: recall config set recur.jobs.weekly.enabled false && recall recur sync",
 		"           turning off job weekly also turns off archive",
 		"propose:   timer job propose (0 13 * * 1), never run",
 		"           off: recall config set recur.jobs.propose.enabled false && recall recur sync",
@@ -213,15 +209,10 @@ map = true
 	if err := os.WriteFile(f.tab, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, f.run(t), "timer:     cron, out of date (2 changes); recall recur sync installs it")
+	wantLines(t, f.run(t), "timer:     cron, out of date (2 changes); recall recur sync reinstalls the timer")
 	if got, _ := os.ReadFile(f.tab); len(got) != 0 {
 		t.Errorf("status wrote the crontab while it was out of date:\n%s", got)
 	}
-}
-
-func TestStatusHookNoAgentRunsTheLoop(t *testing.T) {
-	f := newStatusFixture(t, "[harness.kiro]\n\n[harness.claude]\nenabled = false\n\n[hooks]\nmap = true\n")
-	wantLines(t, f.run(t), "observe:   not running; hooks.map is on, but no enabled agent's session-end hook runs the loop")
 }
 
 func TestStatusS3Store(t *testing.T) {
@@ -331,7 +322,74 @@ func TestStatusNamesTheProposingMachine(t *testing.T) {
 	if err := claimReducer(context.Background(), f.st, "laptop-b"); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, f.run(t), "proposing: laptop-b, not this machine")
+	wantLines(t, f.run(t),
+		"proposing: laptop-b, not this machine",
+		"archive:   off; recall init offers the timer",
+		"propose:   not this machine; laptop-b proposes",
+	)
+}
+
+// Only the proposing machine shows a job that covers propose.
+func TestStatusProposeFollowsTheClaim(t *testing.T) {
+	f := newStatusFixture(t, doctorTimerTOML)
+	f.installJobs(t)
+	out := f.run(t)
+	wantLines(t, out,
+		"archive:   timer job recall-sync (0 12 * * 1), never run",
+		"           turning off job recall-sync also turns off observe",
+		"propose:   no machine proposes for this store yet; recall init --claim makes this one the proposing machine",
+	)
+	if strings.Contains(out, "propose:   timer job") || strings.Count(out, "off: recall config set recur.jobs.recall-sync") != 2 {
+		t.Errorf("unclaimed store shows the propose job:\n%s", out)
+	}
+
+	if err := claimReducer(context.Background(), f.st, "laptop-b"); err != nil {
+		t.Fatal(err)
+	}
+	out = f.run(t)
+	wantLines(t, out,
+		"           turning off job recall-sync also turns off observe",
+		"propose:   not this machine; laptop-b proposes",
+	)
+	if strings.Contains(out, "propose:   timer job") || strings.Count(out, "off: recall config set recur.jobs.recall-sync") != 2 {
+		t.Errorf("joined machine shows the propose job:\n%s", out)
+	}
+
+	f.st = store.NewMem()
+	if err := claimReducer(context.Background(), f.st, "laptop-a"); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, f.run(t),
+		"           turning off job recall-sync also turns off observe and propose",
+		"propose:   timer job recall-sync (0 12 * * 1), never run",
+	)
+}
+
+// An installed timer the config turned off is one a sync removes.
+func TestStatusTimerTurnedOffStillInstalled(t *testing.T) {
+	on := newStatusFixture(t, doctorTimerTOML)
+	on.installJobs(t)
+	tab, err := os.ReadFile(on.tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newStatusFixture(t, doctorTimerTOML+"enabled = false\n")
+	f.deps.self = on.deps.self
+	if err := os.WriteFile(f.tab, tab, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, f.run(t), "timer:     cron, out of date (1 change); recall recur sync removes the timer")
+}
+
+// A timer --reconfigure turned off stays off for plain init.
+func TestStatusTimerTurnedOff(t *testing.T) {
+	f := newStatusFixture(t, "[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\nenabled = false\n")
+	wantLines(t, f.run(t),
+		"timer:     none",
+		"archive:   off; recall init --reconfigure turns the timer back on",
+		"observe:   off; recall init --reconfigure turns the timer back on",
+		"propose:   no machine proposes for this store yet; recall init --claim makes this one the proposing machine",
+	)
 }
 
 func TestStatusCountsPendingProposals(t *testing.T) {
@@ -365,7 +423,7 @@ func TestStatusCountsPendingProposals(t *testing.T) {
 }
 
 func TestStatusUnreachableStore(t *testing.T) {
-	f := newStatusFixture(t, "[hooks]\nmap = true\n")
+	f := newStatusFixture(t, "")
 	f.deps.openStore = func(context.Context, *archiveEnv) (store.Store, error) {
 		return nil, errors.New("arn:aws:iam::123456789012:role/run is not authorized under " + f.home)
 	}
@@ -373,7 +431,7 @@ func TestStatusUnreachableStore(t *testing.T) {
 	wantLines(t, out,
 		"store:     fs, ~/recall-store; unreachable: arn:aws:iam::123456789012:role/run is not authorized under ~",
 		"proposing: unknown; the store is unreachable",
-		"observe:   session-end hook, never run",
+		"observe:   off; recall init offers the timer",
 		"proposals: unknown; the store is unreachable",
 	)
 }
@@ -443,7 +501,7 @@ func storeSnapshot(t *testing.T, st store.Store) map[string]string {
 }
 
 func TestStatusChangesNothing(t *testing.T) {
-	toml := "[recur.jobs.weekly]\nschedule = \"0 12 * * 1\"\ncommand = \"recall archive\"\n\n[hooks]\nmap = true\nlearn_every = 7\n"
+	toml := "[recur.jobs.weekly]\nschedule = \"0 12 * * 1\"\ncommand = \"recall archive\"\n"
 	f := newStatusFixture(t, toml)
 	f.installJobs(t)
 	writeAt(t, filepath.Join(hookStateDir(f.env), "hook.log"), "--- 2026-11-18T09:00:00Z recall hook work\n", statusNow)
@@ -516,9 +574,50 @@ func TestStatusDoctorUnreadableCrontab(t *testing.T) {
 	if out := f.run(t); !strings.Contains(out, "crontab -l: crontab: Permission denied") {
 		t.Errorf("status:\n%s", out)
 	}
-	got := doctorTimer(f.env, doctorDeps{home: f.home, scheduler: "cron", self: statusSelf})
+	c, err := config.Load(f.deps.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := doctorTimer(c, f.env, doctorDeps{home: f.home, scheduler: "cron", self: statusSelf})
 	if len(got) != 1 || !strings.Contains(got[0].problem, "crontab -l: crontab: Permission denied") ||
 		got[0].fix != "recall changes the crontab only once `crontab -l` succeeds: fix what it says; with no crontab, `crontab /dev/null` creates an empty one" {
 		t.Errorf("doctor = %+v", got)
+	}
+}
+
+// The init summary names jobs, never the CRON_TZ line.
+func TestPlanScheduleSkipsCronTZ(t *testing.T) {
+	old := initScheduler
+	initScheduler = "cron"
+	t.Cleanup(func() { initScheduler = old })
+	tz := "[recur]\ncron_tz = \"America/Chicago\"\n\n"
+	on := newStatusFixture(t, tz+doctorTimerTOML)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	on.deps.self = self
+	setup, err := recur.LoadSetup(on.env.settings, self, "", on.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := recur.New("cron", setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sched.Sync(on.env.settings.Recur.Jobs, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	off := newStatusFixture(t, tz+doctorTimerTOML+"enabled = false\n")
+	tab, _ := os.ReadFile(on.tab)
+	if err := os.WriteFile(off.tab, tab, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := planSchedule(on.home, off.env.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != (schedChange{"remove", config.SyncJob}) {
+		t.Errorf("planSchedule = %v, want only the timer removed", got)
 	}
 }

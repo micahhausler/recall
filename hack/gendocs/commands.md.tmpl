@@ -28,7 +28,9 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 The earlier spelling takes the same flags and runs the same step.
 The other `learn` verbs keep their one spelling.
 `recall archive-chats setup`, `policy`, `estimate`, `check`, and `info` print what replaced each and run nothing: `recall init` sets the bucket up, prints its policies, and shows the cost, `recall status` shows the store's settings, the account its config names, and this machine's uploads, and `recall config doctor` checks the run profile can write.
-A recur job whose command runs a step under either spelling keeps the session hook from running that step too.
+When recur jobs already run every step a machine needs under either spelling (archive and observe, plus propose on the proposing machine), `recall init` adds no timer.
+Otherwise a yes to its timer question turns off each recur job that runs a step, since `recall sync` replaces it.
+On `recall init --reconfigure`, a no turns those jobs off too, unless they already run every step the machine needs; then they stay on.
 
 ## Usage
 

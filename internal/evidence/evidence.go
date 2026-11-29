@@ -74,9 +74,18 @@ type Factory func(o Options) (Source, error)
 
 var registry = map[string]Factory{}
 
-// Register adds a source under its config name.
-func Register(name string, f Factory) {
+// Register adds a source under its config name, and returns what puts
+// back the entry it replaced.
+func Register(name string, f Factory) (restore func()) {
+	prev, had := registry[name]
 	registry[name] = f
+	return func() {
+		if had {
+			registry[name] = prev
+		} else {
+			delete(registry, name)
+		}
+	}
 }
 
 // Open opens one named source.

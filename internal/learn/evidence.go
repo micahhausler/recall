@@ -9,6 +9,7 @@ import (
 	"github.com/micahhausler/recall/internal/evidence"
 	"github.com/micahhausler/recall/internal/redact"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/version"
 )
 
 // SourceReview marks an observation read from a review comment on an
@@ -69,10 +70,11 @@ func EvidenceRecords(items []evidence.Item, source string, now time.Time) []Sess
 	for _, pr := range order {
 		its := byPR[pr]
 		so := SessionObservations{
-			Harness:    EvidenceHarness(source),
-			Session:    "pr:" + pr,
-			ObservedAt: now.UTC().Format(time.RFC3339),
-			Scope:      Scope{Remote: its[0].Repo},
+			Harness:       EvidenceHarness(source),
+			Session:       "pr:" + pr,
+			RecallVersion: version.Version,
+			ObservedAt:    now.UTC().Format(time.RFC3339),
+			Scope:         Scope{Remote: its[0].Repo},
 		}
 		var first, last time.Time
 		parts := []string{pr, its[0].Repo}

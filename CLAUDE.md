@@ -1,7 +1,7 @@
 # recall
 
 One Go binary, `recall`, that archives coding-agent transcripts and learns from them.
-The README covers what each subcommand does; `docs/` holds the designs.
+The README covers the visible commands; `docs/commands.md` covers the rest, and `docs/` holds the designs.
 
 ## Nothing personal, ever
 
@@ -14,7 +14,7 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
 
 - `cmd/recall/main.go`: flag parsing and subcommand dispatch only; logic lives in `internal/`.
 - `internal/config`: the layered TOML loader and the `config get|set|show` writer.
-  `harness.go` holds the table of what recall knows about each harness before any config: its CLI, paths, trailer, models, and whether its session-end hook can run the loop.
+  `harness.go` holds the table of what recall knows about each harness before any config: its CLI, paths, trailer, models, and whether its session-start hook loads repo notes.
   `prices.json` is the only place a model price lives: per provider, its pricing page and the date checked, and per model name recall passes to the CLI, USD per million tokens or Kiro credits per call; `hack/prices` refreshes it.
   A new harness is a constant and an entry there, plus an adapter in `internal/harness/<name>` listed in `internal/harness/adapters` and a runner in `internal/model/<name>` listed in `internal/model/runners`, both under that constant.
 - `internal/store`: the archive store interface, with `fs` and `s3` backends, an in-memory fake, and `Pending`, which keeps observe's `analysis/` writes on disk until `Upload`.
@@ -61,14 +61,15 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
   GoReleaser ships neither `hack` command.
 - `internal/prompt`: the terminal prompter `recall init` and `recall config doctor` ask through, on `golang.org/x/term`: choose, pick, ask, and confirm, driven through an `io.Reader` and `io.Writer`, with `FakeRaw` standing in for raw mode in tests.
 - `internal/extension`: the owner's extension files that skills and the reduce append at load time.
-- `internal/hook`: what the plugin's session hooks need: the hook input, the recursion guard, and the worker's lock and schedule.
-- `hooks/hooks.json`: the plugin's SessionStart and SessionEnd hooks, which run `recall hook`; session start only reads the repo note for the session's repo (`learn.repo_notes`), and never calls a model or the store.
+- `internal/hook`: what the plugin's session-start hook needs: the hook input and the recursion guard, plus the state lock and stamps `recall sync` and init's backfill share.
+- `hooks/hooks.json`: the plugin's SessionStart hook, which runs `recall hook session-start`; it only reads the repo note for the session's repo (`learn.repo_notes`), and never calls a model or the store.
+  `recall hook session-end`, which an older plugin still calls, does nothing; the `recall sync` timer runs the loop.
 - `plugin.json`: the Agent Plugins manifest, which installs the same skills as a Kiro power; `.claude-plugin/plugin.json` is Claude Code's.
 - `embed.go`: package `recall` at the module root, which embeds `plugin.json` and `skills/keep` as the Kiro power `recall init` installs through `kiro-cli powers install`; only `cmd/recall` imports it.
   Kiro rejects a skill whose frontmatter isn't strict YAML, so a skill the power ships quotes any value that holds `: `.
-- `skills/<name>/SKILL.md`: one skill per subcommand, named like it, ending in the "Owner additions" block that loads `recall extension <name>`.
+- `skills/<name>/SKILL.md`: a skill for each thing a person asks for from inside a session (`keep`, `recur`, `report-issue`), each ending in the "Owner additions" block that loads `recall extension <name>`; the timer runs the rest, so they get no skill.
 - `config.reference.toml`: the reference, every config key commented out with its default or a marked example, decisions first and "Advanced" last; `config.example.toml`: only what `recall init` writes, with the runner and its models commented out at their defaults.
-  `internal/config/examples_test.go` holds both to the schema and to `Fresh`, and lists the keys the reference leaves out, each named for the change that removes it.
+  `internal/config/examples_test.go` holds both to the schema and to `Fresh`.
 
 ## Rules
 

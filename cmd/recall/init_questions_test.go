@@ -120,6 +120,23 @@ func TestInitInstallsTimer(t *testing.T) {
 	}
 }
 
+// An archive-only recur job runs part of the loop, so init still asks and
+// the timer replaces the job.
+func TestInitArchiveOnlyJobAsksForTimer(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	writeConfig(t, h.home, "[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive\"\n")
+	out := h.runInit(t, enter+enter+enter+"5"+enter+enter)
+	for _, want := range []string{"Run automatically?", "turns off archive-chats, which it replaces", "turn off the recur job archive-chats"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output misses %q:\n%s", want, out)
+		}
+	}
+	s := setKeys(t, h.home)
+	if _, ok := s.Recur.Jobs[config.SyncJob]; !ok {
+		t.Errorf("no %s job: %v", config.SyncJob, s.Recur.Jobs)
+	}
+}
+
 // --reconfigure asks everything again and writes only the set drop-in.
 func TestInitReconfigure(t *testing.T) {
 	h := newInitHome(t, vetSessions)
@@ -134,7 +151,7 @@ func TestInitReconfigure(t *testing.T) {
 			t.Errorf("--reconfigure didn't ask %q:\n%s", q, out)
 		}
 	}
-	for _, want := range []string{"your crontab: removes the line for the timer", "then recall recur sync, which puts back the timer"} {
+	for _, want := range []string{"your crontab: removes the line for the timer", "then recall config doctor, which puts back the timer when you say yes"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("a no on --reconfigure doesn't say %q:\n%s", want, out)
 		}
@@ -273,13 +290,62 @@ func TestInitReconfigureReplacesStepJob(t *testing.T) {
 	out := h.runInit(t, enter+enter+enter+"5"+enter+enter, "--reconfigure")
 	for _, want := range []string{"turns off recall-map, which it replaces", "turn off the recur job recall-map",
 		"your crontab: removes the line for the recur job recall-map", "your crontab: adds the line for the timer",
-		"then recall recur sync, which removes the timer and puts back recall-map"} {
+		"then recall config doctor, which removes the timer and puts back recall-map when you say yes"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q:\n%s", want, out)
 		}
 	}
 	tab, _ := os.ReadFile(h.tab)
 	if strings.Contains(string(tab), "recall-map") || strings.Count(string(tab), "recur run recall-sync") != 1 {
+		t.Errorf("crontab:\n%s", tab)
+	}
+}
+
+// A no on --reconfigure turns the old step job off too.
+func TestInitReconfigureNoTurnsOffStepJob(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	writeConfig(t, h.home, "[learn]\nreview = \"branch\"\n[recur.jobs.archive-chats]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive\"\n")
+	self, _ := os.Executable()
+	if _, err := recurMain("sync", nil, true, "cron", self); err != nil {
+		t.Fatal(err)
+	}
+	out := h.runInit(t, enter+enter+"2"+enter+"5"+enter+enter, "--reconfigure")
+	for _, want := range []string{"no: I'll run `recall sync` myself, and turn off archive-chats", "turn off the recur job archive-chats"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output misses %q:\n%s", want, out)
+		}
+	}
+	if s := setKeys(t, h.home); len(s.Recur.Jobs) != 0 {
+		t.Errorf("jobs still on: %v", s.Recur.Jobs)
+	}
+	if tab, _ := os.ReadFile(h.tab); strings.Contains(string(tab), "recur run") {
+		t.Errorf("crontab:\n%s", tab)
+	}
+}
+
+// A no on --reconfigure keeps jobs that already run the whole loop, and
+// is the default once the timer is off.
+func TestInitReconfigureNoKeepsLoopJobs(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	writeConfig(t, h.home, "[learn]\nreview = \"branch\"\n[recur.jobs.loop]\nschedule = \"0 */6 * * *\"\ncommand = \"recall archive; recall observe --idle 6h; recall propose\"\n"+
+		"[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\nenabled = false\n")
+	self, _ := os.Executable()
+	if _, err := recurMain("sync", nil, true, "cron", self); err != nil {
+		t.Fatal(err)
+	}
+	out := h.runInit(t, enter+enter+enter+"5"+enter+enter, "--reconfigure")
+	for _, want := range []string{"no: keep loop, which already runs every step", "turns off loop, which it replaces"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output misses %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "turn off the recur job loop") {
+		t.Errorf("a no plans turning loop off:\n%s", out)
+	}
+	if s := setKeys(t, h.home); s.Recur.Jobs["loop"].Command == "" || len(s.Recur.Jobs) != 1 {
+		t.Errorf("jobs = %v", s.Recur.Jobs)
+	}
+	if tab, _ := os.ReadFile(h.tab); !strings.Contains(string(tab), "recur run loop") || strings.Contains(string(tab), "recur run recall-sync") {
 		t.Errorf("crontab:\n%s", tab)
 	}
 }
@@ -326,15 +392,15 @@ func TestInitReconfigureKeepsConfiguredRepos(t *testing.T) {
 	}
 }
 
-// With only an old observe job, Next names the jobs, not a timer, and
-// says nothing proposes on a schedule.
+// With old jobs that run every step, init asks no timer question, and
+// Next names the jobs, not a timer.
 func TestInitNextWithOldJob(t *testing.T) {
 	h := newInitHome(t, vetSessions)
-	writeConfig(t, h.home, "[recur.jobs.recall-map]\nschedule = \"0 */6 * * *\"\ncommand = \"recall observe --idle 6h\"\n")
+	writeConfig(t, h.home, "[recur.jobs.loop]\nschedule = \"0 */6 * * *\"\ncommand = \"recall archive; recall observe --idle 6h; recall propose\"\n")
 	out := h.runInit(t, enter+enter+"5"+enter+enter)
 	next := out[strings.Index(out, "\nNext:"):]
-	if strings.Contains(next, "The timer runs") || !strings.Contains(next, "Your recur jobs run the loop") ||
-		!strings.Contains(next, "Nothing proposes on a schedule on this machine") {
+	if strings.Contains(out, "Run automatically?") || strings.Contains(next, "The timer runs") ||
+		!strings.Contains(next, "Your recur jobs run every step of the loop") || strings.Contains(next, "Nothing proposes on a schedule") {
 		t.Errorf("Next:\n%s", next)
 	}
 }

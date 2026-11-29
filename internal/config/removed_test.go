@@ -18,6 +18,10 @@ func TestRemovedConstantKeysWarn(t *testing.T) {
 		"archive-chats.lookback":       {"[archive-chats]\nlookback = 8\n", "--lookback"},
 		"store.s3.bucket_prefix":       {"[store.s3]\nbucket_prefix = \"chat-archive\"\n", "full name in store.s3.bucket"},
 		"store.s3.retention_days":      {"[store.s3]\nretention_days = 3650\n", "recall sets no lifecycle rule; delete the key"},
+		"hooks.map":                    {"[hooks]\nmap = true\n", "the recall sync timer runs the loop"},
+		"hooks.archive":                {"[hooks]\narchive = true\n", "the recall sync timer runs the loop"},
+		"hooks.learn_every":            {"[hooks]\nlearn_every = 7\n", "the recall sync timer runs the loop"},
+		"extensions.archive-chats":     {"[extensions]\narchive-chats = [\"/a.md\"]\n", "recall sync keeps the archive current"},
 	} {
 		b := base(t)
 		write(t, b, "host = \"laptop-a\"\n"+tc.toml)
@@ -63,7 +67,7 @@ func TestRemovedRecurPrefixPrintsCleanup(t *testing.T) {
 		if !strings.HasSuffix(got, ": "+want) {
 			t.Errorf("%s: cleanup %q doesn't end with %q", goos, got, want)
 		}
-		if !strings.Contains(got, "before running recall recur sync") {
+		if !strings.Contains(got, "before running recall config doctor") {
 			t.Errorf("%s: cleanup %q doesn't come before the sync", goos, got)
 		}
 	}
@@ -110,8 +114,8 @@ func TestStatePathsUnderHome(t *testing.T) {
 }
 
 func TestSchemaPatternCount(t *testing.T) {
-	if len(schema) != 51 {
-		t.Errorf("schema has %d patterns, want 51", len(schema))
+	if len(schema) != 48 {
+		t.Errorf("schema has %d patterns, want 48", len(schema))
 	}
 }
 

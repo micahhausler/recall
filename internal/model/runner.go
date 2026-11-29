@@ -120,9 +120,7 @@ type Editor interface {
 
 // HookGuard is set in the environment of every harness run recall starts.
 // The harness fires its session hooks for a headless run too, and recall's
-// own hooks (internal/hook) do nothing when they see it; without it, a
-// session-end hook that maps sessions would be started by the map's own
-// model calls.
+// own hooks (internal/hook) do nothing when they see it.
 const HookGuard = hook.Guard
 
 // ErrRefusal is a run the model or its safeguards declined; the input, not

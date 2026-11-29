@@ -21,6 +21,7 @@ import (
 	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/review"
+	"github.com/micahhausler/recall/internal/version"
 )
 
 //go:embed prompts/apply.md
@@ -351,13 +352,15 @@ type Landed struct {
 // Model and Effort are what the apply asked for, and ModelID the model the
 // harness resolved.
 type ApplyResult struct {
-	Date     string      `json:"date"`
-	Model    string      `json:"model,omitempty"`
-	Effort   string      `json:"effort,omitempty"`
-	ModelID  string      `json:"model_id,omitempty"`
-	Changes  []Landed    `json:"changes"`
-	Outcomes []Outcome   `json:"outcomes"`
-	Usage    model.Usage `json:"-"`
+	Date    string `json:"date"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	ModelID string `json:"model_id,omitempty"`
+	// RecallVersion is the recall that ran the apply.
+	RecallVersion string      `json:"recall_version,omitempty"`
+	Changes       []Landed    `json:"changes"`
+	Outcomes      []Outcome   `json:"outcomes"`
+	Usage         model.Usage `json:"-"`
 }
 
 // ErrApplied is a run directory an earlier apply already finished.
@@ -1056,7 +1059,7 @@ func (s *settingsSession) reapply(ctx context.Context, plan *Plan, res *ApplyRes
 // It writes apply-input.md, apply.md (the model's output), and apply.json
 // (the result) into the plan's directory.
 func (a *Applier) Run(ctx context.Context, plan *Plan) (*ApplyResult, error) {
-	res := &ApplyResult{Date: plan.Date, Model: a.Model, Effort: a.Effort, Changes: []Landed{}}
+	res := &ApplyResult{Date: plan.Date, Model: a.Model, Effort: a.Effort, RecallVersion: version.Version, Changes: []Landed{}}
 	for _, r := range plan.Routes {
 		if r.Skip != "" {
 			res.Outcomes = append(res.Outcomes, Outcome{Kind: r.Kind, Title: r.Title, Route: r.ID, Detail: r.Skip})

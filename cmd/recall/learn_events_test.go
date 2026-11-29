@@ -38,7 +38,7 @@ func TestMapEventsHarnessSkipsCheckoutLookup(t *testing.T) {
 	}
 
 	captureStdout(t, func() {
-		if code := learnMap(context.Background(), f.env, f.runner, "30d", 0, false, false, 0, nil); code != 0 {
+		if code := learnMap(context.Background(), f.env, f.runner, "30d", 0, false, false, 0); code != 0 {
 			t.Errorf("learn map = %d", code)
 		}
 	})
