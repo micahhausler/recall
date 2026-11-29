@@ -59,6 +59,8 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
   `go generate ./hack/gendocs` rewrites `docs/policies/` from `internal/archive`'s policy builders, then all three docs, and its test fails when a doc differs from what it renders; `internal/archive`'s `TestPolicyFiles` fails when a policy file differs from its builder.
 - `hack/prices`: refreshes `internal/config/prices.json` from each provider's pricing page with one model call through `internal/model`, writing only an answer that passes the table's checks; its tests use a fake runner.
   GoReleaser ships neither `hack` command.
+- `hack/diagrams.py`: draws the learning-loop diagram the README embeds, light and dark, and renders it with `rsvg-convert` to `docs/img/<name>@2x.png` and `<name>-dark@2x.png`; the SVGs are intermediate and ignored.
+  Edit the diagram's text and layout there and rerun `python3 hack/diagrams.py`; the `hack` workflow compiles, lints, and renders it.
 - `internal/prompt`: the terminal prompter `recall init` and `recall config doctor` ask through, on `golang.org/x/term`: choose, pick, ask, and confirm, driven through an `io.Reader` and `io.Writer`, with `FakeRaw` standing in for raw mode in tests.
 - `internal/extension`: the owner's extension files that skills and the reduce append at load time.
 - `internal/hook`: what the plugin's session-start hook needs: the hook input and the recursion guard, plus the state lock and stamps `recall sync` and init's backfill share.
