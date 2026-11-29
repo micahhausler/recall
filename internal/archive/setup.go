@@ -3,48 +3,47 @@ package archive
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	"github.com/micahhausler/aws-iam-policy/policy"
+
+	"github.com/micahhausler/recall/internal/store"
 )
 
-// S3Admin is every S3 call setup and verify make; *s3.Client satisfies it.
+// S3Admin is every S3 call bucket setup makes; *s3.Client satisfies it.
 // Tests use a fake, never real AWS.
 type S3Admin interface {
 	HeadBucket(ctx context.Context, in *s3.HeadBucketInput, opts ...func(*s3.Options)) (*s3.HeadBucketOutput, error)
 	CreateBucket(ctx context.Context, in *s3.CreateBucketInput, opts ...func(*s3.Options)) (*s3.CreateBucketOutput, error)
-	PutPublicAccessBlock(ctx context.Context, in *s3.PutPublicAccessBlockInput, opts ...func(*s3.Options)) (*s3.PutPublicAccessBlockOutput, error)
-	PutBucketEncryption(ctx context.Context, in *s3.PutBucketEncryptionInput, opts ...func(*s3.Options)) (*s3.PutBucketEncryptionOutput, error)
 	PutBucketPolicy(ctx context.Context, in *s3.PutBucketPolicyInput, opts ...func(*s3.Options)) (*s3.PutBucketPolicyOutput, error)
-	PutBucketLifecycleConfiguration(ctx context.Context, in *s3.PutBucketLifecycleConfigurationInput, opts ...func(*s3.Options)) (*s3.PutBucketLifecycleConfigurationOutput, error)
-	GetPublicAccessBlock(ctx context.Context, in *s3.GetPublicAccessBlockInput, opts ...func(*s3.Options)) (*s3.GetPublicAccessBlockOutput, error)
-	GetBucketEncryption(ctx context.Context, in *s3.GetBucketEncryptionInput, opts ...func(*s3.Options)) (*s3.GetBucketEncryptionOutput, error)
-	GetBucketPolicy(ctx context.Context, in *s3.GetBucketPolicyInput, opts ...func(*s3.Options)) (*s3.GetBucketPolicyOutput, error)
-	GetBucketLifecycleConfiguration(ctx context.Context, in *s3.GetBucketLifecycleConfigurationInput, opts ...func(*s3.Options)) (*s3.GetBucketLifecycleConfigurationOutput, error)
-	GetBucketOwnershipControls(ctx context.Context, in *s3.GetBucketOwnershipControlsInput, opts ...func(*s3.Options)) (*s3.GetBucketOwnershipControlsOutput, error)
 }
 
-// Setup creates and hardens the bucket, then verifies it; idempotent.
-type Setup struct {
-	API        aws3 // S3Admin
-	Bucket     string
-	Region     string
-	Namespaced bool
-	Retention  int
-	Out        io.Writer
+// Partition is the AWS partition a region is in.
+func Partition(region string) string {
+	switch {
+	case strings.HasPrefix(region, "cn-"):
+		return "aws-cn"
+	case strings.HasPrefix(region, "us-gov-"):
+		return "aws-us-gov"
+	}
+	return "aws"
 }
 
-type aws3 = S3Admin
+// BucketARN is a bucket's ARN in its region's partition.
+func BucketARN(bucket, region string) string {
+	return "arn:" + Partition(region) + ":s3:::" + bucket
+}
 
-// tlsOnlyPolicy denies any request not made over TLS; its only
+// HTTPSOnlyPolicy denies any request not made over TLS; its only
 // Principal "*" is a Deny.
-func tlsOnlyPolicy(bucket string) policy.Policy {
-	arn := "arn:aws:s3:::" + bucket
+func HTTPSOnlyPolicy(bucket, region string) policy.Policy {
+	arn := BucketARN(bucket, region)
 	return policy.Policy{
 		Version: policy.VersionLatest,
 		Statements: policy.NewStatementOrSlice(policy.Statement{
@@ -60,201 +59,132 @@ func tlsOnlyPolicy(bucket string) policy.Policy {
 	}
 }
 
-func (s *Setup) Run(ctx context.Context, dryRun bool) (int, error) {
-	b := s.Bucket
-	_, headErr := s.API.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(b)})
-	exists := headErr == nil
-
-	type step struct {
-		name string
-		call func() error
-	}
-	var steps []step
-	if !exists {
-		steps = append(steps, step{"create-bucket", func() error {
-			in := &s3.CreateBucketInput{
-				Bucket:          aws.String(b),
-				ObjectOwnership: types.ObjectOwnershipBucketOwnerEnforced,
-			}
-			if s.Namespaced {
-				in.BucketNamespace = types.BucketNamespaceAccountRegional
-			}
-			if s.Region != "us-east-1" {
-				in.CreateBucketConfiguration = &types.CreateBucketConfiguration{
-					LocationConstraint: types.BucketLocationConstraint(s.Region),
-				}
-			}
-			_, err := s.API.CreateBucket(ctx, in)
-			return err
-		}})
-	}
-	steps = append(steps,
-		step{"put-public-access-block", func() error {
-			_, err := s.API.PutPublicAccessBlock(ctx, &s3.PutPublicAccessBlockInput{
-				Bucket:                         aws.String(b),
-				PublicAccessBlockConfiguration: wantPAB(),
-			})
-			return err
-		}},
-		step{"put-bucket-encryption", func() error {
-			_, err := s.API.PutBucketEncryption(ctx, &s3.PutBucketEncryptionInput{
-				Bucket: aws.String(b),
-				ServerSideEncryptionConfiguration: &types.ServerSideEncryptionConfiguration{
-					Rules: []types.ServerSideEncryptionRule{{
-						ApplyServerSideEncryptionByDefault: &types.ServerSideEncryptionByDefault{
-							SSEAlgorithm: types.ServerSideEncryptionAes256,
-						},
-					}},
-				},
-			})
-			return err
-		}},
-		step{"put-bucket-policy", func() error {
-			doc, _ := json.Marshal(tlsOnlyPolicy(b))
-			_, err := s.API.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{
-				Bucket: aws.String(b),
-				Policy: aws.String(string(doc)),
-			})
-			return err
-		}},
-		step{"put-bucket-lifecycle-configuration", func() error {
-			_, err := s.API.PutBucketLifecycleConfiguration(ctx, &s3.PutBucketLifecycleConfigurationInput{
-				Bucket:                 aws.String(b),
-				LifecycleConfiguration: wantLifecycle(s.Retention),
-			})
-			return err
-		}},
-	)
-	fmt.Fprintf(s.Out, "bucket: s3://%s  region: %s\n", b, s.Region)
-	for _, st := range steps {
-		if dryRun {
-			fmt.Fprintf(s.Out, "would run: %s\n", st.name)
-			continue
-		}
-		if err := st.call(); err != nil {
-			return 2, fmt.Errorf("%s: %w", st.name, err)
-		}
-		fmt.Fprintf(s.Out, "ok: %s\n", st.name)
-	}
-	if dryRun {
-		return 0, nil
-	}
-	if exists {
-		fmt.Fprintln(s.Out, "the bucket already existed; its settings were re-applied")
-	}
-	return s.verify(ctx)
+// Bucket is the one bucket init creates: in the account regional
+// namespace when its name has that form, with the HTTPS-only policy.
+type Bucket struct {
+	API        S3Admin
+	Name       string
+	Region     string
+	Namespaced bool
 }
 
-func wantPAB() *types.PublicAccessBlockConfiguration {
-	t := true
-	return &types.PublicAccessBlockConfiguration{
-		BlockPublicAcls: &t, IgnorePublicAcls: &t, BlockPublicPolicy: &t, RestrictPublicBuckets: &t,
+// Exists asks HeadBucket; a 404 is false with no error.
+func (b *Bucket) Exists(ctx context.Context) (bool, error) {
+	_, err := b.API.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(b.Name)})
+	switch {
+	case err == nil:
+		return true, nil
+	case store.CredsFailure(err):
+		return false, err
+	case IsNotFound(err):
+		return false, nil
+	case IsDenied(err):
+		return false, fmt.Errorf("HeadBucket on %s was refused: the name is another account's, or the setup profile lacks s3:ListBucket on %s", b.Name, BucketARN(b.Name, b.Region))
+	}
+	return false, fmt.Errorf("HeadBucket on %s: %s", b.Name, SDKLine(err))
+}
+
+// Calls names the calls a setup makes, for the summary and --dry-run.
+func (b *Bucket) Calls() []string {
+	c := "CreateBucket " + b.Name + " in " + b.Region
+	if b.Namespaced {
+		c += ", in the account regional namespace"
+	}
+	return []string{
+		"HeadBucket " + b.Name + ", to see whether it exists",
+		c + ", when it doesn't",
+		"PutBucketPolicy on " + b.Name + ", only when this run created it: deny every request not made over HTTPS",
 	}
 }
 
-func wantLifecycle(retention int) *types.BucketLifecycleConfiguration {
-	days := int32(retention)
-	seven := int32(7)
-	return &types.BucketLifecycleConfiguration{
-		Rules: []types.LifecycleRule{{
-			ID:         aws.String("expire"),
-			Status:     types.ExpirationStatusEnabled,
-			Filter:     &types.LifecycleRuleFilter{Prefix: aws.String("")},
-			Expiration: &types.LifecycleExpiration{Days: &days},
-			AbortIncompleteMultipartUpload: &types.AbortIncompleteMultipartUpload{
-				DaysAfterInitiation: &seven,
-			},
-		}},
+// ErrNoPolicy: CreateBucket succeeded and PutBucketPolicy didn't.
+var ErrNoPolicy = errors.New("the bucket exists without its HTTPS-only policy")
+
+// Create creates the bucket and puts its HTTPS-only policy; a refused
+// policy wraps ErrNoPolicy.
+func (b *Bucket) Create(ctx context.Context) error {
+	in := &s3.CreateBucketInput{Bucket: aws.String(b.Name)}
+	if b.Namespaced {
+		in.BucketNamespace = types.BucketNamespaceAccountRegional
 	}
+	if b.Region != "us-east-1" {
+		in.CreateBucketConfiguration = &types.CreateBucketConfiguration{
+			LocationConstraint: types.BucketLocationConstraint(b.Region),
+		}
+	}
+	if _, err := b.API.CreateBucket(ctx, in); err != nil {
+		return callErr("CreateBucket", "s3:CreateBucket on "+BucketARN(b.Name, b.Region), err)
+	}
+	if err := b.putPolicy(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrNoPolicy, err)
+	}
+	return nil
 }
 
-// verify reads every setting back; setup isn't done until they match.
-func (s *Setup) verify(ctx context.Context) (int, error) {
-	b := aws.String(s.Bucket)
-	bad := 0
-	report := func(name string, ok bool, got any) {
-		status := "ok"
-		if !ok {
-			status = "FAIL"
-			bad++
-		}
-		shown := got
-		if ok {
-			if _, isStr := got.(string); !isStr {
-				shown = "matches"
-			}
-		}
-		fmt.Fprintf(s.Out, "%-5s verify %s: %v\n", status, name, shown)
+// putPolicy puts the HTTPS-only policy on the bucket Create just made.
+func (b *Bucket) putPolicy(ctx context.Context) error {
+	doc, err := json.Marshal(HTTPSOnlyPolicy(b.Name, b.Region))
+	if err != nil {
+		return err
 	}
-
-	pab, err := s.API.GetPublicAccessBlock(ctx, &s3.GetPublicAccessBlockInput{Bucket: b})
-	pabOK := err == nil && pabMatches(pab.PublicAccessBlockConfiguration)
-	report("public access block", pabOK, errOr(err, matchWord(pabOK)))
-
-	enc, err := s.API.GetBucketEncryption(ctx, &s3.GetBucketEncryptionInput{Bucket: b})
-	algo := ""
-	if err == nil && len(enc.ServerSideEncryptionConfiguration.Rules) > 0 {
-		algo = string(enc.ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm)
+	if _, err := b.API.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String(b.Name), Policy: aws.String(string(doc))}); err != nil {
+		return callErr("PutBucketPolicy", "s3:PutBucketPolicy on "+BucketARN(b.Name, b.Region), err)
 	}
-	report("encryption", algo == "AES256", errOr(err, algo))
+	return nil
+}
 
-	lc, err := s.API.GetBucketLifecycleConfiguration(ctx, &s3.GetBucketLifecycleConfigurationInput{Bucket: b})
-	days := 0
+// callErr names the permission a refused call lacked.
+func callErr(call, grant string, err error) error {
+	if store.CredsFailure(err) {
+		return err
+	}
+	if IsDenied(err) {
+		return fmt.Errorf("%s was refused; the setup profile needs %s", call, grant)
+	}
+	return fmt.Errorf("%s: %s", call, SDKLine(err))
+}
+
+// WriteCheckKey is the object a write check puts and deletes; no code
+// lists learn/.
+func WriteCheckKey(host string) string { return "learn/write-check/" + host }
+
+// checkHost refuses a host that would leave learn/write-check/.
+func checkHost(host string) error {
+	if host == "" || strings.ContainsAny(host, `/\`) || strings.Contains(host, "..") {
+		return fmt.Errorf("host %q can't name a write-check key: it is empty or holds /, \\, or ..", host)
+	}
+	return nil
+}
+
+// IsDenied reports a 403 or AccessDenied.
+func IsDenied(err error) bool {
 	if err == nil {
-		for _, r := range lc.Rules {
-			if aws.ToString(r.ID) == "expire" && r.Expiration != nil && r.Expiration.Days != nil {
-				days = int(*r.Expiration.Days)
-			}
-		}
-	}
-	report("lifecycle expiration", days == s.Retention, errOr(err, fmt.Sprint(days)))
-
-	pol, err := s.API.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{Bucket: b})
-	polOK := false
-	if err == nil {
-		var got policy.Policy
-		want := tlsOnlyPolicy(s.Bucket)
-		if json.Unmarshal([]byte(aws.ToString(pol.Policy)), &got) == nil {
-			polOK = want.Equal(&got)
-		}
-	}
-	report("bucket policy (TLS only)", polOK, errOr(err, matchWord(polOK)))
-
-	oc, err := s.API.GetBucketOwnershipControls(ctx, &s3.GetBucketOwnershipControlsInput{Bucket: b})
-	ownership := ""
-	if err == nil && len(oc.OwnershipControls.Rules) > 0 {
-		ownership = string(oc.OwnershipControls.Rules[0].ObjectOwnership)
-	}
-	report("object ownership", ownership == "BucketOwnerEnforced", errOr(err, ownership))
-
-	if bad > 0 {
-		return 1, nil
-	}
-	return 0, nil
-}
-
-func pabMatches(c *types.PublicAccessBlockConfiguration) bool {
-	if c == nil {
 		return false
 	}
-	for _, v := range []*bool{c.BlockPublicAcls, c.IgnorePublicAcls, c.BlockPublicPolicy, c.RestrictPublicBuckets} {
-		if !aws.ToBool(v) {
-			return false
-		}
+	var ae smithy.APIError
+	if errors.As(err, &ae) && (ae.ErrorCode() == "AccessDenied" || ae.ErrorCode() == "Forbidden") {
+		return true
 	}
-	return true
+	msg := err.Error()
+	return strings.Contains(msg, "AccessDenied") || strings.Contains(msg, "StatusCode: 403") || strings.Contains(msg, "Forbidden")
 }
 
-func matchWord(ok bool) string {
-	if ok {
-		return "matches"
+// IsNotFound reports a 404, NotFound, or NoSuchBucket.
+func IsNotFound(err error) bool {
+	if err == nil {
+		return false
 	}
-	return "differs from what setup writes"
+	var nf *types.NotFound
+	var nb *types.NoSuchBucket
+	if errors.As(err, &nf) || errors.As(err, &nb) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "StatusCode: 404") || strings.Contains(msg, "NotFound") || strings.Contains(msg, "NoSuchBucket")
 }
 
-func errOr(err error, ok string) any {
-	if err != nil {
-		return strings.TrimSpace(err.Error())
-	}
-	return ok
+// LastLine is an error's last line.
+func LastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return lines[len(lines)-1]
 }

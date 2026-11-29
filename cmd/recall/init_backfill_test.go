@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,10 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
 	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/prompt"
+	"github.com/micahhausler/recall/internal/store"
 )
 
 // initRunner stands in for the harness CLI during init: the map observes
@@ -149,10 +153,20 @@ func newInitHome(t *testing.T, sessions map[string]string) *initHome {
 		}
 		return strings.Join(out, "\n"), nil
 	}}
+	isolateAWS(t)
 	oldEnv, oldIn, oldTerm, oldRaw, oldSched, oldGH, oldKiro, oldGOOS := initEnv, initStdin, initTerminal, initRaw, initScheduler, initGH, kiroPowerCLI, initGOOS
+	oldCfg, oldAdmin, oldOpen := initAWSConfig, initS3Admin, storeOpen
 	t.Cleanup(func() {
 		initEnv, initStdin, initTerminal, initRaw, initScheduler, initGH, kiroPowerCLI, initGOOS = oldEnv, oldIn, oldTerm, oldRaw, oldSched, oldGH, oldKiro, oldGOOS
+		initAWSConfig, initS3Admin, storeOpen = oldCfg, oldAdmin, oldOpen
 	})
+	initAWSConfig = func(context.Context, string) (aws.Config, error) { return aws.Config{}, errors.New("no AWS in tests") }
+	storeOpen = func(ctx context.Context, s config.StoreSettings) (store.Store, error) {
+		if s.Kind == "s3" {
+			return nil, errors.New("no AWS in tests")
+		}
+		return store.Open(ctx, s)
+	}
 	initTerminal = func() bool { return false }
 	initRaw, initScheduler, initGH, kiroPowerCLI, initGOOS = h.raw.Raw, "cron", "gh", "kiro-cli", "linux"
 	initEnv = func() (*archiveEnv, error) {
@@ -168,6 +182,22 @@ func newInitHome(t *testing.T, sessions map[string]string) *initHome {
 		return env, nil
 	}
 	return h
+}
+
+// isolateAWS clears AWS_* and points the shared config files at an empty
+// temp dir, so nothing reads ~/.aws.
+func isolateAWS(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "AWS_") {
+			t.Setenv(k, "")
+			os.Unsetenv(k)
+		}
+	}
+	dir := t.TempDir()
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 }
 
 // setGH makes the fake gh's auth status pass or fail.

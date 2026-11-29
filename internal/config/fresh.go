@@ -155,6 +155,8 @@ type Answers struct {
 	Detected []string
 	// Reconfigure re-answers keys a file already sets.
 	Reconfigure bool
+	// S3 is the bucket and run profile when Store is "s3".
+	S3 *S3Answer
 
 	// The --advanced answers; a zero value leaves its key alone.
 	// Off are detected harnesses to turn off, and On those to keep on,
@@ -170,6 +172,12 @@ type Answers struct {
 	Models, Efforts map[string]string
 	// Check is learn.check.
 	Check string
+}
+
+// S3Answer is the shared store init set up or joined; the setup profile
+// is never among them.
+type S3Answer struct {
+	Profile, Region, Bucket string
 }
 
 // Steps are the loop's model steps, in the order init asks about them.
@@ -247,10 +255,14 @@ func (f *fresh) harnesses() {
 	}
 }
 
-// store plans the fs store unless a file sets the kind the answers want.
+// store plans the bucket init set up or joined, or the fs store unless a
+// file sets the kind the answers want.
 func (f *fresh) store() {
-	kind, _ := f.c.Get("store.kind")
-	if !f.set("store.kind") || (f.a.Store != "" && kind != f.a.Store) {
+	c, a := f.c, f.a
+	kind, _ := c.Get("store.kind")
+	if a.Store == "s3" && a.S3 != nil {
+		f.s3(kind)
+	} else if !f.set("store.kind") || (a.Store != "" && kind != a.Store) {
 		if f.set("store.path") {
 			f.add(KV{"store.kind", `"fs"`, "keep archives and observations in store.path, a local directory"})
 		} else {
@@ -258,8 +270,34 @@ func (f *fresh) store() {
 				KV{"store.path", `"~/recall-store"`, "the store's directory"})
 		}
 	}
-	if f.set("store.kind") && (f.a.Store == "" || kind == f.a.Store) {
+	if f.set("store.kind") && (a.Store == "" || kind == a.Store) && !(a.Store == "s3" && a.Reconfigure) {
 		f.note("store.kind = %s, as configured", tomlValue(kind))
+	}
+}
+
+// s3 plans the bucket init set up or joined; kind is store.kind before.
+func (f *fresh) s3(kind any) {
+	c, a := f.c, f.a
+	if kind != "s3" || a.Reconfigure {
+		f.add(KV{"store.kind", `"s3"`, "keep archives and observations in the bucket every machine shares"})
+	}
+	// The values init set up or joined with win over a file's, so
+	// the store config names is the one init checked.
+	profileWhy := "reach the bucket with the AWS profile " + a.S3.Profile
+	if a.S3.Profile == "" {
+		profileWhy = "reach the bucket with the default credential chain"
+	}
+	for _, kv := range []KV{
+		{"store.s3.profile", a.S3.Profile, profileWhy},
+		{"store.s3.region", a.S3.Region, "the bucket is in " + a.S3.Region},
+		{"store.s3.bucket", a.S3.Bucket, "the bucket s3://" + a.S3.Bucket},
+	} {
+		if v, ok := c.Get(kv.Key); (ok && v != kv.Value) || (!ok && kv.Value != "") {
+			if ok {
+				kv.Why += ", in place of " + tomlValue(v) + " set before"
+			}
+			f.add(KV{kv.Key, strconv.Quote(kv.Value), kv.Why})
+		}
 	}
 }
 

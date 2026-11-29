@@ -17,6 +17,7 @@ func TestRemovedConstantKeysWarn(t *testing.T) {
 		"learn.window_days":            {"[learn]\nwindow_days = 365\n", "--window 365d"},
 		"archive-chats.lookback":       {"[archive-chats]\nlookback = 8\n", "--lookback"},
 		"store.s3.bucket_prefix":       {"[store.s3]\nbucket_prefix = \"chat-archive\"\n", "full name in store.s3.bucket"},
+		"store.s3.retention_days":      {"[store.s3]\nretention_days = 3650\n", "recall sets no lifecycle rule; delete the key"},
 	} {
 		b := base(t)
 		write(t, b, "host = \"laptop-a\"\n"+tc.toml)
@@ -109,8 +110,8 @@ func TestStatePathsUnderHome(t *testing.T) {
 }
 
 func TestSchemaPatternCount(t *testing.T) {
-	if len(schema) != 52 {
-		t.Errorf("schema has %d patterns, want 52", len(schema))
+	if len(schema) != 51 {
+		t.Errorf("schema has %d patterns, want 51", len(schema))
 	}
 }
 

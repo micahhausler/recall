@@ -2,8 +2,18 @@
 
 The store is a local directory or an S3 bucket that every machine sharing it reads and writes.
 A local store needs no setup beyond the directory.
-An S3 store needs IAM permissions on each key prefix recall uses, and those permissions depend on what the machine does: archive, learn, or reduce.
-For a policy to paste, skip to the reducer example at the end.
+An S3 store is one bucket that `recall init` creates on the first machine, and every other machine joins with `recall init --join s3://<bucket>`.
+It needs two IAM policies: one for the profile that creates the bucket, once, and one for the profile every machine runs with.
+
+## Init asks for the profiles and names the bucket
+
+On "yes, and other machines will join", init asks for a run profile, written as `store.s3.profile`, and a setup profile, used once and never written, from the section headers of `~/.aws/config`.
+It names the bucket `chat-archive-<account id>-<region>-an` unless `store.s3.bucket` names one, makes no AWS call before "Good to go?", and creates the bucket after it.
+A joining machine, through `--join` or "no, join an existing store", asks for its run profile, defaulting to a configured `store.s3.profile`, prints the run policy its agents need, and never takes the claim.
+With no terminal, `--join` uses a configured `store.s3.profile` or the default credential chain, runs automatically, and observes nothing now.
+Once you confirm, a joining machine reads which machines archive to the bucket and which proposes, and stops, writing nothing, when the bucket doesn't answer.
+When a config file loaded after init's drop-in names another profile, region, or bucket than init uses, init names that file, takes no claim, proposes nothing, and writes no review or repo keys.
+Init never prints credentials or tokens.
 
 ## Every machine writes and reads its own prefixes
 
@@ -15,63 +25,85 @@ For a policy to paste, skip to the reducer example at the end.
 | `analysis/reviews/<host>/…` | a host that isn't the reducer, after a forced reduce and apply | the reducer, which deletes each one once it's folded into the ledger | reviews the store ledger doesn't carry yet |
 | `learn/reducer` | `recall init` on an unclaimed store, a reduce on an unclaimed store, and `recall init --claim` | every learning host | the one host that reduces |
 | `ledger/<timestamp>Z` | the reducer, never overwritten | every learning host, newest first | versions of the rule ledger |
+| `learn/write-check/<host>` | `recall init` and `recall config doctor`, which delete it at once | nothing | an empty object that proves the run profile can write |
 
 On an S3 store, a host writes its observations, rule hits, memory notes, and evidence under `analysis/` to `~/.local/state/recall/pending/` first, under the same keys, and `recall sync` uploads the ones the bucket lacks; `analysis/reviews/` goes straight to the bucket.
 `<harness>` is `claude`, `kiro`, or the name of a `[harness.<name>]` table read through a `format`, such as an import's ([import.md](import.md)).
-Each is its own prefix, so a role needs `<name>/*` beside `claude/*`, and `recall archive-chats policy` names every enabled harness.
+Each is its own prefix, so the run policy needs `<name>/*` beside `claude/*`, and the policy `recall init` prints names every agent init turns on, including those `--advanced` keeps or turns on.
+A joining machine prints the run policy its own agents need, and the policy the run profile carries must include each of their prefixes.
 Uploads that never overwrite use `If-None-Match: *`; IAM can't require that header, so the policy can't enforce it.
 
 ## IAM actions follow from the calls recall makes
 
-- `s3:ListBucket` on the bucket, for every prefix a host lists.
+- `s3:ListBucket` on the bucket, for every prefix a host lists, and for `HeadBucket`, which init's setup profile calls to see whether the bucket exists.
 - `s3:PutObject` for every write.
-- `s3:GetObject` for every read, and for every existence check: recall skips work it finds already stored with `HeadObject`, which S3 authorizes as `s3:GetObject`. Without it, the check fails with 403 rather than 404.
-- `s3:DeleteObject` only on `analysis/reviews/*`, and only for the reducer. Nothing else in the store is ever deleted.
+- `s3:GetObject` for every read, and for every existence check: recall skips work it finds already stored with `HeadObject`, which S3 authorizes as `s3:GetObject`.
+- `s3:ListBucket` with no prefix condition for a missing key to answer 404: without it, `HeadObject` and `GetObject` on a missing key answer 403, since `HEAD` carries no prefix for a condition to match.
+- `s3:DeleteObject` only on `analysis/reviews/*`, for the reducer, and on `learn/write-check/*`, for the write check. Nothing else in the store is ever deleted.
+- `s3:CreateBucket` and `s3:PutBucketPolicy`, once, for the setup profile.
 
-## Each role adds to the one before it
+## The setup profile needs three actions on the one bucket
 
-| Role | Needs |
-| --- | --- |
-| Archive | `s3:ListBucket` on `<harness>/*`; `s3:PutObject` on `<harness>/*` |
-| Learn | the archive grants, plus `s3:ListBucket` on `analysis/*` and `ledger/*`; `s3:GetObject` and `s3:PutObject` on `analysis/*`; `s3:GetObject` on `ledger/*` and `learn/reducer`; `s3:GetObject` on `<harness>/*` for `recall observe --archives` |
-| Reduce | the learn grants, plus `s3:PutObject` on `learn/reducer` and `ledger/*`; `s3:DeleteObject` on `analysis/reviews/*` |
-
-A store has one reducer, so only one machine needs the reduce grants.
-Giving every machine the same reducer policy is simpler, at the cost of letting any of them claim the reducer or publish a ledger.
-
-A missing grant on the reduce path fails the run.
-The reduce takes the claim on an unclaimed store and probes the ledger write before its model call, so a reducer without these grants stops before spending anything.
-The probe repeats the newest ledger version's upload, with its own bytes and `If-None-Match`, which writes nothing; on a store with no version yet it has nothing to probe, and the first publish reports a denial instead, after the proposals are saved.
-
-## The printed policies cover setup and archiving only
-
-`recall archive-chats policy setup` prints the one-time policy for creating and configuring the bucket.
-`recall archive-chats policy upload` prints the archive role's policy, with no read or delete.
-`recall archive-chats check` probes only that archive role: a list and a write under `<harness>/<host>/`.
-Neither printed policy covers the learn or reduce grants above; add those by hand.
-
-This is a reducer policy for a bucket named `example-bucket` with one harness, `claude`:
+`recall init` prints policies, with the bucket name filled in, before its summary screen whenever it sets up or joins an s3 store, including a bucket a config file already names.
+"Yes, and other machines will join" prints this policy and the run policy; with `store.s3.endpoint` set it prints only the run policy, since init creates no bucket and sets no policy there.
+A joining machine, through `--join` or "no, join an existing store", prints only the run policy its agents need.
+Init prints neither when it keeps the shared store the config already names, and this page has both.
+The setup profile creates the bucket and puts its policy, once, and recall never writes it to config.
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "ListRecallPrefixes",
+      "Sid": "RecallBucketSetup",
+      "Effect": "Allow",
+      "Action": ["s3:CreateBucket", "s3:PutBucketPolicy", "s3:ListBucket"],
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an"
+    }
+  ]
+}
+```
+
+Every ARN recall prints or sends uses the region's partition: `aws-cn` in a `cn-` region, `aws-us-gov` in a `us-gov-` region, and `aws` elsewhere.
+`CreateBucket` sends no `x-amz-object-ownership` header, so it needs no `s3:PutBucketOwnershipControls`, and no action covers the account regional namespace header ([CreateBucket](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html)).
+The defaults below were confirmed with an administrator profile, so these three actions are enough by AWS's documented permission rules, not by a run that held only them.
+Init reads the account ID without calling STS for it, so the setup policy needs no `sts:GetCallerIdentity`.
+Before the confirmation it reads only the config files and the environment, in the SDK's own order.
+With no profile chosen, environment access keys come first, and only with both a key ID and a secret; then an environment web identity role; then the profile `AWS_PROFILE` or `default` names.
+In a profile, `role_arn` wins, since the SDK assumes that role after resolving the profile's own credentials; then static keys, with their `aws_account_id` or the account the access key ID encodes; then `sso_account_id`.
+After the confirmation, init retrieves each profile's credentials once before its first bucket or store call, which for a `role_arn` profile is `sts:AssumeRole`, for SSO a token call, and for `credential_process` runs the process; `--dry-run` never retrieves them.
+When none of the config's sources names the account, the setup profile's credentials name it.
+A failure to retrieve them stops init with one line, "the AWS profile <name>'s credentials didn't work", so it never reads as a refused call or a missing bucket; `recall config doctor`'s write check does the same for the run profile.
+When the credentials don't carry it either, init stops and asks for `recall config set store.s3.bucket <name>`.
+A bucket name in the namespace form carries its region, which init uses over the profile's.
+A `store.s3.bucket` set before init names the bucket, and the profile, region, and bucket init used replace any set before.
+
+## The run profile needs one policy on every machine
+
+`recall init` prints this policy too, and every machine's `store.s3.profile` uses it: uploads, reads, the write check, and the claim and ledger writes any machine takes on after `recall init --claim`.
+This one is for a bucket with the harnesses `claude` and `kiro`; drop or add a `<harness>/*` entry in the read and write statements for each one enabled.
+Its `s3:ListBucket` has no prefix condition, so a missing key answers 404 rather than 403.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListRecallBucket",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::example-bucket",
-      "Condition": {"StringLike": {"s3:prefix": ["claude/*", "analysis/*", "ledger/*"]}}
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an"
     },
     {
       "Sid": "ReadRecallObjects",
       "Effect": "Allow",
       "Action": "s3:GetObject",
       "Resource": [
-        "arn:aws:s3:::example-bucket/claude/*",
-        "arn:aws:s3:::example-bucket/analysis/*",
-        "arn:aws:s3:::example-bucket/ledger/*",
-        "arn:aws:s3:::example-bucket/learn/reducer"
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer"
       ]
     },
     {
@@ -79,31 +111,58 @@ This is a reducer policy for a bucket named `example-bucket` with one harness, `
       "Effect": "Allow",
       "Action": "s3:PutObject",
       "Resource": [
-        "arn:aws:s3:::example-bucket/claude/*",
-        "arn:aws:s3:::example-bucket/analysis/*"
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/reducer"
       ]
     },
     {
-      "Sid": "ReducerWrites",
-      "Effect": "Allow",
-      "Action": "s3:PutObject",
-      "Resource": [
-        "arn:aws:s3:::example-bucket/ledger/*",
-        "arn:aws:s3:::example-bucket/learn/reducer"
-      ]
-    },
-    {
-      "Sid": "ReducerPrunesFoldedReviews",
+      "Sid": "ProposingMachinePrunesFoldedReviews",
       "Effect": "Allow",
       "Action": "s3:DeleteObject",
-      "Resource": "arn:aws:s3:::example-bucket/analysis/reviews/*"
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/reviews/*"
+    },
+    {
+      "Sid": "InitWriteCheck",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/learn/write-check/*"
     }
   ]
 }
 ```
 
-For a machine that learns but doesn't reduce, drop the last two statements.
-For one that only archives, use `recall archive-chats policy upload`.
+A machine that only archives needs less: `s3:ListBucket` and `s3:PutObject` on `<harness>/*`.
+With only those, `recall config doctor`'s write check and `recall status`'s read of the claim are refused.
+A missing grant on the reduce path fails the run.
+The reduce takes the claim on an unclaimed store and probes the ledger write before its model call, so a reducer without these grants stops before spending anything.
+The probe repeats the newest ledger version's upload, with its own bytes and `If-None-Match`, which writes nothing; on a store with no version yet it has nothing to probe, and the first publish reports a denial instead, after the proposals are saved.
+`recall config doctor` writes and deletes `learn/write-check/<host>` to check the run profile, after asking.
+
+## A new bucket gets S3's defaults, and init adds only the HTTPS-only policy
+
+After the confirmation, init calls `HeadBucket` with the setup profile, and only when no bucket answers does it call `CreateBucket` and `PutBucketPolicy` with a policy that denies every request not made over HTTPS.
+A name in the namespace form, such as the default `chat-archive-<account id>-<region>-an`, is created in the account regional namespace; a configured name outside that form is created in the global namespace.
+A bucket that already exists keeps its own policy: `PutBucketPolicy` replaces a bucket's whole policy, so init prints the HTTPS-only statement for the owner to merge.
+When `CreateBucket` succeeds and `PutBucketPolicy` is refused, init says the bucket exists without its HTTPS-only policy, names the grant, and prints the `aws s3api put-bucket-policy` command that applies it.
+Then init writes and deletes `learn/write-check/<host>` and reads `learn/reducer` with the run profile, and only then writes config and claims the store.
+The rest is S3's default for a new bucket, confirmed on a bucket created the same way:
+
+- **Block Public Access is on,** with all four settings true, and ACLs are off: "Amazon S3 now automatically enables S3 Block Public Access and disables S3 access control lists (ACLs) for all new S3 buckets in all AWS Regions" ([AWS News Blog](https://aws.amazon.com/blogs/aws/amazon-s3-block-public-access-another-layer-of-protection-for-your-accounts-and-buckets/)), for buckets "created using the S3 API, S3 CLI, the AWS SDKs, or AWS CloudFormation templates" ([AWS News Blog](https://aws.amazon.com/blogs/aws/heads-up-amazon-s3-security-changes-are-coming-in-april-of-2023/)).
+- **Object ownership is `BucketOwnerEnforced`:** "By default, `ObjectOwnership` is set to `BucketOwnerEnforced` and ACLs are disabled" ([CreateBucket](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html)).
+- **Every object is encrypted with SSE-S3 (AES256),** with S3 Bucket Keys off and SSE-C uploads blocked: "all new object uploads to Amazon S3 are automatically encrypted at no additional cost" ([S3 User Guide](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-encryption.html)).
+- **The HTTPS-only policy passes Block Public Access,** since its only `"Principal": "*"` is a `Deny`, and the bucket's policy status reads not public; the user guide recommends this `aws:SecureTransport` deny ([S3 User Guide](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html)).
+- **Only the bucket's own account can create a name ending in `-<account id>-<region>-an`** ([bucket naming rules](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucketnamingrules.html)); the namespace is unavailable in Middle East (Bahrain) and Middle East (UAE) ([namespaces](https://docs.aws.amazon.com/AmazonS3/latest/userguide/gpbucketnamespaces.html)), where `recall config set store.s3.bucket <name>` names a bucket outside it.
+
+An S3-compatible store doesn't get AWS's defaults.
+With `store.s3.endpoint` set, init asks for no setup profile, creates no bucket, and sets no policy: blocking public access, encrypting objects, and denying plain HTTP are the owner's to apply on that store.
+
+## Recall keeps every object and sets no lifecycle rule
+
+A lifecycle rule may expire the weekly archives, the `<harness>/` prefixes, and nothing else.
+It must not expire `analysis/`, `ledger/`, or `learn/`: those are the store's state, its observations, rule ledger, and proposing machine's claim.
 
 ## Redaction changes what an archive holds
 

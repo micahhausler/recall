@@ -28,13 +28,10 @@ const doctorUsage = `Usage:
   recall config doctor [--yes] [--dry-run]
 
 Checks each setting against this machine and the store, says what is
-broken and why, and prints the fix. In a terminal it asks before a fix that
-writes config or reinstalls the timer; every other fix is printed for you
-to make. It never edits a context file, never moves the proposing machine,
-and never changes a key recall init asks about.
+broken and why, and prints the fix. It asks before it changes anything,
+and never edits a context file or moves the proposing machine.
 
-  --yes       apply each fix without asking; a key recall has never heard
-              of stays, since a newer recall may use it
+  --yes       apply each fix without asking
   --dry-run   print the findings and fixes; change nothing
 `
 
@@ -126,7 +123,7 @@ func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int
 	r := &doctorRun{w: w, d: d, o: o}
 	c, err := config.Load(d.base)
 	if err != nil {
-		f := finding{problem: "the config doesn't load: " + scrubStatus(err.Error(), d.home), fix: "fix the file and line it names, then run recall config doctor again"}
+		f := finding{problem: "the config doesn't load: " + scrubStatus(errText(err), d.home), fix: "fix the file and line it names, then run recall config doctor again"}
 		var enc *config.RemovedEncryptError
 		if errors.As(err, &enc) {
 			f.problem = fmt.Sprintf("%s: %q asks for client-side encryption, which recall removed, so nothing loads or uploads", t(enc.Origin.String()), enc.Key)
@@ -144,20 +141,24 @@ func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int
 		c, err = config.Load(d.base)
 	}
 	if err != nil {
-		f := finding{problem: "the config doesn't load after a removal: " + scrubStatus(err.Error(), d.home), fix: "fix the file and line it names"}
+		f := finding{problem: "the config doesn't load after a removal: " + scrubStatus(errText(err), d.home), fix: "fix the file and line it names"}
 		return r.report([]finding{f})
 	}
 	settings, err := c.Settings(d.home, d.hostname)
 	if err != nil {
-		f := finding{problem: "a setting is wrong: " + scrubStatus(err.Error(), d.home), fix: "fix the file and line it names, then run recall config doctor again"}
+		f := finding{problem: "a setting is wrong: " + scrubStatus(errText(err), d.home), fix: "fix the file and line it names, then run recall config doctor again"}
 		return r.report([]finding{f})
 	}
 	env, err := d.newEnv(settings)
 	if err != nil {
-		f := finding{problem: "an agent doesn't open: " + scrubStatus(err.Error(), d.home), fix: "fix its harness.* settings, then run recall config doctor again"}
+		f := finding{problem: "an agent doesn't open: " + scrubStatus(errText(err), d.home), fix: "fix its harness.* settings, then run recall config doctor again"}
 		return r.report([]finding{f})
 	}
 	var fs []finding
+	fs = append(fs, r.writeCheck(ctx, env)...)
+	if r.stop != nil {
+		return r.stopped()
+	}
 	fs = append(fs, doctorTimer(env, d)...)
 	fs = append(fs, doctorHostAndStore(ctx, c, env, d)...)
 	fs = append(fs, doctorWaiting(env, d)...)
@@ -240,7 +241,7 @@ func (r *doctorRun) tryFix(f finding) bool {
 		}
 	}
 	if err := f.apply(); err != nil {
-		fmt.Fprintf(r.w, "  failed: %s\n", scrubStatus(err.Error(), r.d.home))
+		fmt.Fprintf(r.w, "  failed: %s\n", scrubStatus(errText(err), r.d.home))
 		return false
 	}
 	fmt.Fprintln(r.w, "  fixed")
@@ -371,6 +372,60 @@ const crontabFix = "recall changes the crontab only once `crontab -l` succeeds: 
 func crontabUnreadable(err error) bool {
 	var ce *recur.CrontabError
 	return errors.As(err, &ce)
+}
+
+// writeCheck puts and deletes the test object in an s3 store with the run
+// profile, after asking; --yes runs it and --dry-run doesn't.
+func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
+	s := env.settings
+	if s.Store.Kind != "s3" {
+		return nil
+	}
+	key := archive.WriteCheckKey(s.Host)
+	where := "s3://" + s.Store.S3.Bucket + "/" + key
+	switch {
+	case r.o.dryRun:
+		fmt.Fprintf(r.w, "- bucket write: not checked; --dry-run writes nothing, and the check writes and deletes %s\n", where)
+		return nil
+	case !r.o.yes && r.d.ask == nil:
+		fmt.Fprintf(r.w, "- bucket write: not checked; in a terminal, or with --yes, doctor writes and deletes %s\n", where)
+		return nil
+	case !r.o.yes:
+		yes, err := r.d.ask.Confirm(fmt.Sprintf("Write and delete %s to check the run profile can write?", where), true)
+		if err != nil {
+			r.stop = err
+			fmt.Fprintln(r.w)
+			return nil
+		}
+		if !yes {
+			return nil
+		}
+	}
+	st, err := r.d.openStore(ctx, env)
+	if err == nil && st != nil {
+		if err = store.CheckStoreCreds(ctx, st); err == nil {
+			err = archive.WriteCheck(ctx, st, s.Store.S3.Bucket, s.Store.S3.Region, s.Host)
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	if store.CredsFailure(err) {
+		return []finding{{
+			problem: "bucket write: " + err.Error(),
+			detail:  []string{"archives and observations wait on this machine until the run profile's credentials work"},
+			fix:     "fix the run profile's credentials, then run recall config doctor again",
+		}}
+	}
+	msg := firstLine(err)
+	if !archive.IsDenied(err) && !strings.Contains(msg, " was refused; ") {
+		msg = scrubStatus(msg, r.d.home)
+	}
+	return []finding{{
+		problem: "bucket write: " + msg,
+		detail:  []string{"archives and observations wait on this machine until the run profile can write"},
+		fix:     "grant it to the run profile (docs/store.md has the run policy), then run recall config doctor again",
+	}}
 }
 
 // doctorTimer compares the declared recur jobs with the scheduler.

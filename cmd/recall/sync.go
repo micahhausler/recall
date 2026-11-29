@@ -159,7 +159,7 @@ func claimSkip(env *archiveEnv, claim string, err error, what string) string {
 	return ""
 }
 
-func firstLine(err error) string { return strings.SplitN(err.Error(), "\n", 2)[0] }
+func firstLine(err error) string { return strings.SplitN(errText(err), "\n", 2)[0] }
 
 func (s *syncRun) imports(ctx context.Context, claim string, claimErr error,
 	newSource func(name string, imp *config.ImportSettings) imports.Source) {
@@ -287,7 +287,7 @@ func uploadObservations(ctx context.Context, env *archiveEnv) (int, error) {
 // the claim.
 func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, force bool) (result, detail string) {
 	say := func(result, detail string) (string, string) {
-		fmt.Printf("propose: %s; %s\n", result, detail)
+		fmt.Printf("propose: %s; %s\n", result, scrubOut(detail))
 		return result, detail
 	}
 	claim, err := storeClaim(ctx, env)

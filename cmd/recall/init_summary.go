@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/micahhausler/recall"
+	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness/kiro"
 	"github.com/micahhausler/recall/internal/learn"
@@ -66,6 +67,13 @@ type initSummary struct {
 	contextChars int
 	stateExists  bool
 	ledgerExists bool
+	// awsCalls are the AWS calls after the confirmation, in order; s3Weekly
+	// is this machine's compressed archive bytes a week.
+	awsCalls []string
+	s3Weekly float64
+	// s3: init sets up or joins a bucket; join: it joins one; mayCreate:
+	// it names the bucket itself and may create it.
+	s3, join, mayCreate bool
 }
 
 // initContext is one context file and the checkout it is in; root is ""
@@ -398,6 +406,8 @@ func (v *summaryView) turnsOn() {
 	case foreign:
 		fmt.Fprintf(w, "  - %s is this store's proposing machine; this machine observes and archives only; "+
 			"if %s is gone, `recall init --claim` moves the claim here\n", sum.claim, sum.claim)
+	case sum.join:
+		fmt.Fprintln(w, "  - this machine archives and observes only; init reads which machines archive to the store and which proposes once you confirm")
 	case sum.newClaim && sum.storeLater:
 		fmt.Fprintf(w, "  - this machine becomes the store's proposing machine unless another machine claimed it first; "+
 			"init reads the claim from %s once you confirm\n", claimKey)
@@ -517,6 +527,11 @@ func (v *summaryView) cost() {
 		fmt.Fprintf(w, "  - counted from this machine's copies of the observations; init reads the ones in %s once you confirm, "+
 			"and observes nothing the store already holds\n", storeName)
 	}
+	if sum.s3 {
+		fmt.Fprintf(w, "  - S3 storage: about %s of archives a week from this machine, about $%.2f a month after a year at S3 Standard\n",
+			archive.Human(sum.s3Weekly), archive.YearCost(sum.s3Weekly, archive.S3PricePerGB))
+		fmt.Fprintln(w, "  - S3 keeps every object: recall sets no lifecycle rule, and docs/store.md names the prefixes one may expire")
+	}
 }
 
 // contextFiles prints where each context file lives.
@@ -549,6 +564,8 @@ func (v *summaryView) writes() {
 		fmt.Fprintf(w, "  - %s: the store's directory\n", storeName)
 	}
 	switch {
+	case sum.join:
+		fmt.Fprintln(w, "  - this machine archives and observes only; init reads which machines archive to the store and which proposes once you confirm")
 	case sum.newClaim && sum.storeLater:
 		fmt.Fprintf(w, "  - %s: names this machine as the store's proposing machine, unless another machine claimed it first\n", claimKey)
 	case sum.newClaim:
@@ -654,6 +671,16 @@ func (v *summaryView) undo() {
 	}
 	if sum.kiroSkills != "" {
 		fmt.Fprintf(w, "  - %s powers uninstall recall\n", kiroPowerCLI)
+	}
+	if sum.mayCreate {
+		b := s.Store.S3.Bucket
+		fmt.Fprintf(w, "  - if init creates s3://%s, it stays until you delete it: aws s3api delete-bucket --bucket %s --region %s, once it is empty\n", b, b, s.Store.S3.Region)
+	}
+	if len(sum.awsCalls) > 0 {
+		fmt.Fprintln(w, "\nAWS calls, after you confirm:")
+		for i, c := range sum.awsCalls {
+			fmt.Fprintf(w, "  %d. %s\n", i+1, c)
+		}
 	}
 }
 

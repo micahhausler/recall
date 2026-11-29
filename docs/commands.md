@@ -13,6 +13,7 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 | `recall init [--dry-run]` | people | set this machine up: a few questions, one summary, one confirmation |
 | `recall init --reconfigure` | people | ask every question again |
 | `recall init --claim` | people | make this machine the proposing machine |
+| `recall init --join s3://BUCKET` | people | join the store another machine set up |
 | `recall sync [--force]` | people | run each step that's due: imports, archive, observe, propose on the proposing machine |
 | `recall report [--since 30d\|all]` | people | say what recall noticed; no model call |
 | `recall status` | people | what is on, the timer and its last run, the proposing machine, pending proposals |
@@ -30,7 +31,7 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 | `recall hook ...` | the timer, skills, hooks, and scripts | what the plugin's session hooks run |
 | `recall extension NAME` | the timer, skills, hooks, and scripts | print the owner's extension files for a skill |
 | `recall learn ...` | the timer, skills, hooks, and scripts | the learning loop's steps under their earlier names |
-| `recall archive-chats ...` | the timer, skills, hooks, and scripts | the archive and bucket setup under their earlier names |
+| `recall archive-chats ...` | the timer, skills, hooks, and scripts | the archive verbs under their earlier names |
 
 ## Earlier spellings keep working
 
@@ -44,7 +45,8 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 | `recall archive-chats build` | `recall archive build` |
 
 The earlier spelling takes the same flags and runs the same step.
-The other `learn` and `archive-chats` verbs keep their one spelling.
+The other `learn` verbs keep their one spelling.
+`recall archive-chats setup`, `policy`, `estimate`, `check`, and `info` print what replaced each and run nothing: `recall init` sets the bucket up, prints its policies, and shows the cost, `recall status` shows the store's settings, the account its config names, and this machine's uploads, and `recall config doctor` checks the run profile can write.
 A recur job whose command runs a step under either spelling keeps the session hook from running that step too.
 
 ## Usage
@@ -56,32 +58,18 @@ The text below is each command's `recall <command> -h`.
 ```text
 Usage:
   recall init [--dry-run] [--reconfigure] [--advanced] [--claim]
+  recall init --join s3://BUCKET [--dry-run]
 
-Sets this machine up in a terminal. Init asks a few questions, and Enter
-takes each default: whether this machine writes proposals, how to review
-them, which repos may get them, whether to run automatically, and how much
-past history to observe now. On the proposing machine it then asks whether
-to propose now or at the next sync.
+Sets this machine up in a terminal: it asks a few questions, shows one
+screen of what it will do, and changes nothing until you confirm. It can
+set up a shared S3 store or join one. Safe to run again.
 
-Before it writes anything, init prints one screen: what turns on, what
-leaves the machine, redaction, the cost now and per week, the files it
-writes, and how to undo it, then asks "Good to go?" and changes nothing on
-a no. It never changes a key a config file already sets, and skips the
-question that key answers. On macOS it pins host to the short hostname
-when no file sets it, since that hostname drifts. A store that isn't a
-local directory is read only after "Good to go?", so the counts before it
-come from this machine's copies and --dry-run never reaches the store.
-With the kiro harness on, it installs the keep skill into Kiro CLI as a
-power, replacing any installed recall power. Safe to run again.
-
-  --dry-run      print the screen and change nothing; with no terminal it
-                 shows the defaults
-  --reconfigure  ask every question again, and write the answers to the
-                 config.d/90-set.local.toml drop-in only
-  --advanced     also ask about what nearly everyone leaves at its default
-  --claim        make this machine the store's proposing machine, after
-                 naming the machine that is and asking; takes neither
-                 --advanced nor --reconfigure
+  --dry-run      show the screen and change nothing
+  --reconfigure  ask every question again
+  --advanced     also ask what nearly everyone leaves at its default
+  --claim        make this machine the store's proposing machine
+  --join s3://BUCKET
+                 join the shared store another machine set up
 ```
 
 ### recall sync
@@ -114,8 +102,10 @@ Usage:
 
 ```text
 Usage:
-  recall status    what is on, the timer and its last run, the proposing machine,
-                   and pending proposals; changes nothing and calls no model
+  recall status    what is on, the store and its settings, this machine's
+                   uploads, the timer and its last run, the proposing
+                   machine, and pending proposals; changes nothing and calls
+                   no model. A shared store is read with the run profile.
 ```
 
 ### recall proposals
@@ -346,9 +336,8 @@ every change waits for your review.
 Usage:
   recall archive-chats run [--lookback N] [--dry-run [--offline]]  upload missing weeks
   recall archive-chats build WEEK OUT    write one week's tarball locally (WEEK like 2026-W45)
-  recall archive-chats info              resolved settings and this host's uploads
-  recall archive-chats check [--setup]   region, credentials, bucket, and permissions
-  recall archive-chats policy setup|upload   print the IAM policy each step needs
-  recall archive-chats estimate          local transcript size, compressed size, and S3 cost
-  recall archive-chats setup [--dry-run] create and configure the bucket, then verify it
+
+`recall archive-chats run` and `build` are the old names for `recall archive`
+and `recall archive build`. `recall init` sets up the bucket, `recall status`
+shows the store, and `recall config doctor` checks it.
 ```

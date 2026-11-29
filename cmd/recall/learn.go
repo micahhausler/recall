@@ -478,7 +478,7 @@ func observeLedger(ctx context.Context, env *archiveEnv, st store.Store, pending
 	if err == nil || pending == nil {
 		return ledger, err
 	}
-	fmt.Fprintf(os.Stderr, "recall: warning: couldn't read the rule ledger from the store (%v); using this machine's copy\n", err)
+	fmt.Fprintf(os.Stderr, "recall: warning: couldn't read the rule ledger from the store (%s); using this machine's copy\n", scrubOut(err.Error()))
 	return learn.LoadLedger(config.LedgerPath(env.home))
 }
 

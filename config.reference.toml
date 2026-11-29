@@ -97,8 +97,6 @@
 # learn.bin = "~/bin"
 # Endpoint for an S3-compatible store.
 # store.s3.endpoint = ""
-# Days after upload an archive object expires.
-# store.s3.retention_days = 3650
 # How long one run of review.credentials.command may take.
 # review.credentials.timeout = "30s"
 # Read a harness recall doesn't know by name in a known harness's format.
