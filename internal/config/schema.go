@@ -21,7 +21,6 @@ var schema = []string{
 	"store.s3.region",
 	"store.s3.bucket",
 	"store.s3.endpoint",
-	"store.s3.retention_days",
 	"archive-chats.redact",
 	"harness.*.source",
 	"harness.*.enabled",
@@ -109,6 +108,7 @@ var removedKeys = []removedKey{
 	{pattern: "learn.require_owner_evidence", text: "the owner-evidence check is always on; delete the key"},
 	{pattern: "learn.window_days", text: "pass recall propose --window, like --window 365d or --window all; delete the key"},
 	{pattern: "archive-chats.lookback", text: "each archive run checks 4 weeks; pass recall archive --lookback N for more, and delete the key"},
+	{pattern: "store.s3.retention_days", text: "recall sets no lifecycle rule; delete the key"},
 	{pattern: "store.s3.bucket_prefix", text: "set the full name in store.s3.bucket, like recall config set store.s3.bucket chat-archive-<account id>-<region>-an, and delete the key"},
 }
 
@@ -441,11 +441,10 @@ type StoreSettings struct {
 }
 
 type S3Settings struct {
-	Profile       string
-	Region        string
-	Bucket        string
-	Endpoint      string
-	RetentionDays int
+	Profile  string
+	Region   string
+	Bucket   string
+	Endpoint string
 }
 
 type ArchiveSettings struct {
@@ -497,7 +496,6 @@ func (c *Config) Settings(home, hostname string) (*Settings, error) {
 		Store: StoreSettings{
 			Kind: "fs",
 			Path: filepath.Join(home, "recall-store"),
-			S3:   S3Settings{RetentionDays: 3650},
 		},
 		Archive:   ArchiveSettings{Redact: true},
 		Harnesses: map[string]HarnessSettings{},
@@ -550,7 +548,6 @@ func (c *Config) Settings(home, hostname string) (*Settings, error) {
 		o, _ := c.Origin("store.kind")
 		err = fmt.Errorf("%s: store.kind is \"s3\" and store.s3.bucket is unset; name the bucket with recall config set store.s3.bucket <name>", o)
 	}
-	num("store.s3.retention_days", &s.Store.S3.RetentionDays)
 	c.boolKey("archive-chats.redact", &s.Archive.Redact, &err)
 	str("recur.cron_tz", &s.Recur.CronTZ)
 	if v, ok := c.Get("lint.ignore"); ok && err == nil {

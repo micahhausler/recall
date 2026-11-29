@@ -26,32 +26,18 @@ import (
 
 const initUsage = `Usage:
   recall init [--dry-run] [--reconfigure] [--advanced] [--claim]
+  recall init --join s3://BUCKET [--dry-run]
 
-Sets this machine up in a terminal. Init asks a few questions, and Enter
-takes each default: whether this machine writes proposals, how to review
-them, which repos may get them, whether to run automatically, and how much
-past history to observe now. On the proposing machine it then asks whether
-to propose now or at the next sync.
+Sets this machine up in a terminal: it asks a few questions, shows one
+screen of what it will do, and changes nothing until you confirm. It can
+set up a shared S3 store or join one. Safe to run again.
 
-Before it writes anything, init prints one screen: what turns on, what
-leaves the machine, redaction, the cost now and per week, the files it
-writes, and how to undo it, then asks "Good to go?" and changes nothing on
-a no. It never changes a key a config file already sets, and skips the
-question that key answers. On macOS it pins host to the short hostname
-when no file sets it, since that hostname drifts. A store that isn't a
-local directory is read only after "Good to go?", so the counts before it
-come from this machine's copies and --dry-run never reaches the store.
-With the kiro harness on, it installs the keep skill into Kiro CLI as a
-power, replacing any installed recall power. Safe to run again.
-
-  --dry-run      print the screen and change nothing; with no terminal it
-                 shows the defaults
-  --reconfigure  ask every question again, and write the answers to the
-                 config.d/90-set.local.toml drop-in only
-  --advanced     also ask about what nearly everyone leaves at its default
-  --claim        make this machine the store's proposing machine, after
-                 naming the machine that is and asking; takes neither
-                 --advanced nor --reconfigure
+  --dry-run      show the screen and change nothing
+  --reconfigure  ask every question again
+  --advanced     also ask what nearly everyone leaves at its default
+  --claim        make this machine the store's proposing machine
+  --join s3://BUCKET
+                 join the shared store another machine set up
 `
 
 // The answers to question 1.
@@ -69,8 +55,10 @@ type initChoice struct {
 	// window is the backfill window, "" for none.
 	window     string
 	proposeNow bool
-	// stop: an answer init can't carry out yet.
+	// stop: an answer init can't carry out.
 	stop bool
+	// s3 is the shared store question 1 set up or joined; nil otherwise.
+	s3 *s3Setup
 }
 
 func cmdInit(args []string) int {
@@ -86,6 +74,8 @@ func cmdInit(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	failHome = r.env.home
+	defer func() { failHome = "" }()
 	if f.claim {
 		return initClaim(r.ctx, r.env, ask, f.dryRun, r.base, r.pinHost)
 	}
@@ -102,6 +92,9 @@ func cmdInit(args []string) int {
 	if code, done := r.confirm(); done {
 		return code
 	}
+	if code, done := r.s3Confirmed(); done {
+		return code
+	}
 	if err := r.writeConfig(); err != nil {
 		return fail(err)
 	}
@@ -109,7 +102,11 @@ func cmdInit(args []string) int {
 }
 
 // initFlags are init's flags.
-type initFlags struct{ dryRun, reconfigure, claim, advanced bool }
+type initFlags struct {
+	dryRun, reconfigure, claim, advanced bool
+	// joinBucket is --join's bucket.
+	joinBucket string
+}
 
 // parseInitFlags parses init's flags; when ok is false init exits with code.
 func parseInitFlags(args []string) (f initFlags, code int, ok bool) {
@@ -118,6 +115,7 @@ func parseInitFlags(args []string) (f initFlags, code int, ok bool) {
 	fs.BoolVar(&f.reconfigure, "reconfigure", false, "ask every question again")
 	fs.BoolVar(&f.claim, "claim", false, "make this machine the store's proposing machine")
 	fs.BoolVar(&f.advanced, "advanced", false, "ask the questions with a default right for nearly everyone")
+	join := fs.String("join", "", "join the shared store at s3://<bucket>")
 	fs.Usage = func() { fmt.Fprint(os.Stderr, initUsage) }
 	if err := fs.Parse(args); err != nil {
 		return f, 2, false
@@ -131,6 +129,19 @@ func parseInitFlags(args []string) (f initFlags, code int, ok bool) {
 		fmt.Fprintln(os.Stderr, "recall: init --claim asks only about the claim; run it without --advanced and --reconfigure")
 		fs.Usage()
 		return f, 2, false
+	}
+	if *join != "" {
+		b, ok := strings.CutPrefix(*join, "s3://")
+		b = strings.TrimSuffix(b, "/")
+		if !ok || b == "" || strings.Contains(b, "/") {
+			fmt.Fprintf(os.Stderr, "recall: --join takes s3://<bucket>, not %q\n", *join)
+			return f, 2, false
+		}
+		if f.claim {
+			fmt.Fprintln(os.Stderr, "recall: --join never takes the claim; join, then run recall init --claim")
+			return f, 2, false
+		}
+		f.joinBucket = b
 	}
 	return f, 0, true
 }
@@ -146,7 +157,7 @@ func initPrompter(f initFlags) (ask *prompt.Prompter, code int, ok bool) {
 		fmt.Fprintln(os.Stderr, "recall: run `recall init --claim` in a terminal; it asks before it moves the claim")
 		return nil, 1, false
 	}
-	if !f.claim && !interactive && !f.dryRun {
+	if !f.claim && !interactive && !f.dryRun && f.joinBucket == "" {
 		fmt.Fprintln(os.Stderr, "recall: run `recall init` in a terminal; it asks a few questions and changes nothing until you confirm "+
 			"(`recall init --dry-run` prints what it would do)")
 		return nil, 1, false
@@ -171,6 +182,8 @@ type initRun struct {
 	sv         sessionSurvey
 	ch         initChoice
 	plan       []config.KV
+	// after is the settings with the plan applied.
+	after *config.Settings
 	// installTimer: the scheduler lacks a declared job or is out of date.
 	installTimer bool
 	// schedErr: the scheduler couldn't be read, so init installs nothing.
@@ -218,9 +231,13 @@ func (r *initRun) readClaim() {
 func (r *initRun) askAll() (code int, done bool) {
 	r.sv = surveySessions(r.ctx, r.env)
 	ch, err := askInit(r.ctx, r.ask, r.c, r.env, initFacts{existing: r.existing, reconfigure: r.flags.reconfigure,
-		claim: r.storeClaim, claimErr: r.claimErr, survey: r.sv})
+		claim: r.storeClaim, claimErr: r.claimErr, survey: r.sv,
+		dryRun: r.flags.dryRun, joinBucket: r.flags.joinBucket})
 	if err != nil {
 		return initAborted(err), true
+	}
+	if ch.s3 != nil {
+		r.storeClaim, r.claimErr = ch.s3.claim, nil
 	}
 	if ch.stop {
 		return 1, true
@@ -249,21 +266,38 @@ func (r *initRun) askAll() (code int, done bool) {
 
 // summarize plans the config and prints the summary screen.
 func (r *initRun) summarize() error {
+	var later []string
+	if r.ch.s3 != nil && !r.ch.s3.join {
+		if later = s3LaterFiles(r.c, r.ch.s3, r.env.home); len(later) > 0 {
+			r.ch.proposes, r.ch.proposeNow, r.ch.answers.Proposes = false, false, false
+		}
+	}
 	plan, notes := config.Fresh(r.c, r.ch.answers, os.Getenv("PATH"))
+	notes = append(notes, later...)
 	if r.pinHost {
 		plan = append([]config.KV{r.pin}, plan...)
 	}
-	if r.claimErr != nil {
+	if r.claimErr != nil && r.ch.s3 == nil {
 		notes = append(notes, fmt.Sprintf("this machine proposes nothing: couldn't read which machine proposes for the store (%v)", firstLine(r.claimErr)))
 	}
 	after, err := r.c.With(plan).Settings(r.env.home, r.env.settings.Host)
 	if err != nil {
 		return err
 	}
-	r.plan = plan
+	r.plan, r.after = plan, after
+	if r.ch.s3 != nil {
+		if err := r.ch.s3.printPolicies(after); err != nil {
+			return err
+		}
+	}
 	notePrices(plan, after.Learn.Runner)
 	sum := gatherInitSummary(r.ctx, r.env, after, plan, notes, r.base, r.storeClaim, r.ch, r.sv)
-	sum.storeLater = storeLater(r.env)
+	sum.storeLater = storeLater(r.env) || (r.ch.s3 != nil && !r.ch.s3.join)
+	if r.ch.s3 != nil {
+		sum.s3, sum.join, sum.awsCalls = true, r.ch.s3.join, r.ch.s3.calls(after.Host, r.ch.proposes, r.ch.proposes && r.ch.proposeNow && r.ch.window != "")
+		sum.s3Weekly = s3Weekly(r.env)
+		sum.mayCreate = !r.ch.s3.join && r.ch.s3.admin != nil
+	}
 	_, sum.runnerSet = r.c.Get("learn.runner")
 	r.installTimer = sum.schedStale && sum.schedErr == nil
 	r.schedErr = sum.schedErr
@@ -271,9 +305,13 @@ func (r *initRun) summarize() error {
 	return nil
 }
 
-// confirm asks "Good to go?"; when done is true init exits with code.
+// confirm asks "Good to go?", unless no terminal asks; when done is true
+// init exits with code.
 func (r *initRun) confirm() (code int, done bool) {
 	fmt.Println()
+	if r.ask == nil {
+		return 0, false
+	}
 	ok, err := r.ask.Confirm("Good to go?", true)
 	if err != nil {
 		return initAborted(err), true
@@ -283,6 +321,37 @@ func (r *initRun) confirm() (code int, done bool) {
 		return 0, true
 	}
 	fmt.Println()
+	return 0, false
+}
+
+// s3Confirmed reads a joined bucket, or sets up a new one and plans again;
+// when done is true init exits with code.
+func (r *initRun) s3Confirmed() (code int, done bool) {
+	p := r.ch.s3
+	switch {
+	case p == nil:
+		return 0, false
+	case p.join:
+		if err := p.readStore(r.ctx); err != nil {
+			fmt.Printf("init: %s; nothing changed.\n", errText(err))
+			return 1, true
+		}
+		return 0, false
+	}
+	if err := p.setUp(r.ctx, r.after.Host); err != nil {
+		return initSetupFailed(r.ctx, r.env, r.after, r.ch, err), true
+	}
+	// The bucket may have resolved, and another machine may hold the claim.
+	r.ch.answers.S3 = p.answer()
+	if holder := p.claim; holder != "" && holder != r.after.Host {
+		r.ch.proposes, r.ch.answers.Proposes = false, false
+		fmt.Printf("claim: %s is this store's proposing machine, so this machine archives and observes only, and init writes no review or repo keys; "+
+			"if %s is gone, `recall init --claim` moves the claim here\n", holder, holder)
+	}
+	r.plan, _ = config.Fresh(r.c, r.ch.answers, os.Getenv("PATH"))
+	if r.pinHost {
+		r.plan = append([]config.KV{r.pin}, r.plan...)
+	}
 	return 0, false
 }
 
@@ -308,6 +377,12 @@ func (r *initRun) setUp() int {
 		return fail(err)
 	}
 	r.env = env
+	if r.ch.s3 != nil {
+		if msg := s3Overridden(r.base, env.settings.Store.S3, r.ch.s3, env.home); msg != "" {
+			fmt.Println(msg)
+			r.ch.proposes, r.ch.proposeNow = false, false
+		}
+	}
 	if err := r.openStore(); err != nil {
 		return fail(err)
 	}
@@ -335,8 +410,13 @@ func (r *initRun) setUp() int {
 // openStore creates an fs store and says where the store is.
 func (r *initRun) openStore() error {
 	s := r.env.settings
-	if s.Store.Kind != "fs" {
-		fmt.Printf("store: %s, as configured; the archive-chats skill sets a bucket up\n", s.Store.Kind)
+	switch s.Store.Kind {
+	case "fs":
+	case "s3":
+		fmt.Printf("store: s3://%s\n", s.Store.S3.Bucket)
+		return nil
+	default:
+		fmt.Printf("store: %s, as configured\n", s.Store.Kind)
 		return nil
 	}
 	if _, _, err := openStore(r.ctx, r.env); err != nil {
@@ -354,9 +434,9 @@ func (r *initRun) recordClaim() {
 	}
 	host := r.env.settings.Host
 	if st, _, err := openStore(r.ctx, r.env); err != nil {
-		fmt.Printf("warning: couldn't record this host as the store's proposing machine: %v\n", err)
+		fmt.Printf("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
 	} else if err := claimReducer(r.ctx, st, host); err != nil {
-		fmt.Printf("warning: couldn't record this host as the store's proposing machine: %v\n", err)
+		fmt.Printf("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
 	} else if holder, err := storeReducer(r.ctx, st); err == nil && holder != host {
 		fmt.Printf("claim: %s claimed this store first, so %s is its proposing machine and this machine won't propose; "+
 			"if %s is gone, `recall init --claim` moves the claim here\n", holder, holder, holder)
@@ -416,7 +496,22 @@ func printInitNext(s *config.Settings, ch initChoice, claude, observed, timerOK,
 	if !observed {
 		step("See what a first pass over your sessions would cost, then run it:")
 		fmt.Printf("       recall observe --since %dd --dry-run\n", mapWindowDays)
-		fmt.Printf("       recall observe --since %dd && recall propose\n", mapWindowDays)
+		if ch.proposes {
+			fmt.Printf("       recall observe --since %dd && recall propose\n", mapWindowDays)
+		} else {
+			fmt.Printf("       recall observe --since %dd\n", mapWindowDays)
+		}
+	}
+	if ch.s3 != nil && !ch.s3.join {
+		if p := s.Store.S3.Profile; p != "" {
+			step("On each other machine, run this and choose the run profile " + p + " when init asks:")
+		} else {
+			step("On each other machine, with the default credential chain's credentials there:")
+		}
+		fmt.Printf("       recall init --join s3://%s\n", s.Store.S3.Bucket)
+	}
+	if ch.s3 != nil && ch.s3.join {
+		step("`recall config doctor` checks the run profile can write to the bucket.")
 	}
 	if ch.proposes {
 		step("Review what it proposes: learn.review is %q (recall proposals).", s.Learn.Review)
@@ -445,6 +540,9 @@ type initFacts struct {
 	claim                 string
 	claimErr              error
 	survey                sessionSurvey
+	dryRun                bool
+	// joinBucket is --join's bucket.
+	joinBucket string
 }
 
 // askInit asks the questions whose keys no file sets, or all of them with
@@ -460,7 +558,15 @@ func askInit(ctx context.Context, ask *prompt.Prompter, c *config.Config, env *a
 	if err := q.askStore(); err != nil || q.ch.stop {
 		return q.ch, err
 	}
-	q.ch.proposes = f.claimErr == nil && (f.claim == "" || f.claim == env.settings.Host)
+	switch {
+	case q.ch.s3 != nil && q.ch.s3.join:
+		// A joining machine never proposes.
+		q.ch.proposes = false
+	case q.ch.s3 != nil:
+		q.ch.proposes = true
+	default:
+		q.ch.proposes = f.claimErr == nil && (f.claim == "" || f.claim == env.settings.Host)
+	}
 	q.ch.answers.Proposes = q.ch.proposes
 	for _, step := range []func() error{q.askReview, q.askRepos, q.askTimer} {
 		if err := step(); err != nil {
@@ -495,6 +601,9 @@ func (q *initQuestions) choose(question, help string, opts []prompt.Option, def 
 
 // askStore asks whether this machine writes proposals.
 func (q *initQuestions) askStore() error {
+	if q.f.joinBucket != "" {
+		return q.s3Answer(askJoin(q.ctx, q.ask, q.c, q.env, q.f.joinBucket))
+	}
 	if !q.unset("store.kind") {
 		return nil
 	}
@@ -517,11 +626,28 @@ func (q *initQuestions) askStore() error {
 		q.ch.answers.Store = "fs"
 	case shared && i == def:
 		// keep the configured store
+	case i == answerFirst:
+		return q.s3Answer(askS3First(q.ctx, q.ask, q.c, q.env))
 	default:
-		fmt.Println("\ninit: init can't set up a shared S3 store yet; nothing changed.")
-		fmt.Println("Answer \"yes, it's my only machine\" for a local store.")
-		q.ch.stop = true
+		return q.s3Answer(askJoin(q.ctx, q.ask, q.c, q.env, ""))
 	}
+	return nil
+}
+
+// s3Answer records the shared store question 1 set up or joined; an
+// errStop stops init.
+func (q *initQuestions) s3Answer(p *s3Setup, err error) error {
+	var stop errStop
+	if errors.As(err, &stop) {
+		fmt.Printf("\ninit: %s; nothing changed.\n", stop.msg)
+		q.ch.stop = true
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	q.ch.s3 = p
+	q.ch.answers.Store, q.ch.answers.S3 = "s3", p.answer()
 	return nil
 }
 
@@ -637,7 +763,11 @@ func askWindow(ask *prompt.Prompter, env *archiveEnv, sv sessionSurvey, ch *init
 		opts = append(opts, prompt.Option{Label: label})
 	}
 	opts = append(opts, prompt.Option{Label: "no, not now"})
-	i, err := choose("See results now?", "Init observes your sessions after you confirm, then prints what recall noticed.", opts, 1)
+	def := 1
+	if ask == nil && ch.s3 != nil && ch.s3.join {
+		def = len(initWindows) // with no one at the terminal, no model calls
+	}
+	i, err := choose("See results now?", "Init observes your sessions after you confirm, then prints what recall noticed.", opts, def)
 	if err != nil {
 		return err
 	}

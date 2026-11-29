@@ -6,11 +6,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
+	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/recur"
@@ -19,8 +21,10 @@ import (
 )
 
 const statusUsage = `Usage:
-  recall status    what is on, the timer and its last run, the proposing machine,
-                   and pending proposals; changes nothing and calls no model
+  recall status    what is on, the store and its settings, this machine's
+                   uploads, the timer and its last run, the proposing
+                   machine, and pending proposals; changes nothing and calls
+                   no model. A shared store is read with the run profile.
 `
 
 // statusDeps are what status reads besides the settings; tests swap them.
@@ -31,6 +35,9 @@ type statusDeps struct {
 	loc       *time.Location
 	// openStore returns nil, nil for a store that doesn't exist yet.
 	openStore func(context.Context, *archiveEnv) (store.Store, error)
+	// loadAWS loads the s3 store's AWS config, which retrieves no
+	// credentials; nil skips the lines.
+	loadAWS func(context.Context, config.S3Settings) (aws.Config, error)
 }
 
 func cmdStatus(args []string) int {
@@ -44,7 +51,7 @@ func cmdStatus(args []string) int {
 	env, err := loadArchiveEnv()
 	if err != nil {
 		home, _ := os.UserHomeDir()
-		fmt.Fprintf(os.Stderr, "recall: %s\n", scrubStatus(err.Error(), home))
+		fmt.Fprintf(os.Stderr, "recall: %s\n", scrubStatus(errText(err), home))
 		return 2
 	}
 	self, err := os.Executable()
@@ -59,6 +66,7 @@ func cmdStatus(args []string) int {
 		openStore: func(ctx context.Context, env *archiveEnv) (store.Store, error) {
 			return initStore(ctx, env, true)
 		},
+		loadAWS: store.AWSConfig,
 	}
 	writeStatus(context.Background(), os.Stdout, env, deps)
 	return 0
@@ -72,7 +80,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 	}
 	more := func(format string, a ...any) { line("", format, a...) }
 	clean := func(err error) string {
-		return scrubStatus(strings.SplitN(err.Error(), "\n", 2)[0], env.home)
+		return scrubStatus(firstLine(err), env.home)
 	}
 
 	line("config:", "%s%s", tilde(d.base, env.home), missingNote(d.base))
@@ -104,6 +112,25 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		where += " (not created yet)"
 	}
 	line("store:", "%s, %s", s.Store.Kind, where)
+	if s.Store.Kind == "s3" {
+		more("profile: %s", orBlank(s.Store.S3.Profile, "the default credential chain"))
+		if d.loadAWS != nil {
+			cfg, err := d.loadAWS(ctx, s.Store.S3)
+			switch {
+			case err != nil:
+				more("aws config: %s", scrubStatus(archive.SDKLine(err), env.home))
+			case cfg.Region == "" && s.Store.S3.Region == "":
+				more("region: none; recall config set store.s3.region <region>")
+			}
+			if err == nil {
+				if account, ok := archive.ConfigAccount(cfg, s.Store.S3.Profile); ok {
+					more("account: %s, from the config; recall config doctor checks the credentials can write", account)
+				} else {
+					more("account: not named in the config or environment; recall config doctor checks the credentials can write")
+				}
+			}
+		}
+	}
 
 	if names := env.harnessNames(); len(names) == 0 {
 		line("agents:", "none enabled")
@@ -114,6 +141,29 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 			name = names[0]
 		}
 		more("off: recall config set harness.%s.enabled false", name)
+	}
+
+	if st != nil && storeDown == "" {
+		for _, h := range env.harnesses {
+			keys, err := st.List(ctx, h.Name()+"/"+s.Host+"/")
+			if err != nil {
+				more("%s uploads: %s", h.Name(), clean(err))
+				continue
+			}
+			var last string
+			n := 0
+			for _, k := range keys {
+				if _, _, w, ok := archive.ParseKey(k); ok {
+					n++
+					last = w.String()
+				}
+			}
+			if n == 0 {
+				more("%s uploads: none from %s yet", h.Name(), s.Host)
+			} else {
+				more("%s uploads: %d %s from %s, the last %s", h.Name(), n, plural(n, "week", "weeks"), s.Host, last)
+			}
+		}
 	}
 
 	switch {
@@ -243,6 +293,13 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 	if err := waitingGate(env); err != nil {
 		line("waiting:", "%s", clean(err))
 	}
+}
+
+func orBlank(v, blank string) string {
+	if v == "" {
+		return blank
+	}
+	return v
 }
 
 func plural(n int, one, many string) string {
@@ -386,15 +443,9 @@ func pendingProposals(ctx context.Context, st store.Store, local, host, reducer 
 	return n, nil
 }
 
-var (
-	arnRE     = regexp.MustCompile(`arn:aws[a-z-]*:\S+`)
-	accountRE = regexp.MustCompile(`\b[0-9]{12}\b`)
-)
-
-// scrubStatus keeps ARNs, account IDs, and the home directory out of a line.
+// scrubStatus keeps the home directory out of a line; ARNs and account
+// IDs stay, to debug by.
 func scrubStatus(msg, home string) string {
-	msg = arnRE.ReplaceAllString(msg, "<arn>")
-	msg = accountRE.ReplaceAllString(msg, "<account>")
 	home = filepath.Clean(home)
 	if home == "/" || home == "." {
 		return msg

@@ -26,6 +26,7 @@ var commands = []command{
 		{"init [--dry-run]", "set this machine up: a few questions, one summary, one confirmation"},
 		{"init --reconfigure", "ask every question again"},
 		{"init --claim", "make this machine the proposing machine"},
+		{"init --join s3://BUCKET", "join the store another machine set up"},
 	}, cmdInit},
 	{"sync", true, [][2]string{{"sync [--force]", "run each step that's due: imports, archive, observe, propose on the proposing machine"}}, cmdSync},
 	{"report", true, [][2]string{{"report [--since 30d|all]", "say what recall noticed; no model call"}}, cmdReport},
@@ -47,7 +48,7 @@ var commands = []command{
 	{"hook", false, [][2]string{{"hook ...", "what the plugin's session hooks run"}}, cmdHook},
 	{"extension", false, [][2]string{{"extension NAME", "print the owner's extension files for a skill"}}, cmdExtension},
 	{"learn", false, [][2]string{{"learn ...", "the learning loop's steps under their earlier names"}}, cmdLearn},
-	{"archive-chats", false, [][2]string{{"archive-chats ...", "the archive and bucket setup under their earlier names"}}, cmdArchiveChats},
+	{"archive-chats", false, [][2]string{{"archive-chats ...", "the archive verbs under their earlier names"}}, cmdArchiveChats},
 }
 
 // usage is the help text; all adds the hidden commands.
@@ -103,8 +104,20 @@ func run(args []string) int {
 }
 
 func fail(err error) int {
-	fmt.Fprintf(os.Stderr, "recall: %v\n", err)
+	fmt.Fprintf(os.Stderr, "recall: %s\n", scrubOut(errText(err)))
 	return 2
+}
+
+// failHome, set while init runs, makes scrubOut keep the home directory
+// out of what it prints.
+var failHome string
+
+// scrubOut is msg as init may print it.
+func scrubOut(msg string) string {
+	if failHome == "" {
+		return msg
+	}
+	return scrubStatus(msg, failHome)
 }
 
 // shortHost is `hostname -s`: the name before the first dot.

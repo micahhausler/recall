@@ -73,7 +73,7 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
 ## Rules
 
 - Standard library first.
-  Allowed dependencies: `pelletier/go-toml/v2`, AWS SDK for Go v2 (config, sts, s3), `klauspost/compress/zstd`, `micahhausler/aws-iam-policy` (typed IAM policy documents, for the policies recall prints and the bucket policy it sets and verifies), `spf13/pflag`, and any `golang.org/x/` package.
+  Allowed dependencies: `pelletier/go-toml/v2`, AWS SDK for Go v2 (config, s3, and credentials/processcreds for its error type; sts only as config's own dependency), `klauspost/compress/zstd`, `micahhausler/aws-iam-policy` (typed IAM policy documents, for the policies recall prints and the bucket policy it sets and verifies), `spf13/pflag`, and any `golang.org/x/` package.
   `api/credentials/v1/command` uses `golang.org/x/term` to refuse to print a token to a terminal: a file's mode can't tell a terminal from the null device, which is a character device too.
   `internal/githubapp` alone also uses `google/go-tpm` (the TPM) and `google/go-tpm-tools` (its simulator, tests only).
   `internal/githubapp` uses `golang.org/x/crypto` for the SSH agent protocol.

@@ -26,7 +26,8 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 | `recall archive-chats build` | `recall archive build` |
 
 The earlier spelling takes the same flags and runs the same step.
-The other `learn` and `archive-chats` verbs keep their one spelling.
+The other `learn` verbs keep their one spelling.
+`recall archive-chats setup`, `policy`, `estimate`, `check`, and `info` print what replaced each and run nothing: `recall init` sets the bucket up, prints its policies, and shows the cost, `recall status` shows the store's settings, the account its config names, and this machine's uploads, and `recall config doctor` checks the run profile can write.
 A recur job whose command runs a step under either spelling keeps the session hook from running that step too.
 
 ## Usage

@@ -157,13 +157,13 @@ func TestInitReconfigure(t *testing.T) {
 	}
 }
 
-// The two S3 answers stop and write nothing.
-func TestInitS3AnswersStop(t *testing.T) {
+// With no AWS profile to resolve, both S3 answers stop and write nothing.
+func TestInitS3AnswersStopWithoutAWS(t *testing.T) {
 	for _, answer := range []string{"2", "3"} {
 		h := newInitHome(t, vetSessions)
 		before := snapshot(t, h.home)
 		code, out, _ := h.runInitCode(t, true, answer+enter)
-		if code == 0 || !strings.Contains(out, "init can't set up a shared S3 store yet; nothing changed") {
+		if code == 0 || !strings.Contains(out, "doesn't load: no AWS in tests; nothing changed.") {
 			t.Errorf("answer %s exited %d:\n%s", answer, code, out)
 		}
 		if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
@@ -252,8 +252,8 @@ func TestInitReconfigureKeepsSharedStore(t *testing.T) {
 	if s := setKeys(t, h.home); s.Store.Kind != "sharedtest" {
 		t.Errorf("store.kind = %q", s.Store.Kind)
 	}
-	// The other shared answer still stops.
-	if code, out, _ := h.runInitCode(t, true, "3"+enter, "--reconfigure"); code == 0 || !strings.Contains(out, "can't set up a shared S3 store yet") {
+	// The other shared answer asks for a profile, and stops here with no AWS.
+	if code, out, _ := h.runInitCode(t, true, "3"+enter, "--reconfigure"); code == 0 || !strings.Contains(out, "no AWS in tests; nothing changed") {
 		t.Errorf("join answer exited %d:\n%s", code, out)
 	}
 }

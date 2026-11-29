@@ -221,6 +221,7 @@ Sync proposes once a week whatever `hooks.learn_every` says; that key paces only
 - **One reducer per store.** A reduce on every machine would send duplicate proposals, so the first `recall init` that answers that this machine writes proposals claims the store.
   `recall init --claim` moves the claim after naming the machine that holds it, and `recall learn reducer --take` still works.
   On a store that isn't a local directory, init and `--claim` read the claim and the stored observations only after the confirmation, and `--dry-run` never reaches the store.
+- **Init keeps what a file sets.** `recall init` never changes a key a config file already sets, and skips the question that key answers; `--reconfigure` asks every question again and writes the answers only to `config.d/90-set.local.toml`.
 - **Init backfills on request.** `recall init` asks whether to map the last 7, 30, or 90 days or every session, with each window's map calls and their cost beside it.
   It runs the map after the confirmation, under the worker's lock, then prints the report.
   On the store's reducer it then asks whether to send proposals now or at the next sync.

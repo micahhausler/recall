@@ -19,12 +19,12 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 	}
 	runner, err := env.newRunner()
 	if err != nil {
-		fmt.Printf("backfill: %v\n", err)
+		fmt.Printf("backfill: %s\n", scrubOut(errText(err)))
 		return false
 	}
 	p, err := planMap(ctx, env, runner, window, 0, false, 0)
 	if err != nil {
-		fmt.Printf("backfill: %v\n", err)
+		fmt.Printf("backfill: %s\n", scrubOut(errText(err)))
 		return false
 	}
 	// One pass at a time: a session ending now starts the hook worker, and
@@ -59,7 +59,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 		fmt.Printf("backfill: done in %s\n\n", env.clk.Now().Sub(start).Round(time.Second))
 	}
 	if r, err := buildReport(ctx, env, window); err != nil {
-		fmt.Fprintf(os.Stderr, "recall: report: %v\n", err)
+		fmt.Fprintf(os.Stderr, "recall: report: %s\n", scrubOut(errText(err)))
 	} else {
 		r.Write(os.Stdout, 10)
 		fmt.Println("\nrecall report shows this again any time.")
@@ -69,7 +69,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 	}
 	fmt.Println()
 	if n, err := uploadObservations(ctx, env); err != nil {
-		fmt.Fprintf(os.Stderr, "recall: upload: %v\n", err)
+		fmt.Fprintf(os.Stderr, "recall: upload: %s\n", scrubOut(errText(err)))
 	} else if n > 0 {
 		fmt.Printf("upload: %d %s to the store\n", n, plural(n, "object", "objects"))
 	}

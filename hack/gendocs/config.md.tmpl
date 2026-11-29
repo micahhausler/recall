@@ -24,7 +24,7 @@ recall's config is layered TOML.
 - `host` names this machine in every store key and in the store's claim on the proposing machine, and macOS hostnames drift after a name clash, so `recall init` on macOS pins it to the short hostname when no file sets it.
 - `host` set to an alias such as `laptop` keeps the real hostname out of archive keys.
 - `store.s3.bucket` is the full bucket name, and an s3 store without one fails to load.
-- `store.s3.bucket` in the form `<prefix>-<account id>-<region>-an`, with `store.s3.region` as the region, is in the account regional namespace, and `recall archive-chats setup` creates it there.
+- `store.s3.bucket` in the form `<prefix>-<account id>-<region>-an`, with `store.s3.region` as the region, is in the account regional namespace, and `recall init` creates it there; init never writes the profile that created it.
 - `harness.kiro.source` holds Kiro CLI's `cli/<id>.jsonl` sessions and its v3 engine's `<hash>/sess_<id>/messages.jsonl`, and each harness reads its context files from the parent of its source.
 - `learn.runner` defaults to the primary harness: `kiro` when `harness.claude.enabled` is false and a `[harness.kiro]` table is declared, and `claude` otherwise.
 - `learn.repos` lets a lesson whose every session ran in a listed repo land in that repo's `CLAUDE.md`, `.claude/CLAUDE.md`, or `AGENTS.md`, a path-scoped rule under `.claude/rules`, or a directory's own `CLAUDE.md`.

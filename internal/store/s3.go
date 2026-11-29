@@ -12,7 +12,6 @@ import (
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 
 	"github.com/micahhausler/recall/internal/config"
@@ -25,7 +24,9 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return NewS3(client, bucket), nil
+		st := NewS3(client, bucket)
+		st.profile = s.S3.Profile
+		return st, nil
 	})
 }
 
@@ -47,11 +48,6 @@ func InNamespace(bucket, region string) bool {
 	return m != nil && region != "" && m[1] == region
 }
 
-// STSAPI is the one STS call the archive check makes; sts.Client satisfies it.
-type STSAPI interface {
-	GetCallerIdentity(ctx context.Context, in *sts.GetCallerIdentityInput, opts ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error)
-}
-
 // AWSConfig loads the default credential chain with the configured profile
 // and region. Every call identifies itself: the SDK appends app/<id> to the
 // User-Agent, so access logs and CloudTrail say recall made the request.
@@ -65,7 +61,8 @@ func AWSConfig(ctx context.Context, c config.S3Settings) (aws.Config, error) {
 	if c.Region != "" {
 		opts = append(opts, awsconfig.WithRegion(c.Region))
 	}
-	return awsconfig.LoadDefaultConfig(ctx, opts...)
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
+	return cfg, Safe(err, c.Profile)
 }
 
 // S3Client builds the S3 client for the configured bucket; it sends nothing.
@@ -91,11 +88,22 @@ func S3Client(ctx context.Context, c config.S3Settings) (*s3.Client, string, err
 type S3Store struct {
 	client *s3.Client
 	bucket string
+	// profile names the credentials in a failure; "" is the default chain.
+	profile string
 }
+
+// safe is every error the store returns: a credential_process failure
+// as one plain line.
+func (s *S3Store) safe(err error) error { return Safe(err, s.profile) }
 
 // NewS3 wraps a client and bucket as a Store.
 func NewS3(client *s3.Client, bucket string) *S3Store {
 	return &S3Store{client: client, bucket: bucket}
+}
+
+// CheckCredentials retrieves the client's credentials once.
+func (s *S3Store) CheckCredentials(ctx context.Context) error {
+	return CheckCreds(ctx, aws.Config{Credentials: s.client.Options().Credentials}, s.profile)
 }
 
 // Bucket returns the bucket name.
@@ -117,7 +125,7 @@ func (s *S3Store) PutIfAbsent(ctx context.Context, key string, r io.Reader) erro
 	if isCode(err, "PreconditionFailed") {
 		return fmt.Errorf("%s: %w", key, ErrExists)
 	}
-	return err
+	return s.safe(err)
 }
 
 // Put replaces the object at key: the same upload without the absence
@@ -132,7 +140,7 @@ func (s *S3Store) Put(ctx context.Context, key string, r io.Reader) error {
 		Key:    aws.String(key),
 		Body:   bytes.NewReader(body),
 	})
-	return err
+	return s.safe(err)
 }
 
 func (s *S3Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
@@ -145,7 +153,7 @@ func (s *S3Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("%s: %w", key, ErrNotExist)
 	}
 	if err != nil {
-		return nil, err
+		return nil, s.safe(err)
 	}
 	return out.Body, nil
 }
@@ -159,7 +167,7 @@ func (s *S3Store) List(ctx context.Context, prefix string) ([]string, error) {
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {
-			return nil, err
+			return nil, s.safe(err)
 		}
 		for _, o := range page.Contents {
 			keys = append(keys, aws.ToString(o.Key))
@@ -174,7 +182,7 @@ func (s *S3Store) Delete(ctx context.Context, key string) error {
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
 	})
-	return err
+	return s.safe(err)
 }
 
 func (s *S3Store) Head(ctx context.Context, key string) (Info, error) {
@@ -187,7 +195,7 @@ func (s *S3Store) Head(ctx context.Context, key string) (Info, error) {
 		return Info{}, fmt.Errorf("%s: %w", key, ErrNotExist)
 	}
 	if err != nil {
-		return Info{}, err
+		return Info{}, s.safe(err)
 	}
 	return Info{Size: aws.ToInt64(out.ContentLength)}, nil
 }

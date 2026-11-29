@@ -126,7 +126,7 @@ Its input carries the files the proposals change, it answers with each changed f
 ## Skills drive the binary from inside a session
 
 - [`keep`](skills/keep/SKILL.md): Propose up to three lessons at the end of a session and apply the ones you approve.
-- [`archive-chats`](skills/archive-chats/SKILL.md): Set up, check, or run the weekly archive, including an S3 bucket.
+- [`archive-chats`](skills/archive-chats/SKILL.md): Check or run the weekly archive; `recall init` sets up an S3 bucket.
 - [`recur`](skills/recur/SKILL.md): Declare, change, sync, or debug recurring jobs.
 - [`report-issue`](skills/report-issue/SKILL.md): Draft a GitHub issue on this repo and file it only after you approve the text.
 
@@ -159,8 +159,8 @@ recall config get store.kind       # one value
 recall config set store.kind s3    # writes only to config.d/90-set.local.toml, never to a file you edited
 ```
 
-An S3 store needs AWS credentials and permissions on the bucket.
-[`docs/store.md`](docs/store.md) lists the IAM actions each role needs and has an example policy.
+An S3 store is a bucket `recall init` creates on the first machine, and the others join with the `recall init --join` command it prints.
+[`docs/store.md`](docs/store.md) has the setup and run IAM policies init prints.
 
 ## A GitHub App for recall's pull requests
 

@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+
 	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness/adapters"
@@ -222,8 +225,37 @@ func TestStatusHookNoAgentRunsTheLoop(t *testing.T) {
 }
 
 func TestStatusS3Store(t *testing.T) {
-	f := newStatusFixture(t, "[store]\nkind = \"s3\"\n\n[store.s3]\nbucket = \"example-bucket\"\nregion = \"us-west-2\"\n")
-	wantLines(t, f.run(t), "store:     s3, s3://example-bucket (us-west-2)")
+	f := newStatusFixture(t, "[store]\nkind = \"s3\"\n\n[store.s3]\nbucket = \"example-bucket\"\nregion = \"us-west-2\"\nprofile = \"recall-run\"\n")
+	retrieved := 0
+	f.deps.loadAWS = func(context.Context, config.S3Settings) (aws.Config, error) {
+		return aws.Config{Region: "us-west-2",
+			ConfigSources: []interface{}{awsconfig.SharedConfig{RoleARN: "arn:aws:iam::123456789012:role/recall-run"}},
+			Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+				retrieved++
+				return aws.Credentials{}, errors.New("sts:AssumeRole")
+			})}, nil
+	}
+	f.st.Put(context.Background(), "claude/laptop-a/2026/W45.tar.zst", strings.NewReader("x"))
+	f.st.Put(context.Background(), "claude/laptop-a/2026/W46.tar.zst", strings.NewReader("x"))
+	f.st.Put(context.Background(), "claude/laptop-b/2026/W47.tar.zst", strings.NewReader("x"))
+	wantLines(t, f.run(t), "store:     s3, s3://example-bucket (us-west-2)",
+		"           profile: recall-run",
+		"           account: 123456789012, from the config; recall config doctor checks the credentials can write",
+		"           claude uploads: 2 weeks from laptop-a, the last 2026-W46")
+	if retrieved != 0 {
+		t.Errorf("status retrieved credentials %d times", retrieved)
+	}
+	f.deps.loadAWS = func(context.Context, config.S3Settings) (aws.Config, error) {
+		return aws.Config{}, errors.New("failed to load profile: arn:aws:iam::123456789012:user/you")
+	}
+	out := f.run(t)
+	wantLines(t, out, "           aws config: failed to load profile: arn:aws:iam::123456789012:user/you")
+}
+
+// Status names this machine's uploads on any store.
+func TestStatusNoUploadsYet(t *testing.T) {
+	f := newStatusFixture(t, "")
+	wantLines(t, f.run(t), "           claude uploads: none from laptop-a yet")
 }
 
 // An s3 store with no bucket fails to load, and the error names the fix.
@@ -282,10 +314,10 @@ func TestStatusStoreFailsOnFirstRead(t *testing.T) {
 
 func TestScrubStatus(t *testing.T) {
 	cases := map[string]string{
-		"arn:aws:sts::123456789012:assumed-role/run/you@example.com is not authorized": "<arn> is not authorized",
-		"account 123456789012 denied":                "account <account> denied",
-		"/home/you/x and /home/you2/x and /home/you": "~/x and /home/you2/x and ~",
-		"open /home/you: denied; /home/you.bak/y":    "open ~: denied; /home/you.bak/y",
+		"arn:aws:sts::123456789012:assumed-role/run/you is not authorized": "arn:aws:sts::123456789012:assumed-role/run/you is not authorized",
+		"account 123456789012 denied":                                      "account 123456789012 denied",
+		"/home/you/x and /home/you2/x and /home/you":                       "~/x and /home/you2/x and ~",
+		"open /home/you: denied; /home/you.bak/y":                          "open ~: denied; /home/you.bak/y",
 	}
 	for in, want := range cases {
 		if got := scrubStatus(in, "/home/you"); got != want {
@@ -339,14 +371,11 @@ func TestStatusUnreachableStore(t *testing.T) {
 	}
 	out := f.run(t)
 	wantLines(t, out,
-		"store:     fs, ~/recall-store; unreachable: <arn> is not authorized under ~",
+		"store:     fs, ~/recall-store; unreachable: arn:aws:iam::123456789012:role/run is not authorized under ~",
 		"proposing: unknown; the store is unreachable",
 		"observe:   session-end hook, never run",
 		"proposals: unknown; the store is unreachable",
 	)
-	if strings.Contains(out, "123456789012") {
-		t.Errorf("status prints an account ID:\n%s", out)
-	}
 }
 
 // A fs store that doesn't exist yet stays uncreated.

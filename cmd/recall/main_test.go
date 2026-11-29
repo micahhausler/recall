@@ -293,12 +293,26 @@ func TestOldSpellingsKeepEveryFlag(t *testing.T) {
 			t.Errorf("recall %v = %d, %q; want it parsed and run", args, code, errText)
 		}
 	}
-	archiveFlagArgs := []string{"--lookback", "2", "--dry-run", "--offline", "--setup"}
-	for _, verb := range []string{"run", "build", "info", "estimate", "check", "policy", "setup"} {
+	archiveFlagArgs := []string{"--lookback", "2", "--dry-run", "--offline"}
+	for _, verb := range []string{"run", "build"} {
 		args := append([]string{"archive-chats", verb}, archiveFlagArgs...)
 		_, ac := recordExec(t)
 		if code, _, errText := capture(t, args...); code != 0 || len(*ac) != 1 {
 			t.Errorf("recall %v = %d, %q; want it parsed and run", args, code, errText)
+		}
+	}
+}
+
+// A removed archive-chats verb runs nothing and names what replaced it.
+func TestArchiveChatsMovedVerbs(t *testing.T) {
+	for verb, want := range map[string]string{
+		"setup": "recall init sets the bucket up", "policy": "docs/store.md", "estimate": "summary screen",
+		"check": "recall config doctor", "info": "recall status",
+	} {
+		_, ac := recordExec(t)
+		code, _, errText := capture(t, "archive-chats", verb, "--dry-run")
+		if code != 2 || len(*ac) != 0 || !strings.Contains(errText, "archive-chats "+verb+" was removed; ") || !strings.Contains(errText, want) {
+			t.Errorf("archive-chats %s = %d, ran %v: %q", verb, code, *ac, errText)
 		}
 	}
 }

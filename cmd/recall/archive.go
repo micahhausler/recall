@@ -2,15 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/clock"
@@ -26,12 +25,19 @@ import (
 const archiveUsage = `Usage:
   recall archive-chats run [--lookback N] [--dry-run [--offline]]  upload missing weeks
   recall archive-chats build WEEK OUT    write one week's tarball locally (WEEK like 2026-W45)
-  recall archive-chats info              resolved settings and this host's uploads
-  recall archive-chats check [--setup]   region, credentials, bucket, and permissions
-  recall archive-chats policy setup|upload   print the IAM policy each step needs
-  recall archive-chats estimate          local transcript size, compressed size, and S3 cost
-  recall archive-chats setup [--dry-run] create and configure the bucket, then verify it
-`
+
+` + "`recall archive-chats run` and `build` are the old names for `recall archive`\n" +
+	"and `recall archive build`. `recall init` sets up the bucket, `recall status`\n" +
+	"shows the store, and `recall config doctor` checks it.\n"
+
+// movedVerbs are the archive-chats verbs that left, and what replaced each.
+var movedVerbs = map[string]string{
+	"setup":    "recall init sets the bucket up: answer \"yes, and other machines will join\"; docs/store.md has the policies",
+	"policy":   "docs/store.md has both IAM policies; recall init prints them before its summary whenever it sets up or joins an s3 store",
+	"estimate": "recall init shows the cost on its summary screen",
+	"check":    "recall config doctor checks the run profile's credentials can write to the bucket, and recall status shows the store's settings",
+	"info":     "recall status shows the store's settings and this machine's uploads",
+}
 
 type archiveEnv struct {
 	home      string
@@ -45,6 +51,9 @@ type archiveEnv struct {
 	// creds is the credential source, once credentials opened it; tests
 	// set it to stand in for the command.
 	creds credential.Source
+	// offline: the store answers every call with errOffline, so nothing
+	// leaves this machine; init's backfill after a refused setup step.
+	offline bool
 	// noOwnerEvidence turns the owner-evidence check off; tests only.
 	noOwnerEvidence bool
 }
@@ -102,13 +111,6 @@ func (e *archiveEnv) harnessNames() []string {
 	return names
 }
 
-func (e *archiveEnv) s3Only() (cfg config.S3Settings, err error) {
-	if e.settings.Store.Kind != "s3" {
-		return cfg, fmt.Errorf("store.kind is %q; this command manages the s3 store (the fs store needs no setup)", e.settings.Store.Kind)
-	}
-	return e.settings.Store.S3, nil
-}
-
 const archiveCmdUsage = `Usage:
   recall archive [--lookback N] [--dry-run [--offline]]
         upload each finished week missing from the store; the same step as
@@ -122,7 +124,6 @@ type archiveOpts struct {
 	lookback int
 	dryRun   bool
 	offline  bool
-	setup    bool
 }
 
 // archiveFlags registers the flags the named archive verbs use.
@@ -142,23 +143,24 @@ func archiveFlags(name, usage string, verbs ...string) (*flag.FlagSet, *archiveO
 		fs.IntVar(&o.lookback, "lookback", 0, fmt.Sprintf("complete weeks to check (default %d)", archive.DefaultLookback))
 		fs.BoolVar(&o.offline, "offline", false, "with --dry-run: no store calls")
 	}
-	if uses("run") || uses("setup") {
+	if uses("run") {
 		fs.BoolVar(&o.dryRun, "dry-run", false, "build tarballs and report, upload nothing")
-	}
-	if uses("check") {
-		fs.BoolVar(&o.setup, "setup", false, "with check: check what setup needs")
 	}
 	return fs, o
 }
 
 func cmdArchiveChats(args []string) int {
-	fs, o := archiveFlags("archive-chats", archiveUsage, "run", "build", "info", "estimate", "check", "policy", "setup")
+	fs, o := archiveFlags("archive-chats", archiveUsage, "run", "build")
 	// Flags may follow the subcommand word; parse around it.
 	cmd := "run"
 	rest := args
 	if len(args) > 0 && args[0] != "" && args[0][0] != '-' {
 		cmd = args[0]
 		rest = args[1:]
+	}
+	if moved, ok := movedVerbs[cmd]; ok {
+		fmt.Fprintf(os.Stderr, "recall: archive-chats %s was removed; %s\n", cmd, moved)
+		return 2
 	}
 	if err := fs.Parse(rest); err != nil {
 		return 2
@@ -230,29 +232,36 @@ func execArchive(cmd string, o archiveOpts, args []string) int {
 		return archiveRun(ctx, env, o.lookback, o.dryRun, o.offline)
 	case "build":
 		return archiveBuild(env, args)
-	case "info":
-		return archiveInfo(ctx, env)
-	case "estimate":
-		return archiveEstimate(env)
-	case "check":
-		return archiveCheck(ctx, env, o.setup)
-	case "policy":
-		if len(args) != 1 {
-			fmt.Fprint(os.Stderr, archiveUsage)
-			return 2
-		}
-		return archivePolicy(env, args[0])
-	case "setup":
-		return archiveSetup(ctx, env, o.dryRun)
 	default:
 		fmt.Fprint(os.Stderr, archiveUsage)
 		return 2
 	}
 }
 
+// errOffline is every answer offlineStore gives.
+var errOffline = errors.New("init isn't calling the bucket")
+
+// offlineStore stands in for a store this run doesn't reach.
+type offlineStore struct{}
+
+func (offlineStore) PutIfAbsent(context.Context, string, io.Reader) error { return errOffline }
+func (offlineStore) Put(context.Context, string, io.Reader) error         { return errOffline }
+func (offlineStore) Get(context.Context, string) (io.ReadCloser, error)   { return nil, errOffline }
+func (offlineStore) List(context.Context, string) ([]string, error)       { return nil, errOffline }
+func (offlineStore) Head(context.Context, string) (store.Info, error) {
+	return store.Info{}, errOffline
+}
+func (offlineStore) Delete(context.Context, string) error { return errOffline }
+
+// storeOpen opens a store from its settings; tests swap it to fake s3.
+var storeOpen = store.Open
+
 // openStore opens the configured store and a dest renderer for messages.
 func openStore(ctx context.Context, env *archiveEnv) (store.Store, func(string) string, error) {
-	st, err := store.Open(ctx, env.settings.Store)
+	if env.offline {
+		return offlineStore{}, func(key string) string { return key }, nil
+	}
+	st, err := storeOpen(ctx, env.settings.Store)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -285,7 +294,7 @@ func warnRemote(pending *store.Pending) {
 		return
 	}
 	if err := pending.RemoteErr(); err != nil {
-		fmt.Fprintf(os.Stderr, "recall: warning: the store didn't answer (%v); read and wrote only this machine's copy\n", err)
+		fmt.Fprintf(os.Stderr, "recall: warning: the store didn't answer (%s); read and wrote only this machine's copy\n", scrubOut(err.Error()))
 	}
 }
 
@@ -389,121 +398,4 @@ func archiveBuild(env *archiveEnv, args []string) int {
 		return 1
 	}
 	return 0
-}
-
-func archiveInfo(ctx context.Context, env *archiveEnv) int {
-	s := env.settings
-	fmt.Printf("host:      %s\n", s.Host)
-	fmt.Printf("store:     %s\n", s.Store.Kind)
-	st, dest, err := openStore(ctx, env)
-	if err != nil {
-		return fail(err)
-	}
-	if s.Store.Kind == "s3" {
-		fmt.Printf("profile:   %s\n", orBlank(s.Store.S3.Profile, "(default credential chain)"))
-		fmt.Printf("region:    %s\n", orBlank(s.Store.S3.Region, "(none)"))
-	}
-	object := "<harness>/" + s.Host + "/<year>/W<week>.tar.zst"
-	fmt.Printf("objects:   %s\n", dest(object))
-	fmt.Printf("lookback:  %d weeks; retention %d days\n", archive.DefaultLookback, s.Store.S3.RetentionDays)
-	for _, h := range env.harnesses {
-		keys, err := st.List(ctx, h.Name()+"/"+s.Host+"/")
-		if err != nil {
-			return fail(err)
-		}
-		for _, k := range keys {
-			note := ""
-			if strings.HasSuffix(k, ".age") {
-				note = "  (encrypted by a feature recall removed; the age CLI still reads it)"
-			}
-			fmt.Printf("  %s%s\n", k, note)
-		}
-	}
-	return 0
-}
-
-func orBlank(v, blank string) string {
-	if v == "" {
-		return blank
-	}
-	return v
-}
-
-func archiveEstimate(env *archiveEnv) int {
-	rc := 0
-	for _, h := range env.harnesses {
-		e := &archive.Estimate{
-			Harness:        h,
-			Retention:      env.settings.Store.S3.RetentionDays,
-			Lookback:       archive.DefaultLookback,
-			PricePerGB:     archive.S3PricePerGB,
-			ClaudeSettings: filepath.Join(env.home, ".claude", "settings.json"),
-			Now:            env.clk.Now(),
-			Out:            os.Stdout,
-		}
-		hrc, err := e.Run()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "recall: %v\n", err)
-		}
-		if hrc > rc {
-			rc = hrc
-		}
-	}
-	return rc
-}
-
-func archiveCheck(ctx context.Context, env *archiveEnv, setup bool) int {
-	s3cfg, err := env.s3Only()
-	if err != nil {
-		return fail(err)
-	}
-	cfg, err := store.AWSConfig(ctx, s3cfg)
-	if err != nil {
-		return fail(err)
-	}
-	stsClient := sts.NewFromConfig(cfg)
-	c := &archive.Check{
-		Region: s3cfg.Region, Profile: s3cfg.Profile, Bucket: s3cfg.Bucket,
-		Host: env.settings.Host, Harnesses: env.harnessNames(), Setup: setup,
-		STS: stsClient, S3: s3.NewFromConfig(cfg), Out: os.Stdout,
-	}
-	return c.Run(ctx)
-}
-
-func archivePolicy(env *archiveEnv, kind string) int {
-	s3cfg, err := env.s3Only()
-	if err != nil {
-		return fail(err)
-	}
-	if err := archive.PrintPolicy(os.Stdout, kind, s3cfg.Bucket, env.settings.Host, env.harnessNames()); err != nil {
-		return fail(err)
-	}
-	return 0
-}
-
-// newArchiveSetup is the bucket setup for s3cfg.
-func newArchiveSetup(s3cfg config.S3Settings, api archive.S3Admin, bucket string) *archive.Setup {
-	return &archive.Setup{
-		API: api, Bucket: bucket, Region: s3cfg.Region,
-		Namespaced: store.InNamespace(bucket, s3cfg.Region), Retention: s3cfg.RetentionDays, Out: os.Stdout,
-	}
-}
-
-func archiveSetup(ctx context.Context, env *archiveEnv, dryRun bool) int {
-	s3cfg, err := env.s3Only()
-	if err != nil {
-		return fail(err)
-	}
-	if s3cfg.Region == "" {
-		return fail(fmt.Errorf("no region: set one with recall config set store.s3.region <region>"))
-	}
-	client, bucket, err := store.S3Client(ctx, s3cfg)
-	if err != nil {
-		return fail(err)
-	}
-	rc, err := newArchiveSetup(s3cfg, client, bucket).Run(ctx, dryRun)
-	if err != nil {
-		return fail(err)
-	}
-	return rc
 }
