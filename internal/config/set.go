@@ -103,8 +103,8 @@ func validateTree(tree map[string]any, file, key string) error {
 		return err
 	}
 	if !allowed(key) {
-		if r := replacement(key, nil); r != "" {
-			return fmt.Errorf("unknown key %q; %s", key, r)
+		if r, ok := removedRow(key); ok {
+			return fmt.Errorf("%s; %s", removedNote(key, r.renamedTo(key), r.since), r.replacementFor(nil))
 		}
 		return fmt.Errorf("unknown key %q", key)
 	}

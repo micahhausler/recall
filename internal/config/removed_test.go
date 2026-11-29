@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -12,24 +13,24 @@ import (
 // Each constant-now key loads, is ignored, and warns with what replaced it.
 func TestRemovedConstantKeysWarn(t *testing.T) {
 	for key, tc := range map[string]struct{ toml, want string }{
-		"learn.ledger":                 {"[learn]\nledger = \"/l.json\"\n", "~/.local/state/recall/ledger.json"},
-		"learn.candidates":             {"[learn]\ncandidates = \"/c.json\"\n", "~/.local/state/recall/learn/candidates.json"},
-		"recur.prefix":                 {"[recur]\nprefix = \"my.jobs\"\n", "fixed at recall.recur"},
-		"archive-chats.price_per_gb":   {"[archive-chats]\nprice_per_gb = 0.05\n", "$0.023/GB-month"},
-		"learn.require_owner_evidence": {"[learn]\nrequire_owner_evidence = false\n", "always on"},
-		"learn.window_days":            {"[learn]\nwindow_days = 365\n", "--window 365d"},
-		"archive-chats.lookback":       {"[archive-chats]\nlookback = 8\n", "--lookback"},
-		"store.s3.bucket_prefix":       {"[store.s3]\nbucket_prefix = \"chat-archive\"\n", "full name in store.s3.bucket"},
-		"store.s3.retention_days":      {"[store.s3]\nretention_days = 3650\n", "recall sets no lifecycle rule; delete the key"},
-		"hooks.map":                    {"[hooks]\nmap = true\n", "the recall sync timer runs the loop"},
-		"hooks.archive":                {"[hooks]\narchive = true\n", "the recall sync timer runs the loop"},
-		"hooks.learn_every":            {"[hooks]\nlearn_every = 7\n", "the recall sync timer runs the loop"},
-		"extensions.archive-chats":     {"[extensions]\narchive-chats = [\"/a.md\"]\n", "recall sync keeps the archive current"},
-		"learn.map_model":              {"[learn]\nmap_model = \"haiku\"\n", "renamed learn.observe_model; recall config set learn.observe_model haiku, and delete the key"},
-		"learn.map_effort":             {"[learn]\nmap_effort = \"high\"\n", "renamed learn.observe_effort"},
-		"learn.map_workers":            {"[learn]\nmap_workers = 2\n", "recall config set learn.observe_workers 2,"},
-		"learn.reduce_model":           {"[learn]\nreduce_model = \"opus\"\n", "renamed learn.propose_model"},
-		"learn.reduce_effort":          {"[learn]\nreduce_effort = \"high\"\n", "renamed learn.propose_effort"},
+		"learn.ledger":                 {"[learn]\nledger = \"/l.json\"\n", `"learn.ledger" was removed in v0.5.0, ignored; the rule ledger is always ~/.local/state/recall/ledger.json`},
+		"learn.candidates":             {"[learn]\ncandidates = \"/c.json\"\n", `"learn.candidates" was removed in v0.5.0, ignored; the candidate ledger is always ~/.local/state/recall/learn/candidates.json`},
+		"recur.prefix":                 {"[recur]\nprefix = \"my.jobs\"\n", `"recur.prefix" was removed in v0.5.0, ignored; the scheduler marker is fixed at recall.recur`},
+		"archive-chats.price_per_gb":   {"[archive-chats]\nprice_per_gb = 0.05\n", `"archive-chats.price_per_gb" was removed in v0.5.0, ignored; the estimate always uses S3 Standard's $0.023/GB-month`},
+		"learn.require_owner_evidence": {"[learn]\nrequire_owner_evidence = false\n", `"learn.require_owner_evidence" was removed in v0.5.0, ignored; the owner-evidence check is always on`},
+		"learn.window_days":            {"[learn]\nwindow_days = 365\n", `"learn.window_days" was removed in v0.5.0, ignored; pass recall propose --window, like --window 365d`},
+		"archive-chats.lookback":       {"[archive-chats]\nlookback = 8\n", `"archive-chats.lookback" was removed in v0.5.0, ignored; each archive run checks 4 weeks; pass recall archive --lookback N`},
+		"store.s3.bucket_prefix":       {"[store.s3]\nbucket_prefix = \"chat-archive\"\n", `"store.s3.bucket_prefix" was removed in v0.5.0, ignored; set the full name in store.s3.bucket`},
+		"store.s3.retention_days":      {"[store.s3]\nretention_days = 3650\n", `"store.s3.retention_days" was removed in v0.5.0, ignored; recall sets no lifecycle rule; delete the key`},
+		"hooks.map":                    {"[hooks]\nmap = true\n", `"hooks.map" was removed in v0.5.0, ignored; the session-end hook is gone, and the recall sync timer runs the loop`},
+		"hooks.archive":                {"[hooks]\narchive = true\n", `"hooks.archive" was removed in v0.5.0, ignored; the session-end hook is gone`},
+		"hooks.learn_every":            {"[hooks]\nlearn_every = 7\n", `"hooks.learn_every" was removed in v0.5.0, ignored; the session-end hook is gone`},
+		"extensions.archive-chats":     {"[extensions]\narchive-chats = [\"/a.md\"]\n", `"extensions.archive-chats" was removed in v0.5.0, ignored; the archive-chats skill is gone, and recall sync keeps the archive current`},
+		"learn.map_model":              {"[learn]\nmap_model = \"haiku\"\n", `"learn.map_model" was renamed to "learn.observe_model" in v0.5.0, ignored; recall config set learn.observe_model haiku, and delete the key`},
+		"learn.map_effort":             {"[learn]\nmap_effort = \"high\"\n", `"learn.map_effort" was renamed to "learn.observe_effort" in v0.5.0, ignored; recall config set learn.observe_effort high,`},
+		"learn.map_workers":            {"[learn]\nmap_workers = 2\n", `"learn.map_workers" was renamed to "learn.observe_workers" in v0.5.0, ignored; recall config set learn.observe_workers 2,`},
+		"learn.reduce_model":           {"[learn]\nreduce_model = \"opus\"\n", `"learn.reduce_model" was renamed to "learn.propose_model" in v0.5.0, ignored; recall config set learn.propose_model opus,`},
+		"learn.reduce_effort":          {"[learn]\nreduce_effort = \"high\"\n", `"learn.reduce_effort" was renamed to "learn.propose_effort" in v0.5.0, ignored; recall config set learn.propose_effort high,`},
 	} {
 		b := base(t)
 		write(t, b, "host = \"laptop-a\"\n"+tc.toml)
@@ -44,14 +45,46 @@ func TestRemovedConstantKeysWarn(t *testing.T) {
 		if len(ws) != 1 {
 			t.Fatalf("%s: warnings = %v, want one", key, ws)
 		}
-		for _, want := range []string{"config.toml:3", `"` + key + `"`, "ignored", tc.want} {
-			if !strings.Contains(ws[0].String(), want) {
-				t.Errorf("%s: warning %q doesn't mention %s", key, ws[0], want)
-			}
+		if want := "config.toml:3: " + tc.want; !strings.Contains(ws[0].String(), want) {
+			t.Errorf("%s: warning %q doesn't mention %s", key, ws[0], want)
 		}
 		if _, err := c.Settings("/home/you", "laptop-a"); err != nil {
 			t.Errorf("%s: settings: %v", key, err)
 		}
+	}
+}
+
+// Every row names the release that dropped its key.
+func TestRemovedKeysNameTheirRelease(t *testing.T) {
+	for _, r := range removedKeys {
+		if !isRelease(r.since) {
+			t.Errorf("%s: since = %q, want a release like 0.5.0", r.pattern, r.since)
+		}
+	}
+}
+
+// isRelease reports whether v is X.Y.Z.
+func isRelease(v string) bool {
+	ps := strings.Split(v, ".")
+	if len(ps) != 3 {
+		return false
+	}
+	for _, p := range ps {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || strconv.Itoa(n) != p {
+			return false
+		}
+	}
+	return true
+}
+
+// recall config set of a renamed key names the release and the new name.
+func TestSetRenamedKeyNamesRelease(t *testing.T) {
+	b := base(t)
+	_, err := Set(b, "learn.map_model", "haiku")
+	want := `"learn.map_model" was renamed to "learn.observe_model" in v0.5.0; recall config set learn.observe_model <value>, and delete the key`
+	if err == nil || err.Error() != want {
+		t.Errorf("set = %v, want %s", err, want)
 	}
 }
 

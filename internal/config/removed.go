@@ -15,9 +15,11 @@ func removedEncryptKey(key string) bool {
 	return len(ks) >= 2 && ks[0] == "store" && ks[1] == "encrypt"
 }
 
-// removedKey is a key recall dropped and the text that replaces it.
+// removedKey is a key recall dropped, the release that dropped it, and
+// the text that replaces it.
 type removedKey struct {
 	pattern string // dotted, * matches one segment; matches the key or a table above it
+	since   string // the release that removed or renamed it, like 0.5.0
 	text    string
 	// forValue, when set, builds the text from the key's value.
 	forValue func(v any) string
@@ -25,32 +27,32 @@ type removedKey struct {
 	to string
 }
 
-// removedKeys starts each row when a release removes a key.
+// removedKeys holds a row for each key a release removed or renamed.
 var removedKeys = []removedKey{
-	{pattern: "learn.ledger", text: "the rule ledger is always ~/.local/state/recall/ledger.json; move a ledger kept elsewhere there and delete the key"},
-	{pattern: "learn.candidates", text: "the candidate ledger is always ~/.local/state/recall/learn/candidates.json; move one kept elsewhere there and delete the key"},
-	{pattern: "recur.prefix", forValue: func(v any) string {
+	{pattern: "learn.ledger", since: "0.5.0", text: "the rule ledger is always ~/.local/state/recall/ledger.json; move a ledger kept elsewhere there and delete the key"},
+	{pattern: "learn.candidates", since: "0.5.0", text: "the candidate ledger is always ~/.local/state/recall/learn/candidates.json; move one kept elsewhere there and delete the key"},
+	{pattern: "recur.prefix", since: "0.5.0", forValue: func(v any) string {
 		p, _ := v.(string)
 		return recurPrefixCleanup(p, runtime.GOOS)
 	}},
-	{pattern: "archive-chats.price_per_gb", text: "the estimate always uses S3 Standard's $0.023/GB-month; delete the key"},
-	{pattern: "learn.require_owner_evidence", text: "the owner-evidence check is always on; delete the key"},
-	{pattern: "learn.window_days", text: "pass recall propose --window, like --window 365d or --window all; delete the key"},
-	{pattern: "archive-chats.lookback", text: "each archive run checks 4 weeks; pass recall archive --lookback N for more, and delete the key"},
-	{pattern: "store.s3.retention_days", text: "recall sets no lifecycle rule; delete the key"},
-	{pattern: "hooks", text: "the session-end hook is gone, and the recall sync timer runs the loop on every harness; recall init installs it, and recall config doctor deletes each [hooks] key"},
-	{pattern: "extensions.archive-chats", text: "the archive-chats skill is gone, and recall sync keeps the archive current; delete the key"},
-	renamedKey("learn.map_model", "learn.observe_model"),
-	renamedKey("learn.map_effort", "learn.observe_effort"),
-	renamedKey("learn.map_workers", "learn.observe_workers"),
-	renamedKey("learn.reduce_model", "learn.propose_model"),
-	renamedKey("learn.reduce_effort", "learn.propose_effort"),
-	{pattern: "store.s3.bucket_prefix", text: "set the full name in store.s3.bucket, like recall config set store.s3.bucket chat-archive-<account id>-<region>-an, and delete the key"},
+	{pattern: "archive-chats.price_per_gb", since: "0.5.0", text: "the estimate always uses S3 Standard's $0.023/GB-month; delete the key"},
+	{pattern: "learn.require_owner_evidence", since: "0.5.0", text: "the owner-evidence check is always on; delete the key"},
+	{pattern: "learn.window_days", since: "0.5.0", text: "pass recall propose --window, like --window 365d or --window all; delete the key"},
+	{pattern: "archive-chats.lookback", since: "0.5.0", text: "each archive run checks 4 weeks; pass recall archive --lookback N for more, and delete the key"},
+	{pattern: "store.s3.retention_days", since: "0.5.0", text: "recall sets no lifecycle rule; delete the key"},
+	{pattern: "hooks", since: "0.5.0", text: "the session-end hook is gone, and the recall sync timer runs the loop on every harness; recall init installs it, and recall config doctor deletes each [hooks] key"},
+	{pattern: "extensions.archive-chats", since: "0.5.0", text: "the archive-chats skill is gone, and recall sync keeps the archive current; delete the key"},
+	renamedKey("learn.map_model", "learn.observe_model", "0.5.0"),
+	renamedKey("learn.map_effort", "learn.observe_effort", "0.5.0"),
+	renamedKey("learn.map_workers", "learn.observe_workers", "0.5.0"),
+	renamedKey("learn.reduce_model", "learn.propose_model", "0.5.0"),
+	renamedKey("learn.reduce_effort", "learn.propose_effort", "0.5.0"),
+	{pattern: "store.s3.bucket_prefix", since: "0.5.0", text: "set the full name in store.s3.bucket, like recall config set store.s3.bucket chat-archive-<account id>-<region>-an, and delete the key"},
 }
 
-// renamedKey is a row for a key a release renamed.
-func renamedKey(old, now string) removedKey {
-	return removedKey{pattern: old, to: now, forValue: func(v any) string {
+// renamedKey is a row for old, which release since renamed to now.
+func renamedKey(old, now, since string) removedKey {
+	return removedKey{pattern: old, since: since, to: now, forValue: func(v any) string {
 		value := "<value>"
 		switch v := v.(type) {
 		case string:
@@ -60,7 +62,7 @@ func renamedKey(old, now string) removedKey {
 		case int64, float64, bool:
 			value = fmt.Sprint(v)
 		}
-		return "renamed " + now + "; recall config set " + now + " " + value + ", and delete the key"
+		return "recall config set " + now + " " + value + ", and delete the key"
 	}}
 }
 
@@ -90,39 +92,44 @@ func recurPrefixCleanup(prefix, goos string) string {
 const cronBlockDrop = `$0 == "# BEGIN recall-recur " p || index($0, "# BEGIN recall-recur " p " ") == 1 { printf "%s", buf; buf = $0 "\n"; n = 1; next } ` +
 	`n && $0 == "# END recall-recur " p { buf = ""; n = 0; next } n { buf = buf $0 "\n"; next } { print } END { printf "%s", buf }`
 
+// removedNote opens the warning or error for a removed or renamed key.
+func removedNote(key, to, since string) string {
+	if to != "" {
+		return fmt.Sprintf("%q was renamed to %q in v%s", key, to, since)
+	}
+	return fmt.Sprintf("%q was removed in v%s", key, since)
+}
+
+// removedRow is the removedKeys row that matches key or a table above it.
+func removedRow(key string) (removedKey, bool) {
+	ks := strings.Split(key, ".")
+	for _, r := range removedKeys {
+		ps := strings.Split(r.pattern, ".")
+		if len(ps) <= len(ks) && matches(r.pattern, strings.Join(ks[:len(ps)], ".")) {
+			return r, true
+		}
+	}
+	return removedKey{}, false
+}
+
+// renamedTo is key's new name when r renamed key itself, or "".
+func (r removedKey) renamedTo(key string) string {
+	if r.pattern == key {
+		return r.to
+	}
+	return ""
+}
+
+// replacementFor is r's text for a key set to v.
+func (r removedKey) replacementFor(v any) string {
+	if r.forValue != nil {
+		return r.forValue(v)
+	}
+	return r.text
+}
+
 // removed reports whether a removedKeys row matches key or a table above it.
 func removed(key string) bool {
-	ks := strings.Split(key, ".")
-	for _, r := range removedKeys {
-		ps := strings.Split(r.pattern, ".")
-		if len(ps) <= len(ks) && matches(r.pattern, strings.Join(ks[:len(ps)], ".")) {
-			return true
-		}
-	}
-	return false
-}
-
-// replacement returns the removed-key text for key, set to v, if any.
-func replacement(key string, v any) string {
-	ks := strings.Split(key, ".")
-	for _, r := range removedKeys {
-		ps := strings.Split(r.pattern, ".")
-		if len(ps) <= len(ks) && matches(r.pattern, strings.Join(ks[:len(ps)], ".")) {
-			if r.forValue != nil {
-				return r.forValue(v)
-			}
-			return r.text
-		}
-	}
-	return ""
-}
-
-// renamedTo is key's new name when a release renamed it, or "".
-func renamedTo(key string) string {
-	for _, r := range removedKeys {
-		if r.to != "" && r.pattern == key {
-			return r.to
-		}
-	}
-	return ""
+	_, ok := removedRow(key)
+	return ok
 }

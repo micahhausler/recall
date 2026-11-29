@@ -182,7 +182,7 @@ func TestUnknownKeyNamesFileAndLine(t *testing.T) {
 func TestRemovedKeyWarningNamesReplacement(t *testing.T) {
 	old := removedKeys
 	t.Cleanup(func() { removedKeys = old })
-	removedKeys = append(removedKeys, removedKey{pattern: "learn.gone", text: "set learn.instead"}, removedKey{pattern: "old-table", text: "use [new-table]"})
+	removedKeys = append(removedKeys, removedKey{pattern: "learn.gone", since: "0.4.0", text: "set learn.instead"}, removedKey{pattern: "old-table", since: "0.4.1", text: "use [new-table]"})
 	b := base(t)
 	write(t, b, "[learn]\ngone = 3\n\n[old-table.x]\ny = 1\n")
 	c, err := Load(b)
@@ -193,10 +193,10 @@ func TestRemovedKeyWarningNamesReplacement(t *testing.T) {
 	if len(ws) != 2 {
 		t.Fatalf("warnings = %v, want two", ws)
 	}
-	if s := ws[0].String(); !strings.Contains(s, `"learn.gone"`) || !strings.Contains(s, "set learn.instead") {
+	if s := ws[0].String(); !strings.Contains(s, `"learn.gone" was removed in v0.4.0, ignored; set learn.instead`) {
 		t.Errorf("warning %q lacks the key or its replacement", s)
 	}
-	if s := ws[1].String(); !strings.Contains(s, `"old-table.x.y"`) || !strings.Contains(s, "use [new-table]") {
+	if s := ws[1].String(); !strings.Contains(s, `"old-table.x.y" was removed in v0.4.1, ignored; use [new-table]`) {
 		t.Errorf("warning %q lacks the key or its replacement", s)
 	}
 	if _, ok := c.Get("old-table"); ok {

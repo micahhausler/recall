@@ -90,7 +90,7 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
   Every key is in the schema and in `config.reference.toml`: a decision most owners make gets a comment of at most three lines, and everything else goes under "Advanced" with one line.
   The README names a key only when a new owner must choose its value in the first week.
   Mechanics belong in `docs/`, never in a config comment.
-  Removing a key means adding a row for it, with the text that replaces it, to `removedKeys` in `internal/config/removed.go`; a key the schema doesn't know warns and is ignored.
+  Removing or renaming a key means adding a row for it to `removedKeys` in `internal/config/removed.go`, with `since`, the release that will ship the removal or rename (the version a pending manifest bump names, or the next version when the manifests still name the last release), and the text that replaces it; a key the schema doesn't know warns and is ignored.
   A config key never changes between a value and a table; a new shape takes a new key name.
 - A command meant for people goes in `recall --help`, and a command called by the timer, skills, hooks, or scripts goes in `recall --help --all`.
   Leaving a command out of `--help` removes it from the README and top-level help, never from the binary, and a hidden command stays callable across releases.
