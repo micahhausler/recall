@@ -21,15 +21,19 @@ go build ./cmd/recall
 go test ./...
 ```
 
-CI runs the checks below, so run them before you push.
-The last two need gitleaks and the Claude Code CLI installed.
+Run the checks below before you push; CI runs all but the last two.
+The `gitleaks` and `claude plugin validate` lines need gitleaks and the Claude Code CLI installed.
 
 ```bash
 go vet ./...
 go test ./...
+CGO_ENABLED=0 go build ./...  # releases build without cgo
 gofmt -l .                  # must print nothing
 gitleaks dir . --redact
 claude plugin validate .
+claude plugin validate .claude-plugin/marketplace.json
+go generate ./... && git status --short   # must print nothing
+go mod tidy -diff
 ```
 
 ## Layout
@@ -38,12 +42,16 @@ claude plugin validate .
 - `internal/`: the packages behind each subcommand.
 - `skills/`: Claude Code skills for what a person asks for from inside a session.
 - `docs/`: design docs, including the [events schema](docs/events.md), the [learning loop design](docs/learning.md), and the [store's keys and IAM permissions](docs/store.md).
-- `api/credentials/v1/`: the public credential contract and its Go helper, the only packages another project can import.
+- `api/`: the public contracts, the only packages another project can import: `credentials/v1` for credential commands, `events/v1` for the event schema, and `imports/v1` for import plugins, with a `command` package beside the credential and import types for the other side of each contract.
 - `hooks/hooks.json`: the plugin's session-start hook.
 - `config.reference.toml`: the reference, every config key commented out with its default or a marked example, decisions first and "Advanced" last; `config.example.toml`: only what `recall init` writes, with the runner and its models commented out at their defaults.
   `internal/config/examples_test.go` holds both to the schema and to `Fresh`.
-- `hack/gendocs`: renders `docs/commands.md` and `docs/config.md`; edit its templates, then run `go generate ./hack/gendocs`.
-- `hack/prices`: refreshes the model price table, `internal/config/prices.json`, which a person may also edit by hand.
+- `hack/gendocs`: renders `docs/commands.md`, `docs/config.md`, and `docs/store.md`; edit its templates, then run `go generate ./hack/gendocs`.
+- `hack/prices`: refreshes the model price table, `internal/config/prices.json`, which a person may also edit by hand, `checked` date included.
+  No pricing API returns prices, so the table names each provider's public pricing page and the date it was checked.
+  When prices change, `go run ./hack/prices` sends that page and the current table through the configured runner, writes the file only when the answer passes the table's checks, and prints the diff.
+  The checks keep each provider's source and every model, leave a provider with no source untouched, date the table today, and refuse a new model without `-new-models` or a price that moves more than tenfold either way.
+  `go test ./internal/config` fails while any harness's default model lacks a price.
 - `hack/diagrams.py`: redraws the learning-loop diagram in `docs/img/`; run `python3 hack/diagrams.py`.
   It needs `rsvg-convert` and the Inter and JetBrains Mono fonts: `brew install librsvg font-inter font-jetbrains-mono` on macOS, or `sudo apt-get install librsvg2-bin fonts-inter fonts-jetbrains-mono` on Debian and Ubuntu.
 
@@ -55,7 +63,7 @@ claude plugin validate .
 - **Tests stay off the network and out of your home directory.** They never call a model or AWS, and never touch the real crontab, LaunchAgents, or `$HOME`. Use the fakes and temp dirs.
 - **A new config key needs a reason.** Say in the pull request why a constant or a derived value won't do. Every key is in the schema and in `config.reference.toml`: a decision most owners make gets a comment of at most three lines, and everything else goes under "Advanced" with one line. The README names a key only when a new owner must choose its value in the first week. Mechanics belong in `docs/`, never in a config comment.
 - **Skills go through the binary.** A skill reads and writes config with `recall config get` and `recall config set`, never by parsing TOML.
-- **The credential contract only grows.** `api/credentials/v1` is public: add optional fields, and never rename or remove a field or an exported name.
+- **The public contracts only grow.** `api/credentials/v1`, `api/events/v1`, and `api/imports/v1` are public: add optional fields, new event kinds, and exported names, and never rename or remove one.
 
 ## Common changes
 

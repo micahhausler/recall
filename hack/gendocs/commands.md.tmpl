@@ -6,13 +6,21 @@
 A hidden command is a stable interface: it stays callable across releases, because a cron line, a config file, or a script may call it directly.
 Each command's own `-h` prints its flags, shown under [Usage](#usage).
 
-## Every command and who it is for
+## People type these commands
 
-| Command | For | What it does |
-| --- | --- | --- |
-{{- range .Commands}}{{$c := .}}{{range .Lines}}
-| `recall {{cell .Usage}}` | {{if $c.Visible}}people{{else}}the timer, skills, hooks, and scripts{{end}} | {{cell .Help}} |
-{{- end}}{{end}}
+| Command | What it does |
+| --- | --- |
+{{- range .Commands}}{{if .Visible}}{{range .Lines}}
+| `recall {{cell .Usage}}` | {{cell .Help}} |
+{{- end}}{{end}}{{end}}
+
+## The timer, skills, hooks, and scripts call these commands
+
+| Command | What it does |
+| --- | --- |
+{{- range .Commands}}{{if not .Visible}}{{range .Lines}}
+| `recall {{cell .Usage}}` | {{cell .Help}} |
+{{- end}}{{end}}{{end}}
 
 ## Earlier spellings keep working
 
@@ -28,9 +36,10 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 The earlier spelling takes the same flags and runs the same step.
 The other `learn` verbs keep their one spelling.
 `recall archive-chats setup`, `policy`, `estimate`, `check`, and `info` print what replaced each and run nothing: `recall init` sets the bucket up, prints its policies, and shows the cost, `recall status` shows the store's settings, the account its config names, and this machine's uploads, and `recall config doctor` checks the run profile can write.
-When recur jobs already run every step a machine needs under either spelling (archive and observe, plus propose on the proposing machine, plus the upload on a store that isn't `fs`, which only `recall sync` runs), `recall init` adds no timer.
-Otherwise a yes to its timer question turns off each recur job that runs a step, since `recall sync` replaces it.
+When recur jobs already run every step a machine needs under either spelling (archive and observe, plus propose on the proposing machine, plus the upload on a store that isn't `fs`, which only `recall sync` runs), `recall init` skips its timer question and adds no timer, except on `--reconfigure`.
+A yes to the timer question turns off each recur job that runs a step, since `recall sync` replaces it.
 On `recall init --reconfigure`, a no turns those jobs off too, unless they already run every step the machine needs or the timer is already off; then they stay on.
+`recall init --reconfigure` keeps a timer schedule a config file already sets.
 
 ## Usage
 

@@ -16,7 +16,7 @@ recall's config is layered TOML.
 - `recall config show --defaults` prints every key the schema knows with the value recall uses on this machine, and each key a file sets with its value and origin, in bold on a terminal and marked `*` otherwise.
 - A key the schema doesn't know warns on stderr with its file and line and is ignored, so an older binary runs with a newer config.
 - A removed or renamed key's warning names the release that removed or renamed it and what replaces it, like `config.toml:3: "learn.map_model" was renamed to "learn.observe_model" in v0.5.0, ignored; recall config set learn.observe_model haiku, and delete the key`.
-- `recall config doctor` offers to remove each key the schema doesn't know: a removed key defaults to yes, and a key recall has never heard of defaults to no.
+- `recall config doctor` offers to remove each key the schema doesn't know: a removed key defaults to yes, and a key recall has never heard of defaults to no and stays under `--yes`, since a newer recall on another machine may use it.
 - A renamed key, such as `learn.map_model`, keeps the value that wins by file rank, with an old name counting as its new one and the new name winning within one file.
   In `config.d/90-set.local.toml`, doctor moves the old key to its new name when the new name is unset or set only in a file that drop-in outranks, and deletes it when the new name is set in that drop-in or a later file.
   In any other file, doctor deletes the old key only beside its new name, and otherwise prints the move or the delete to make by hand.
@@ -24,32 +24,45 @@ recall's config is layered TOML.
 
 ## Keys whose behavior isn't obvious from their name
 
+### The host and the bucket name every store key
+
 - `host` names this machine in every store key and in the store's claim on the proposing machine, and macOS hostnames drift after a name clash, so `recall init` on macOS pins it to the short hostname when no file sets it.
 - `host` set to an alias such as `laptop` keeps the real hostname out of archive keys.
 - `store.s3.bucket` is the full bucket name, and an s3 store without one fails to load.
 - `store.s3.bucket` in the form `<prefix>-<account id>-<region>-an`, with `store.s3.region` as the region, is in the account regional namespace, and `recall init` creates it there; init never writes the profile that created it.
+
+### Kiro's keys follow its layout and its models
+
 - `harness.kiro.source` holds Kiro CLI's `cli/<id>.jsonl` sessions and its v3 engine's `<hash>/sess_<id>/messages.jsonl`, and each harness reads its context files from the parent of its source.
 - `learn.runner` defaults to the primary harness: `kiro` when `harness.claude.enabled` is false and a `[harness.kiro]` table is declared, and `claude` otherwise.
+- `learn.observe_model`, `learn.propose_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "kiro"`, and `kiro-cli chat --list-models` lists the IDs Kiro accepts.
+
+### Learn and lint keys name files in git checkouts
+
 - `learn.repos` lets a lesson whose every session ran in a listed repo land in that repo's `CLAUDE.md`, `.claude/CLAUDE.md`, or `AGENTS.md`, a path-scoped rule under `.claude/rules`, or a directory's own `CLAUDE.md`.
 - `learn.targets` and `learn.repos` count only files git tracks, so a checkout at `~` skips the untracked and ignored context files under it.
-- `learn.observe_model`, `learn.propose_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "kiro"`, and `kiro-cli chat --list-models` lists the IDs Kiro accepts.
-- `learn.budget` left at 0 caps nothing, and the reduce still reports what each file and each rule costs in tokens.
-- `learn.retire_days` is also how far back the reduce reads observations, and `recall propose --window 365d` or `--window all` sets the window for one run.
 - `learn.repo_notes` must sit inside a git checkout, and config load refuses a directory under a `keep.public` path, since repo notes describe other people's repos.
 - `learn.skills` and `learn.bin` must sit in git checkouts like every target, since the apply stages its edits in a worktree.
 - `learn.settings` must be tracked by git; when a generator writes `settings.json`, it points at the tracked layer the generator merges, and a graduate into an ignored file is held back.
 - A rule in a repo's own context file graduates into that repo's `.claude/settings.json` when every cited session ran there, whatever `learn.settings` says.
 - `learn.check` runs in each changed worktree before commit, with the staged diff on stdin, and a nonzero exit holds that repo's change back, staged in its worktree.
-- `learn.repeat_evidence_sessions` never counts an expected nonzero exit, such as a `grep` that matched nothing or a `diff` that found differences.
-- `learn.evidence` sources are scanned on every `recall sync` and every `recall observe`.
+- `lint.ignore` lets a drop-in skip a context file that sparse checkout keeps off this machine.
+
+### Recur keys shape what a timer job runs with
+
+- `recur.jobs.<name>.schedule` is a five-field cron schedule, and on macOS one that expands to more than 500 launchd calendar intervals is refused, since launchd can't install it.
 - `recur.cron_tz` is written as `CRON_TZ` at the top of the generated crontab block; launchd always uses the Mac's timezone.
 - `recur.env` expands `$HOME` and `~` at run time, and its last `PATH` entry is the one a job runs with.
 - `recall config doctor` checks the runner CLI on the `PATH` the scheduler gives a job that runs the loop: `recur.env`'s, with `$PATH` as the scheduler's default, or that default when `recur.env` sets none; cron's default is `/usr/bin:/bin`, and launchd's adds `/usr/sbin:/sbin`.
-- An import that `recall sync` runs on a timer finds a bare-named plugin on `recur.env`'s `PATH`, so the plugin must be on it; an import run by hand uses your shell's `PATH`.
-- `lint.ignore` lets a drop-in skip a context file that sparse checkout keeps off this machine.
-- `extensions.<name>` keys a list of files by skill name (`keep`, `recur`, `report-issue`), `learn-reduce`, or `learn-apply`; a missing file is skipped with a warning, and a later file replaces the list.
 
 The learning loop's keys are covered in [learning.md](learning.md), the store's in [store.md](store.md), harnesses and imports in [harnesses.md](harnesses.md), and credentials in [pr-credentials.md](pr-credentials.md).
+
+## Doctor checks each setting against the machine and the store
+
+- `recall config doctor` checks the timer against the declared jobs, a context file outside a git checkout, a `host` that drifted, a key the schema doesn't know, observations waiting more than 8 days to upload, a `gh` that isn't signed in, a runner CLI missing from `PATH` or from the `PATH` the timer runs with, and the stale paths and commands `recall lint` finds.
+- Doctor never changes a key `recall init` asks about: `recall init --reconfigure` changes those, and `recall init --claim` moves the proposing machine.
+- With `learn.review` set to `pr`, doctor checks that `gh` is installed and that `gh auth status` passes, and prints none of `gh`'s output.
+- Doctor never runs `review.credentials.command`, so with the command set it checks only that `gh` is installed.
 
 ## Extension files add the owner's steps to a skill or a propose prompt
 
@@ -63,12 +76,14 @@ keep = ["~/.config/recall/keep.md"]
 
 - Each skill ends with an "Owner additions" section that loads `recall extension <name>` when the skill starts.
 - The propose step appends the `learn-reduce` and `learn-apply` files to its input as owner instructions.
+- A missing file is skipped with a warning, and a later config file's list replaces an earlier one's.
 - The files are instructions with the skill's permissions, so they belong in the owner's own dotfiles.
 - Tools of the owner's own belong in a separate private repo or plugin, which these files point at.
 
 ## Every key and its default
 
 The defaults below are a Claude Code machine's with no config file, whose host is `laptop-a`; `recall config show --defaults` prints this machine's.
+`recall init` on the proposing machine writes `learn.review = "branch"` unless you pick a pull request, so the `"pr"` default below applies only to a config init didn't write.
 
 | Key | Default |
 | --- | --- |

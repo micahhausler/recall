@@ -1,7 +1,7 @@
 # Import plugins: the contract
 
 An import plugin is an executable that fetches chat history from a system recall has no adapter for, and writes it as recall's normalized events.
-recall runs the plugin, validates what it wrote, and stores each session as a file in an events harness's source, where it archives and maps like any other harness's.
+recall runs the plugin, validates what it wrote, and stores each session as a file in an events harness's source, where it is archived and observed like any other harness's.
 The plugin owns everything about its source system, including its login and its API; recall owns the contract, the validation, and everything after the files land.
 [harnesses.md](harnesses.md) covers the config, and [`examples/import-example`](../examples/import-example) is a working plugin.
 

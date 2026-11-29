@@ -18,7 +18,7 @@ command = ["recall-credential", "token"]
 timeout = "30s"
 ```
 
-## The contract
+## The command answers a JSON request with a credential
 
 recall runs the command once per repository per run, without a shell.
 It sets `RECALL_EXEC_INFO` in the command's environment to one JSON object, and reads one from the command's stdout.

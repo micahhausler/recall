@@ -3,7 +3,7 @@
 `recall events` turns each harness's transcripts into one normalized JSONL stream, on disk or from inside a week's `.tar.zst` archive.
 Everything recall learns from sessions reads this stream, never a harness's raw format, so a new agent needs one adapter and nothing downstream changes.
 
-## The schema
+## Each event is one JSON object
 
 One JSON object per event:
 
@@ -37,7 +37,7 @@ For example, a typed prompt and the tool call that followed it:
 {"harness":"claude","host":"laptop-a","session":"5f0c2a9e-1b7d-4c3a-9e2f-8a6b4d1c0e7f","cwd":"/home/you/src/example","timestamp":"2026-03-02T12:00:04Z","kind":"tool_call","role":"assistant","tool":"Bash","input":"go test ./...","model":"claude-sonnet-4-5"}
 ```
 
-## Kinds
+## An event's kind says what happened
 
 The transcript details in this section and the next are Claude Code's.
 The Kiro section below says how its transcripts map onto the same kinds.
@@ -61,7 +61,7 @@ A flat source leaves both empty, and so do the local adapters today.
 - A `user_prompt` beside an earlier user sibling is an edit of it, and an assistant message beside an earlier assistant sibling is a regenerated answer. The binary derives both; no event claims an edit.
 - The map's render walks the tree depth first: the shared prefix once, the older branch marked abandoned, then the newer branch marked as replacing it. A session with no fork renders as a flat one does.
 
-## Decisions
+## Kind decisions read only what the harness wrote
 
 - Metadata only: kind decisions never read message prose. They read harness-written wrappers and markers, such as `<command-name>`, `<local-command-stdout>`, and the skill expansion's `Base directory` line, never what a person or model wrote.
 - The stream is faithful: gated or refused sessions still emit their events, and filtering is the consumer's job.
@@ -80,10 +80,10 @@ The schema is `recall.events/v1`, and its Go types live in `api/events/v1`, outs
 - `CheckSession` adds the session's rules: one session id, at least one dated event, and every `parent_id` naming an earlier message.
 - `Summarize` is the one-line input summary above, before redaction and the 200-character cut, so every adapter and plugin summarizes a tool's input the same way.
 
-## Adapters
+## An adapter reads one harness's transcripts into events
 
 An adapter implements `harness.Harness`: name the archive prefix, list sessions, say which files a week's archive includes, and read one session stream into events.
-`claude` reads `~/.claude/projects/*/*.jsonl`. Codex and others plug in beside them later.
+`claude` reads `~/.claude/projects/*/*.jsonl`.
 A harness with `format = "events"` reads files of these events as they are, one session per `<id>.jsonl` in its source; recall writes `harness`, `host`, and `session` itself, and drops a line that fails `Check`.
 Each must emit the schema above; `docs/learning.md` says where each harness's proposals land.
 
