@@ -62,7 +62,7 @@ func TestMapSinceAllIncludesTimestamplessSessions(t *testing.T) {
 	undatedTranscript(t, f, "sess-undated")
 
 	out := captureStdout(t, func() {
-		if code := learnMap(context.Background(), f.env, f.runner, "all", 0, false, false, 0, nil); code != 0 {
+		if code := learnMap(context.Background(), f.env, f.runner, "all", 0, false, false, 0); code != 0 {
 			t.Errorf("learn map --since all = %d", code)
 		}
 	})
@@ -85,7 +85,7 @@ func TestMapBoundedWindowNamesSkippedTimestamplessSessions(t *testing.T) {
 	undatedTranscript(t, f, "sess-undated")
 
 	errOut := captureStderr(t, func() {
-		if code := learnMap(context.Background(), f.env, f.runner, "30d", 0, false, false, 0, nil); code != 0 {
+		if code := learnMap(context.Background(), f.env, f.runner, "30d", 0, false, false, 0); code != 0 {
 			t.Errorf("learn map = %d", code)
 		}
 	})

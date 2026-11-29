@@ -12,8 +12,8 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 )
 
-// Run runs one job now, exactly as the scheduler would: /bin/sh from home,
-// the recur env set, output appended to <state>/<name>.log with start and
+// Run runs one job now like the scheduler: /bin/sh from home, the caller's
+// env plus the recur env, output appended to <state>/<name>.log with start and
 // exit markers. echo mirrors output to it (a terminal, usually).
 func (s Setup) Run(name string, jobs map[string]config.Job, echo io.Writer) (int, error) {
 	job, ok := jobs[name]

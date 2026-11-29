@@ -15,7 +15,6 @@ import (
 
 	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/config"
-	"github.com/micahhausler/recall/internal/evidence"
 	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/harness/adapters"
 	"github.com/micahhausler/recall/internal/hook"
@@ -30,6 +29,12 @@ func isolateGit(t *testing.T) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// No background maintenance: a detached gc writing .git/objects races file snapshots.
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	t.Setenv("GIT_CONFIG_KEY_0", "maintenance.auto")
+	t.Setenv("GIT_CONFIG_VALUE_0", "false")
+	t.Setenv("GIT_CONFIG_KEY_1", "gc.auto")
+	t.Setenv("GIT_CONFIG_VALUE_1", "0")
 	t.Setenv("GIT_AUTHOR_NAME", "you")
 	t.Setenv("GIT_COMMITTER_NAME", "you")
 	t.Setenv("GIT_AUTHOR_EMAIL", "you@example.com")
@@ -85,7 +90,7 @@ func (r *scriptedRunner) Run(ctx context.Context, _ model.Call, input string) (s
 	return "Observation[correction]: Run go vet before saying a change is done.\n", model.Usage{}, nil
 }
 
-// hookFixture is a hook worker against a temp home: fake clock, scripted
+// hookFixture is the loop against a temp home: fake clock, scripted
 // runner, fake editor, a real fs store under home, review on a local
 // branch of the ~/.claude checkout, and the real claude harness reading
 // transcripts the test writes.
@@ -99,7 +104,7 @@ type hookFixture struct {
 
 func newHookFixture(t *testing.T) *hookFixture {
 	t.Helper()
-	return newHookFixtureWith(t, "[learn]\nreview = \"branch\"\n\n[hooks]\nmap = true\nlearn_every = 7\n").noOwnerEvidence()
+	return newHookFixtureWith(t, "[learn]\nreview = \"branch\"\n").noOwnerEvidence()
 }
 
 // noOwnerEvidence turns the owner-evidence check off.
@@ -215,192 +220,25 @@ func (f *hookFixture) stamp(name string) string {
 	return filepath.Join(hookStateDir(f.env), "hook-"+name+".stamp")
 }
 
+// loopOnce observes the window's quiet sessions and proposes from them,
+// and reports whether the propose settled.
+func (f *hookFixture) loopOnce(t *testing.T) bool {
+	t.Helper()
+	ctx := context.Background()
+	runner, err := f.env.newRunner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := learnMap(ctx, f.env, runner, fmt.Sprintf("%dd", mapWindowDays), 0, false, false, mapIdle); code != 0 {
+		t.Fatalf("observe = %d", code)
+	}
+	code, done := learnRun(ctx, f.env, runner, "", reduceWindow{}, false)
+	return code == 0 && done
+}
+
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// A fresh install with transcripts already on disk gets its first proposal
-// from the first worker run: the map reaches back over the retained
-// transcripts, bounded by the window `recall init` prints, instead of
-// starting from the moment the hook first fired.
-func TestHookWorkerFirstRunMapsBackfill(t *testing.T) {
-	f := newHookFixture(t)
-	f.transcript(t, "sess-old", f.clk.T.AddDate(0, 0, -5))
-
-	hookWork(f.env)
-
-	mapped := false
-	for _, in := range f.runner.calls {
-		if strings.Contains(in, "always run go vet") && !strings.Contains(in, "# CANDIDATES") {
-			mapped = true
-		}
-	}
-	if !mapped {
-		t.Error("the first run never mapped the retained transcript")
-	}
-	if got := f.pending(t); got != 1 {
-		t.Errorf("pending reviews after the first run = %d, want 1", got)
-	}
-	for _, p := range []string{"ledger.json", "learn/candidates.json"} {
-		if !exists(filepath.Join(f.home, ".local", "state", "recall", p)) {
-			t.Errorf("%s isn't under the home", p)
-		}
-	}
-	if !exists(f.stamp("learn")) {
-		t.Error("a reduce that read candidates didn't stamp the learn step")
-	}
-	// The recorded start is bounded: the default window back, not all of
-	// history and not the moment the hook fired.
-	data, err := os.ReadFile(filepath.Join(hookStateDir(f.env), "hook-map.since"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	since, err := time.Parse(time.RFC3339, string(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := f.clk.T.AddDate(0, 0, -mapWindowDays); !since.Equal(want) {
-		t.Errorf("recorded since = %v, want %v", since, want)
-	}
-}
-
-// A reduce with no candidates to read doesn't stamp the learn step as done,
-// so the first sessions to arrive are reduced the next day, not a week out.
-func TestHookWorkerLearnWaitsForCandidates(t *testing.T) {
-	f := newHookFixture(t)
-
-	// Day 0: nothing to map, so the reduce reads nothing.
-	hookWork(f.env)
-	if exists(f.stamp("learn")) {
-		t.Error("a reduce over nothing was stamped as the week's run")
-	}
-	if !exists(f.stamp("learn-tried")) {
-		t.Error("the empty reduce wasn't marked as tried; it would re-run each session end")
-	}
-	if got := f.pending(t); got != 0 {
-		t.Errorf("pending reviews with nothing mapped = %d, want 0", got)
-	}
-
-	// A day later a session exists; the next worker run proposes from it
-	// without waiting out hooks.learn_every.
-	f.clk.T = f.clk.T.Add(25 * time.Hour)
-	f.transcript(t, "sess-new", f.clk.T.Add(-7*time.Hour))
-	hookWork(f.env)
-	if got := f.pending(t); got != 1 {
-		t.Errorf("pending reviews a day after install = %d, want 1", got)
-	}
-	if !exists(f.stamp("learn")) {
-		t.Error("the reduce that read candidates didn't stamp the learn step")
-	}
-}
-
-// With learn.evidence set, the worker scans each source at most once a day,
-// like the archive step: a second session ending the same day doesn't re-run
-// the source's subprocess calls. `recall observe` by hand always scans.
-func TestHookWorkerEvidenceScansOncePerDay(t *testing.T) {
-	src := &evidence.Fake{}
-	evidence.Register("fake", func(o evidence.Options) (evidence.Source, error) { return src, nil })
-	f := newHookFixtureWith(t, "[learn]\nreview = \"branch\"\nevidence = [\"fake\"]\n\n[hooks]\nmap = true\nlearn_every = 7\n").noOwnerEvidence()
-
-	hookWork(f.env)
-	if got := len(src.Since); got != 1 {
-		t.Fatalf("evidence scans after the first worker run = %d, want 1", got)
-	}
-	f.clk.T = f.clk.T.Add(2 * time.Hour)
-	hookWork(f.env)
-	if got := len(src.Since); got != 1 {
-		t.Errorf("evidence scans after a second worker run the same day = %d, want 1", got)
-	}
-	f.clk.T = f.clk.T.Add(23 * time.Hour)
-	hookWork(f.env)
-	if got := len(src.Since); got != 2 {
-		t.Errorf("evidence scans the next day = %d, want 2", got)
-	}
-}
-
-// A machine with a recall recur job for a step never runs that step from a
-// hook as well. The job's command decides, step by step, so an unrelated
-// job blocks nothing.
-func TestHookWorkerSkipsStepsRecurJobsRun(t *testing.T) {
-	job := func(command string) string {
-		return "[recur.jobs.weekly]\nschedule = \"0 12 * * 1\"\ncommand = \"" + command + "\"\n"
-	}
-	base := "[learn]\nreview = \"branch\"\n\n[hooks]\nmap = true\narchive = true\nlearn_every = 7\n\n"
-	fixture := func(t *testing.T, toml string) *hookFixture {
-		return newHookFixtureWith(t, toml).noOwnerEvidence()
-	}
-
-	t.Run("map", func(t *testing.T) {
-		f := fixture(t, base+job("recall learn map --since 15d"))
-		f.transcript(t, "sess", f.clk.T.AddDate(0, 0, -2))
-		hookWork(f.env)
-		for _, in := range f.runner.calls {
-			if !strings.Contains(in, "# CANDIDATES") {
-				t.Error("the map ran from the hook beside the recur job that runs it")
-			}
-		}
-		if exists(filepath.Join(hookStateDir(f.env), "hook-map.since")) {
-			t.Error("the skipped map step still recorded a start")
-		}
-	})
-	t.Run("observe", func(t *testing.T) {
-		f := fixture(t, base+job("recall observe --idle 6h"))
-		f.transcript(t, "sess", f.clk.T.AddDate(0, 0, -2))
-		hookWork(f.env)
-		for _, in := range f.runner.calls {
-			if !strings.Contains(in, "# CANDIDATES") {
-				t.Error("the map ran from the hook beside the recur job that observes")
-			}
-		}
-		if exists(filepath.Join(hookStateDir(f.env), "hook-map.since")) {
-			t.Error("the skipped map step still recorded a start")
-		}
-	})
-	t.Run("archive", func(t *testing.T) {
-		f := fixture(t, base+job("recall archive-chats run"))
-		hookWork(f.env)
-		if exists(f.stamp("archive")) {
-			t.Error("the archive ran from the hook beside the recur job that runs it")
-		}
-	})
-	t.Run("archive with a redirect", func(t *testing.T) {
-		f := fixture(t, base+job("recall archive >> /tmp/recall.log 2>&1"))
-		hookWork(f.env)
-		if exists(f.stamp("archive")) {
-			t.Error("the archive ran from the hook beside the recur job that runs it with a redirect")
-		}
-	})
-	t.Run("learn", func(t *testing.T) {
-		f := fixture(t, base+job("recall learn run"))
-		f.transcript(t, "sess", f.clk.T.AddDate(0, 0, -2))
-		hookWork(f.env)
-		for _, in := range f.runner.calls {
-			if strings.Contains(in, "# CANDIDATES") {
-				t.Error("the reduce ran from the hook beside the recur job that runs it")
-			}
-		}
-		if exists(f.stamp("learn")) || exists(f.stamp("learn-tried")) {
-			t.Error("the skipped learn step was stamped")
-		}
-		if got := f.pending(t); got != 0 {
-			t.Errorf("pending reviews = %d, want none from the hook", got)
-		}
-	})
-	t.Run("unrelated job blocks nothing", func(t *testing.T) {
-		f := fixture(t, base+job("backup-home"))
-		hookWork(f.env)
-		if !exists(f.stamp("archive")) {
-			t.Error("an unrelated recur job kept the archive hook step from running")
-		}
-	})
-	t.Run("archive plumbing blocks nothing", func(t *testing.T) {
-		f := fixture(t, base+job("recall archive-chats check; recall archive build 2026-W45 out.tar.zst"))
-		hookWork(f.env)
-		if !exists(f.stamp("archive")) {
-			t.Error("a job that only checks or builds kept the archive hook step from running")
-		}
-	})
 }
 
 func TestHookSessionStart(t *testing.T) {
@@ -535,5 +373,32 @@ func TestLoadReposRepoNotes(t *testing.T) {
 		if c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
 			t.Errorf("%s: err = %v, want %q", c.dir, err, c.err)
 		}
+	}
+}
+
+// An older plugin's SessionEnd hook still calls session-end; it and work
+// do nothing, even with sessions on disk and the removed [hooks] keys on.
+func TestHookSessionEndDoesNothing(t *testing.T) {
+	f := newHookFixtureWith(t, "[learn]\nreview = \"branch\"\n\n[hooks]\nmap = true\narchive = true\nlearn_every = 7\n").noOwnerEvidence()
+	f.transcript(t, "sess", f.clk.T.AddDate(0, 0, -2))
+	t.Setenv("HOME", f.home)
+	t.Setenv(config.EnvVar, "")
+	t.Setenv(hook.GuardEnv, "")
+	for _, verb := range []string{"session-end", "work"} {
+		var code int
+		var out string
+		errOut := captureStderr(t, func() {
+			out = captureStdout(t, func() { code = run([]string{"hook", verb}) })
+		})
+		if code != 0 || out != "" || errOut != "" {
+			t.Errorf("hook %s = %d, stdout %q, stderr %q; want 0 and silent", verb, code, out, errOut)
+		}
+	}
+	entries, _ := os.ReadDir(hookStateDir(f.env))
+	for _, e := range entries {
+		t.Errorf("hook session-end left %s in the state dir", e.Name())
+	}
+	if _, err := os.Stat(filepath.Join(f.home, "recall-store")); !os.IsNotExist(err) {
+		t.Errorf("hook session-end wrote the store: %v", err)
 	}
 }

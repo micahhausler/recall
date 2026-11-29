@@ -27,12 +27,11 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 		fmt.Printf("backfill: %s\n", scrubOut(errText(err)))
 		return false
 	}
-	// One pass at a time: a session ending now starts the hook worker, and
-	// a sync takes the same lock.
+	// One pass at a time: a sync takes the same lock.
 	dir := hookStateDir(env)
 	release, ok := hook.Lock(filepath.Join(dir, "hook.lock"), workerStale, env.clk.Now())
 	if !ok {
-		fmt.Println("backfill: a sync or the session hook's worker is running; it observes these sessions instead")
+		fmt.Println("backfill: a sync is running; it observes these sessions instead")
 		return false
 	}
 	defer release()
@@ -53,7 +52,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 				fmt.Println()
 			}
 		}
-		if code := p.execute(ctx, nil, halfway); code != 0 {
+		if code := p.execute(ctx, halfway); code != 0 {
 			fmt.Fprintln(os.Stderr, "recall: backfill: the observe didn't finish; the next sync retries what it missed")
 		}
 		fmt.Printf("backfill: done in %s\n\n", env.clk.Now().Sub(start).Round(time.Second))

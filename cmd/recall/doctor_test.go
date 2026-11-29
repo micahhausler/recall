@@ -136,7 +136,7 @@ func TestDoctorTimer(t *testing.T) {
 	if code != 1 {
 		t.Errorf("dry run = %d", code)
 	}
-	wantIn(t, out, "- timer: cron doesn't match the declared jobs", "declared, not installed: ", "fix: recall recur sync", "--dry-run changed nothing")
+	wantIn(t, out, "- timer: cron doesn't match the declared jobs", "declared, not installed: ", "fix: say yes, and doctor reinstalls the timer", "--dry-run changed nothing")
 	if _, err := os.Stat(f.tab); err == nil {
 		t.Error("--dry-run wrote the crontab")
 	}
@@ -157,7 +157,71 @@ func TestDoctorTimer(t *testing.T) {
 	// Installed and no longer declared.
 	f.write(t, f.base, "")
 	_, out = f.run(t, doctorOpts{dryRun: true})
-	wantIn(t, out, "installed, not declared: ")
+	wantIn(t, out, "installed, not declared: ", "fix: say yes, and doctor removes the timer\n")
+
+	// Installed and turned off.
+	f.write(t, f.base, doctorTimerTOML+"enabled = false\n")
+	_, out = f.run(t, doctorOpts{dryRun: true})
+	wantIn(t, out, "installed, turned off: ", "fix: say yes, and doctor removes the timer\n")
+	if strings.Contains(out, "reinstall") {
+		t.Errorf("removal says reinstall:\n%s", out)
+	}
+	code, out = f.runWith(t, doctorOpts{}, "\r")
+	if code != 0 {
+		t.Errorf("remove = %d:\n%s", code, out)
+	}
+	wantIn(t, out, "Remove the timer? [Y/n]")
+	if tab, _ := os.ReadFile(f.tab); strings.Contains(string(tab), "recall-sync") {
+		t.Errorf("crontab still runs the timer: %s", tab)
+	}
+}
+
+// A new schedule on cron is a new line and an old one: a reinstall.
+func TestDoctorTimerScheduleChange(t *testing.T) {
+	f := newDoctorFixture(t, doctorTimerTOML)
+	if code, out := f.run(t, doctorOpts{yes: true}); code != 0 {
+		t.Fatalf("install = %d:\n%s", code, out)
+	}
+	f.write(t, f.base, strings.Replace(doctorTimerTOML, "0 12 * * 1", "0 9 * * 2", 1))
+	_, out := f.run(t, doctorOpts{dryRun: true})
+	wantIn(t, out, "installed, out of date: 0 12 * * 1", "declared, not installed: 0 9 * * 2", "fix: say yes, and doctor reinstalls the timer\n")
+	if strings.Contains(out, "turned off") || strings.Contains(out, "not declared") {
+		t.Errorf("a schedule change reads as a removal:\n%s", out)
+	}
+	_, out = f.runWith(t, doctorOpts{}, "\r")
+	wantIn(t, out, "Reinstall the timer? [Y/n]")
+}
+
+// CRON_TZ is part of the block, not a job.
+func TestDoctorTimerCronTZ(t *testing.T) {
+	tz := "[recur]\ncron_tz = \"America/Chicago\"\n\n"
+	f := newDoctorFixture(t, tz+doctorTimerTOML)
+	if code, out := f.run(t, doctorOpts{yes: true}); code != 0 {
+		t.Fatalf("install = %d:\n%s", code, out)
+	}
+	f.write(t, f.base, tz+doctorTimerTOML+"enabled = false\n")
+	_, out := f.runWith(t, doctorOpts{}, "\r")
+	wantIn(t, out, "installed, turned off: ", "Remove the timer? [Y/n]")
+	if strings.Contains(out, "turned off: CRON_TZ") {
+		t.Errorf("CRON_TZ reads as a job:\n%s", out)
+	}
+}
+
+// Removing a job other than the timer doesn't call it the timer.
+func TestDoctorRemovesTurnedOffJobs(t *testing.T) {
+	weekly := "[recur.jobs.weekly]\nschedule = \"0 13 * * 1\"\ncommand = \"recall archive\"\n"
+	f := newDoctorFixture(t, doctorTimerTOML+"\n"+weekly)
+	if code, out := f.run(t, doctorOpts{yes: true}); code != 0 {
+		t.Fatalf("install = %d:\n%s", code, out)
+	}
+	f.write(t, f.base, doctorTimerTOML+"\n"+weekly+"enabled = false\n")
+	_, out := f.run(t, doctorOpts{dryRun: true})
+	wantIn(t, out, "installed, turned off: ", "fix: say yes, and doctor removes the jobs the config turned off or no longer declares")
+	_, out = f.runWith(t, doctorOpts{}, "\r")
+	wantIn(t, out, "Remove the turned-off jobs? [Y/n]")
+	if strings.Contains(out, "Remove the timer?") {
+		t.Errorf("asks to remove the timer:\n%s", out)
+	}
 }
 
 func TestDoctorNoTerminalChangesNothing(t *testing.T) {
@@ -166,7 +230,7 @@ func TestDoctorNoTerminalChangesNothing(t *testing.T) {
 	if code != 1 {
 		t.Errorf("code = %d", code)
 	}
-	wantIn(t, out, "fix: recall recur sync", "run recall config doctor in a terminal")
+	wantIn(t, out, "fix: say yes, and doctor reinstalls the timer", "run recall config doctor in a terminal")
 	if _, err := os.Stat(f.tab); err == nil {
 		t.Error("doctor without a terminal wrote the crontab")
 	}
@@ -239,6 +303,18 @@ func TestDoctorHostDrift(t *testing.T) {
 		if _, ok := c.Get("host"); ok {
 			t.Error("doctor wrote a host the store holds")
 		}
+	}
+}
+
+// An older release's hook stamp counts as this machine archiving.
+func TestDoctorHostDriftAfterHookArchive(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	if err := f.st.PutIfAbsent(context.Background(), archive.Key("claude", "laptop-b", archive.Week{Year: 2026, Num: 45}), strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, filepath.Join(hookStateDir(&archiveEnv{home: f.home}), "hook-archive.stamp"), "")
+	if code, out := f.run(t, doctorOpts{}); code != 1 || !strings.Contains(out, `the store holds no archive under "laptop-a"`) {
+		t.Errorf("drift after a hook archive = %d:\n%s", code, out)
 	}
 }
 
@@ -389,6 +465,22 @@ func TestDoctorYesRemovesOnlyRemovedKeys(t *testing.T) {
 	got, _ := os.ReadFile(drop)
 	if strings.Contains(string(got), "ledger") || !strings.Contains(string(got), "from_a_newer_recall = true") {
 		t.Errorf("drop-in =\n%s", got)
+	}
+}
+
+// --yes removes an older init's [hooks] keys, table and all.
+func TestDoctorYesRemovesHooks(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	drop := filepath.Join(filepath.Dir(f.base), "config.d", "50-mine.toml")
+	f.write(t, drop, "[learn]\nreview = \"branch\"\n\n[hooks]\nmap = true\narchive = true\nlearn_every = 7\n")
+	_, out := f.run(t, doctorOpts{yes: true})
+	wantIn(t, out, "recall config doctor removes the [hooks] table")
+	if got, _ := os.ReadFile(drop); strings.Contains(string(got), "hooks") || !strings.Contains(string(got), "review = \"branch\"") {
+		t.Errorf("drop-in =\n%s", got)
+	}
+	c, err := config.Load(f.base)
+	if err != nil || len(c.Warnings()) != 0 {
+		t.Errorf("warnings after: %v, %v", c.Warnings(), err)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/version"
 )
 
 // The store holds the authoritative rule ledger for every machine that
@@ -125,9 +126,10 @@ const storeReviewsPrefix = "analysis/reviews/"
 // HostReviews is one host's batch of reviews the store ledger lacked when
 // they were recorded.
 type HostReviews struct {
-	Host    string   `json:"host"`
-	Written string   `json:"written"`
-	Reviews []Review `json:"reviews"`
+	Host          string   `json:"host"`
+	RecallVersion string   `json:"recall_version,omitempty"`
+	Written       string   `json:"written"`
+	Reviews       []Review `json:"reviews"`
 }
 
 // PutHostReviews writes the reviews on l that the store's newest ledger
@@ -159,7 +161,7 @@ func PutHostReviews(ctx context.Context, st store.Store, host string, l *Ledger,
 	// The key hashes the review keys, not the time, so writing the same
 	// batch again lands on the same object instead of piling up copies.
 	key := storeReviewsPrefix + host + "/" + shortHash(keys...) + ".json"
-	return key, putJSON(ctx, st, key, HostReviews{Host: host, Written: now.UTC().Format(time.RFC3339), Reviews: missing})
+	return key, putJSON(ctx, st, key, HostReviews{Host: host, RecallVersion: version.Version, Written: now.UTC().Format(time.RFC3339), Reviews: missing})
 }
 
 // MergeHostReviews folds every host's review objects into l, deduped by the

@@ -485,12 +485,12 @@ func printInitNext(s *config.Settings, ch initChoice, claude, observed, timerOK,
 		step("The timer isn't installed; fix the error above, then run `recall recur sync`.")
 	case timerOn:
 		step("The timer runs `recall sync` %s; `recall status` shows its last run.", config.ScheduleWords(timer.Schedule))
-	case anyStepCovered(s):
-		step("Your recur jobs run the loop (`recall recur list`); `recall init --reconfigure` replaces them with the `recall sync` timer.")
+	case s.Recur.RunsLoop(ch.proposes):
+		step("Your recur jobs run every step of the loop (`recall status` names them); `recall init --reconfigure` replaces them with the `recall sync` timer.")
 	default:
 		step("Run `recall sync` each week, or `recall init --reconfigure` to schedule it.")
 	}
-	if ch.proposes && !s.Recur.Covers(config.StepLearn) && !(s.Hooks.LearnEvery > 0 && config.HookRunsLoop(s.Harnesses)) {
+	if ch.proposes && !s.Recur.JobRuns("propose") {
 		step("Nothing proposes on a schedule on this machine; `recall sync` or `recall propose` sends proposals when you run it.")
 	}
 	if !observed {
@@ -715,7 +715,7 @@ func (q *initQuestions) askRepos() error {
 // askTimer asks whether to run `recall sync` on the timer.
 func (q *initQuestions) askTimer() error {
 	c := q.c
-	if !q.unset("recur.jobs."+config.SyncJob+".command") || !(q.f.reconfigure || !anyStepCovered(q.env.settings)) {
+	if !q.unset("recur.jobs."+config.SyncJob+".command") || !(q.f.reconfigure || !q.env.settings.Recur.RunsLoop(q.ch.proposes)) {
 		return nil
 	}
 	what := "archives and observes"
@@ -726,11 +726,18 @@ func (q *initQuestions) askTimer() error {
 	if on, ok := c.Get("recur.jobs." + config.SyncJob + ".enabled"); ok && on == false {
 		def = 1
 	}
+	no := "no: I'll run `recall sync` myself"
 	if old := stepJobs(q.env.settings); len(old) > 0 {
 		what += ", and turns off " + strings.Join(old, ", ") + ", which it replaces"
+		switch {
+		case q.f.reconfigure && q.env.settings.Recur.OwnJobsRunLoop(q.ch.proposes):
+			no = "no: keep " + strings.Join(old, ", ") + ", which already " + plural(len(old), "runs", "run") + " every step"
+		case q.f.reconfigure:
+			no += ", and turn off " + strings.Join(old, ", ")
+		}
 	}
 	i, err := q.choose("Run automatically?", "",
-		[]prompt.Option{{Label: "yes: " + config.ScheduleWords(config.TimerSchedule(c)) + ", `recall sync` " + what}, {Label: "no: I'll run `recall sync` myself"}}, def)
+		[]prompt.Option{{Label: "yes: " + config.ScheduleWords(config.TimerSchedule(c)) + ", `recall sync` " + what}, {Label: no}}, def)
 	if err != nil {
 		return err
 	}
@@ -794,7 +801,7 @@ func stepJobs(s *config.Settings) []string {
 		if name == config.SyncJob {
 			continue
 		}
-		for _, step := range []string{config.StepArchive, config.StepMap, config.StepLearn} {
+		for _, step := range config.LoopSteps {
 			if config.RunsStep(j.Command, step) {
 				out = append(out, name)
 				break
@@ -802,11 +809,6 @@ func stepJobs(s *config.Settings) []string {
 		}
 	}
 	return out
-}
-
-// anyStepCovered reports whether an enabled recur job runs a loop step.
-func anyStepCovered(s *config.Settings) bool {
-	return s.Recur.Covers(config.StepArchive) || s.Recur.Covers(config.StepMap) || s.Recur.Covers(config.StepLearn)
 }
 
 // cantObserve says why init can't observe now, or "".
@@ -850,7 +852,7 @@ func recurPlanned(plan []config.KV) bool {
 // scheduler, and reports whether it did.
 func installTimer(env *archiveEnv) bool {
 	warn := func(err error) {
-		fmt.Printf("warning: couldn't install the timer: %v; `recall recur sync` installs it\n", err)
+		fmt.Printf("warning: couldn't install the timer: %v; `recall config doctor` installs it\n", err)
 	}
 	self, err := os.Executable()
 	if err != nil {

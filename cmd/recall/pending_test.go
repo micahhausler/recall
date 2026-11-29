@@ -93,7 +93,7 @@ func observeOnce(t *testing.T, f *hookFixture) (calls int, stdout, stderr string
 	before := len(f.runner.calls)
 	stderr = captureStderr(t, func() {
 		stdout = captureStdout(t, func() {
-			if code := learnMap(context.Background(), f.env, f.runner, "30d", 0, false, false, 0, nil); code != 0 {
+			if code := learnMap(context.Background(), f.env, f.runner, "30d", 0, false, false, 0); code != 0 {
 				t.Errorf("observe = %d", code)
 			}
 		})
@@ -372,7 +372,7 @@ func TestPendingFilesHoldRedactedText(t *testing.T) {
 	f.env.settings.Archive.Redact = true
 	r := &tokenRunner{}
 	captureStderr(t, func() {
-		captureStdout(t, func() { learnMap(context.Background(), f.env, r, "30d", 0, false, false, 0, nil) })
+		captureStdout(t, func() { learnMap(context.Background(), f.env, r, "30d", 0, false, false, 0) })
 	})
 	if len(r.calls) == 0 {
 		t.Fatal("no model call")

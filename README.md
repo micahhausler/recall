@@ -5,23 +5,24 @@
 Every time you interact with an LLM, you spend time and attention steering it toward your goal.
 You remember your past sessions, but each new session starts with no memory of your corrections or the model's own failures.
 So you end up writing long prompts full of safeguards, hoping to get what you want on the first try.
-Some of those safeguards move into rule files loaded into every session, such as `~/.claude/CLAUDE.md` or `~/AGENTS.md`. That helps, but every line costs context in every session, and someone has to keep the file pruned.
+Some of those safeguards move into rule files loaded into every session, such as `~/.claude/CLAUDE.md` or `~/AGENTS.md`.
+That helps, but every line costs context in every session, and someone has to keep the file pruned.
 
 `recall` learns from your agent sessions and turns those lessons into rules, skills, and tools.
 
-It works by reading your session transcripts with a small model to find repeated instructions, workflows, skills, and failures across sessions and even across harnesses.
-Once a pattern shows up often enough, recall proposes candidate rules, skills, and tools to you in a GitHub pull request or an on-disk git branch.
-`recall` never edits a live file, every change waits for your review.
+It reads your session transcripts with Sonnet by default and observes your corrections, the context you repeat, the workflows you walk the agent through, skills it should have used, and its tool failures, across sessions and across coding agents.
+Once a lesson shows up in two sessions, or in one where you said "always" or "never", recall proposes a new or reworded rule, a skill, or a script, and sends it to you as a GitHub pull request or a local git branch.
+`recall` never edits a live file: every change waits for your review.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/recall-loop-dark@2x.png">
-  <img alt="The recall learning loop: sessions write transcripts to local disk; a session-end hook on every host archives them and maps them to observations in the store; the store's one reducer reduces observations into proposals and applies them as pull requests or local branches; you review, and merged changes update the live context the next session reads." src="docs/img/recall-loop@2x.png">
+  <img alt="The recall learning loop: agent sessions write transcripts to local disk; every machine archives them and observes them into the store; one machine turns the observations into proposed edits and opens them as pull requests or local branches; you review each change, a closed or dropped change counts as a rejection, and merged changes update the live context the next session reads." src="docs/img/recall-loop@2x.png">
 </picture>
 
-## Tenets
+## Rules are earned, and you own your context
 
-- **Corrections should stick.** A correction can be a one-off, so recall waits until it comes up again.
-  Once it has, you shouldn't have to make it a third time.
+- **Corrections should stick.** A correction can be a one-off, so recall waits for a second session, or for one where you said "always" or "never".
+  After that, you shouldn't have to make it a third time.
 - **Rules are earned.** A rule or skill stays only while your sessions keep showing it's needed.
   Every line costs context in every session, so one that stops earning its place goes.
 - **You own your context.** You decide how much it changes on its own.
@@ -32,146 +33,152 @@ Once a pattern shows up often enough, recall proposes candidate rules, skills, a
 - **Memory, and nothing else.** recall captures sessions, archives them, and learns from them.
   A feature that isn't about what your agent should remember belongs elsewhere.
 
-## How it works
+## A timer, weekly by default, does the work, and every change waits for your review
 
-recall runs in four steps:
+`recall sync` runs each step that is due:
 
-- **Archive:** save each week's session transcripts to the store, one compressed tarball per harness, machine, and week.
-- **Map:** a model reads each new or changed session once and records observations: your corrections, context you repeated, tool failures, skills it should have used, and rules it followed or broke.
-- **Reduce:** group alike observations across sessions and hosts into counted candidates. 
-  From those, propose new or reworded rules, skill changes, retiring rules no session has needed lately, and scripts for rules that code can enforce.
-- **Propose:** stage each proposal as its own commit in a git worktree, never a live file, and send each changed repo to you for review as a pull request or a local branch.
+- **Archive:** each finished week of transcripts goes to the store as one compressed tarball per agent and machine.
+- **Observe:** a model reads each new or changed session once it has been quiet for 6 hours, and records what it noticed.
+- **Propose:** once a week, the proposing machine turns the observations into proposals and stages each one as its own commit in a fresh git worktree, never in a live file.
 
-The model calls go through your harness's own command-line tool, so they use the login and billing you already have.
-`recall report` shows what the map found with no model call: each lesson your sessions repeat, with how many sessions, when, and a short quote of your own words, then a report card of the rules already in your context files, each broken, followed, or never relevant, with counts.
+`recall init` installs a timer that runs `recall sync`, every Monday at noon by default, through cron on Linux or a LaunchAgent on macOS, and only when you answer yes to "Run automatically?".
+`recall init --advanced` asks for another schedule, and `recall init --reconfigure` keeps the one already set.
+With no timer, nothing runs until you run `recall sync` yourself.
+`recall recur check` shows whether the timer matches the config, and `recall recur sync` reinstalls it after its schedule changes.
+`recall recur list` shows each job and the file that declares it, and `recall recur run <name>` runs one now.
 
-Read more: the [learning loop design](docs/learning.md), and [`config.reference.toml`](config.reference.toml) for every key.
+Proposals change your global context files, such as `~/.claude/CLAUDE.md`, your skills and scripts directories (`~/.claude/skills` and `~/bin` by default), and the context files of the repos you list in `learn.repos`.
+`learn.repos` is an allow list: `recall init` asks which of the repos your sessions ran in may get proposals, and recall never adds a repo on its own.
+Each of those files and directories has to sit in a git checkout.
 
-## Requirements
+Model calls go through your agent's own CLI, such as `claude -p`.
+Observing sessions and choosing proposals run it with no tools.
+Only the step that writes the proposed edits gets tools, and only file tools confined to its git worktrees, with no shell.
+Through Kiro CLI that step gets no tools either, and recall writes the files the model returns.
 
-Archiving needs only the `recall` binary.
-The rest depends on what you turn on.
+`recall report` shows what recall noticed, with no model call: each lesson your sessions repeat, with how many sessions and a short quote of your own words, then a report card of the rules already in your context files.
 
-- `git` for learning. Proposals are staged on a git branch, so every context file has to sit in a git checkout.
-- `claude` or `kiro-cli` for learning. Model calls go through your harness's own CLI.
-- `gh` for review by pull request (`learn.review = "pr"`) and the `github` evidence source.
-- `cron` or `launchd` for schedules installed by `recall recur`.
-- AWS credentials for an S3 store. recall talks to S3 itself, so the AWS CLI is optional.
-- Go to build from source.
+## Your sessions reach only the model, the store, and your pull requests
 
-## Install
+- **Session text goes to the model** through your agent's CLI, with the login and billing that CLI already uses.
+- **Archives and observations go to the store.** The default store is the local directory `~/recall-store`, so nothing leaves the machine; an S3 store is a bucket in your AWS account.
+- **Pull requests carry the diff** and the proposals behind it, each with its rule text and one sentence of why, and go to each repo's own remote.
+- **The branch pushes to `origin` with your own git credentials, and `gh` opens the pull request with its login.**
+  With `recall init --advanced`, a GitHub App's bot does both through [`recall-github-app`](docs/github-app.md) instead.
 
-With Homebrew, on macOS or Linux; the tap is this repo:
+Redaction of session transcripts and observations is on by default.
+Secret-shaped text becomes `[REDACTED:<kind>]` in weekly archives, stored observations, and the text every model call reads, including the observation text and quotes propose sends.
+It catches cloud keys, vendor tokens such as GitHub, Slack, Stripe, and npm tokens, private key blocks, credential headers, JWTs, passwords in URLs and command flags, and passwords, secrets, and tokens in assignments.
+Redaction matches token shapes, so a secret in any other shape gets through, and your transcripts on disk stay as they are.
+`recall config set archive-chats.redact false` turns it off, for an archive that must hold the transcripts byte for byte ([`docs/store.md`](docs/store.md)).
+
+## Each observed session is a paid model call
+
+`recall init` turns on paid model calls on a timer, so its summary prices them before you confirm.
+It shows the observe calls for the window you pick now, and a weekly figure at your last 30 days' pace, from the observe model's published price.
+The proposing machine adds one propose and one apply model call a week.
+On an S3 store, the summary also prices the storage.
+
+## Homebrew installs recall, and `recall init` sets it up
 
 ```sh
 brew tap micahhausler/recall https://github.com/micahhausler/recall
 brew install --cask recall
+recall init
 ```
 
-With Go:
+`recall init` asks a few questions, shows what it will turn on and what it costs, and changes nothing until you confirm.
+`recall init --dry-run` prints that summary and changes nothing.
 
-```sh
-go install github.com/micahhausler/recall/cmd/recall@latest
-```
+Proposals are commits on a branch, so every context file has to sit in a git checkout.
+The summary `recall init` prints names each one that doesn't, with the `git init` that fixes it; observe and report still run, and proposals for that file wait until it is in a checkout.
 
-Or download a release archive for macOS or Linux on amd64 or arm64 from the releases page; `checksums.txt` beside them has each archive's SHA-256.
+recall reads Claude Code and Kiro CLI sessions.
+Archiving needs only the binary, and observe and propose call `claude` or `kiro-cli` for the model.
+Review by pull request needs `gh`, and the timer needs cron or launchd.
 
-To use the skills, install the repo as a Claude Code plugin:
+`go install github.com/micahhausler/recall/cmd/recall@latest` builds it from source.
+Release archives cover macOS and Linux on amd64 and arm64, and `checksums.txt` beside them has each archive's SHA-256.
+
+The skills come with the Claude Code plugin, and run in Claude Code, not the Claude desktop app:
 
 ```sh
 claude plugin marketplace add micahhausler/recall
 claude plugin install recall@recall
 ```
 
-The skills run in Claude Code (not the Claude desktop app) and drive the `recall` binary, which reads transcripts from every enabled harness.
+## You review a proposal by keeping or dropping its commit
 
-Then set up the machine:
+`recall proposals` lists each proposal recall sent and what became of it: merged, closed, or pending.
+recall sends no other notification.
+
+- **Drop a commit to reject one proposal.** Each proposal is its own commit, and recall checks the merged result, so a dropped proposal counts as rejected.
+- **A rejection sticks.** A rejected proposal comes back only reworded, and only on evidence from later sessions.
+- **Merge a local branch itself.** A squash or cherry-pick of a local branch reads as a rejection; a pull request can merge any way.
+
+## The questions `recall init` asks decide what recall turns on
+
+Enter takes each default, and `recall init` skips a question a config file already answers.
+
+| Question | What it sets |
+| --- | --- |
+| Will this machine write proposals? | "Yes, it's my only machine" keeps the store in `~/recall-store`; "yes, and other machines will join" uses an S3 bucket, creating it when none answers; "no, join an existing store" uses another machine's bucket and skips the review and repos questions. |
+| How do you want to review proposals? | A local branch in each checkout (`learn.review = "branch"`, the default), or a pull request through `gh` (`"pr"`). |
+| Which of these repos may get proposals to their own context files? | `learn.repos`, from the repos your sessions ran in; none is fine. |
+| Run automatically? | The timer that runs `recall sync`, every Monday at noon unless `--advanced` picks another schedule. |
+| See results now? | Observes the last 7, 30, or 90 days, or every session, then prints the report, or observes nothing with "not now"; on the proposing machine it then asks whether to send the first proposals now or at the next sync. |
+
+`recall init --reconfigure` asks every question again.
+`recall init --advanced` then asks what nearly everyone leaves at its default, such as pull requests as a bot, the models, which agents stay on, and the timer's schedule.
+[`config.example.toml`](config.example.toml) is what `recall init` writes when Enter takes every default.
+
+## More than one machine shares an S3 store
+
+Each machine's default store is its own directory, so sharing what recall learns needs S3.
+On the first machine, answer "yes, and other machines will join": `recall init` asks for an AWS profile that runs recall and one that creates the bucket, creates the bucket, prints the IAM policy each profile needs, and prints the command the other machines run:
 
 ```sh
-recall init
+recall init --join s3://<bucket>
 ```
 
-`recall init` sets a machine up in a terminal: it asks at most five questions, and Enter takes each default.
-It asks whether this machine writes proposals, how to review them, which repos your sessions ran in may get proposals, whether to run `recall sync` on a weekly timer, and whether to observe recent sessions now, with each window's cost beside it.
-Before it writes anything, `recall init` prints one screen: what turns on, what leaves the machine, redaction, the cost now and per week, the files it writes, and how to undo it.
-It then asks "Good to go?", and `recall init --dry-run` prints the screen and changes nothing.
-Redaction is on by default: secret-shaped tokens are replaced in weekly archives, stored observations, and the session text sent to the model, and a secret in any other shape gets through ([`docs/store.md`](docs/store.md)).
-On the machine that writes proposals, init sends the first proposals right after the report unless you choose the next sync.
-`recall init --reconfigure` asks every question again, and `recall init --claim` makes this machine the one that writes proposals.
-`recall init --advanced` then asks what nearly everyone leaves at its default, such as pull requests as a bot, the models, which agents stay on, and the timer's schedule; [`config.reference.toml`](config.reference.toml) lists each key it sets.
-The plugin also installs the session-end hook, which does nothing until `[hooks]` in your config turns a step on, and the session-start hook, which does nothing until `learn.repo_notes` names your notes for repos recall doesn't change ([`docs/learning.md`](docs/learning.md)).
+On the joining machine, `recall init` asks for its run profile.
+One machine, the proposing machine, turns everyone's observations into proposals; every other machine only archives and observes its own sessions.
+The first machine to set up the store claims that role, and `recall init --claim` moves it to the machine you run it on.
+[`docs/store.md`](docs/store.md) has the policies and the store's layout.
 
-In Kiro CLI, `recall init` installs the `keep` skill as a Kiro power when the kiro harness is on (`recall config set harness.kiro.enabled true`), from files built into the binary, and rerunning it after an upgrade replaces the installed power.
-The Kiro IDE can import the repository as a power from its GitHub URL.
+## `recall status` shows what is on, and `recall init --reconfigure` turns it off
 
-Kiro's session-end hook kills every process it starts, so it can't run recall's background worker; the weekly timer `recall init` installs runs the loop for every harness.
+`recall status` shows what is on, the timer and its last run, the proposing machine, and pending proposals, and prints the command that turns an agent off.
+`recall init --reconfigure`, answered no at "Run automatically?", removes the timer.
+Recur jobs of your own that already run every step stay on, and a job that runs only some steps turns off with the timer.
+`recall config doctor` checks the setup against the machine and the store, says what broke, and offers the fix, such as reinstalling a timer that went missing.
 
-## Supported harnesses
+To uninstall, remove the timer as above, turn off any recur job of your own that runs a step, and confirm `recall status` shows none, then:
 
-recall supports Claude Code and Kiro CLI.
+```sh
+claude plugin uninstall recall@recall
+brew uninstall --cask recall
+rm -r ~/.config/recall ~/.local/state/recall
+```
 
-| Harness | Transcripts | Context files | Runner |
-| --- | --- | --- | --- |
-| `claude` (on by default) | `~/.claude/projects` | `~/.claude/CLAUDE.md` and its `@` imports | `claude -p` |
-| `kiro` | `~/.kiro/sessions`, both the v2 and v3 engine layouts | `~/.kiro/steering/**/*.md`, including `AGENTS.md`, and the Markdown files they link | `kiro-cli chat --no-interactive` |
+With the kiro harness on, `kiro-cli powers uninstall recall` removes the Kiro power.
+A local store is `~/recall-store` unless `store.path` names another directory, and `recall status` prints it, so remove it too; an S3 store's bucket stays until you delete it.
+[`docs/github-app.md`](docs/github-app.md) names where `recall-github-app` keeps its own config and key, which uninstalling recall leaves in place.
 
-Harnesses recall has no adapter for plug in out of tree: a `[harness.<name>]` table reads a known harness's transcripts from another home, or recall's own normalized events, which an import plugin can fetch from systems recall can't read in place.
-[`docs/harnesses.md`](docs/harnesses.md) covers both.
+## The docs cover every command, key, and harness
 
-Claude Code isn't required.
-With `harness.claude` off, the loop's defaults follow Kiro: `learn.runner` is `kiro`, and graduated skills land in `~/.kiro/skills`.
-The kiro runner applies through text mode: Kiro trusts a tool on any path, so it can't keep edits inside the apply worktrees, and it gets no tools.
-Its input carries the files the proposals change, it answers with each changed file whole, and recall writes only the paths it listed, inside the worktrees.
+- [`docs/commands.md`](docs/commands.md): every command, including the ones the timer, skills, and scripts call (`recall --help --all`).
+- [`docs/config.md`](docs/config.md): the layered config, extension files, and every key's default; [`config.reference.toml`](config.reference.toml) comments each key.
+- [`docs/harnesses.md`](docs/harnesses.md): Claude Code, Kiro CLI, and agents recall has no adapter for, through a known format or an import plugin.
+- [`docs/learning.md`](docs/learning.md): the design of the learning loop.
+- [`docs/store.md`](docs/store.md): the store's keys, IAM policies, and redaction.
+- [`docs/github-app.md`](docs/github-app.md): `recall-github-app`, an optional cask (`brew install --cask recall-github-app`) whose bot opens recall's pull requests so you approve them as yourself.
 
-## Skills drive the binary from inside a session
+### Skills drive the binary from inside a session
 
 - [`keep`](skills/keep/SKILL.md): Propose up to three lessons at the end of a session and apply the ones you approve.
-- [`archive-chats`](skills/archive-chats/SKILL.md): Check or run the weekly archive; `recall init` sets up an S3 bucket.
-- [`recur`](skills/recur/SKILL.md): Declare, change, sync, or debug recurring jobs.
+- [`recur`](skills/recur/SKILL.md): Change the timer's schedule, and turn off or debug a recurring job.
 - [`report-issue`](skills/report-issue/SKILL.md): Draft a GitHub issue on this repo and file it only after you approve the text.
-
-### Extend
-
-Add your own steps to a recall skill or the reduce and apply prompts without forking them.
-List files under `[extensions]`, keyed by skill name (`keep`, `recur`, `archive-chats`, `report-issue`), `learn-reduce`, or `learn-apply`:
-
-```toml
-[extensions]
-keep = ["~/.config/recall/keep.md"]
-```
-
-Each skill ends with an "Owner additions" section that loads `recall extension <name>` when the skill starts, and the reduce and apply steps append `learn-reduce` and `learn-apply` to their input as owner instructions.
-The files are instructions with the skill's permissions, so keep them in your own dotfiles.
-For tools of your own, keep a separate private repo or plugin and point these files at it.
-
-## Configure
-
-Config is TOML, layered: `~/.config/recall/config.toml`, then every `~/.config/recall/config.d/*.toml` in lexical order.
-A later file wins key by key; `enabled = false` in a later file turns off a job or harness an earlier one declared.
-`$RECALL_CONFIG` overrides the base path.
-
-[`config.example.toml`](config.example.toml) is what `recall init` writes, and [`config.reference.toml`](config.reference.toml) documents every key you set.
-
-```sh
-recall config show                 # the merged result, with the file and line each value came from
-recall config show --defaults      # every key with the value recall uses on this machine, marking the keys your files set
-recall config get store.kind       # one value
-recall config set store.kind s3    # writes only to config.d/90-set.local.toml, never to a file you edited
-```
-
-An S3 store is a bucket `recall init` creates on the first machine, and the others join with the `recall init --join` command it prints.
-[`docs/store.md`](docs/store.md) has the setup and run IAM policies init prints.
-
-## A GitHub App for recall's pull requests
-
-`recall-github-app` is an optional credential command that mints a GitHub App installation token for each repository, so the App's bot opens recall's pull requests and you approve them as yourself.
-It ships as its own cask from the same tap:
-
-```sh
-brew install --cask recall-github-app
-```
-
-[`docs/github-app.md`](docs/github-app.md) covers registering the App, where its key lives, and rotation.
 
 ## Inspirations
 

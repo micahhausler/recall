@@ -216,7 +216,7 @@ func TestRepoTargetNeedsRepoEvidence(t *testing.T) {
 // reword of a repo rule, a changed skill inside a listed checkout, and a
 // graduate of a repo rule must cite only that repo's sessions; a retire
 // removes text and is never scope-checked.
-func TestScopeProblemCoversRewordSkillGraduate(t *testing.T) {
+func TestScopeProblemChecksRewordSkillGraduate(t *testing.T) {
 	// A real directory, resolved: on macOS /home is a symlink, which
 	// Resolve would follow away from a literal path under it.
 	home := review.Resolve(t.TempDir())

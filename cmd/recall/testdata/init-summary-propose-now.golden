@@ -38,4 +38,4 @@ Writes:
 Undo:
   - rm ~/.config/recall/config.d/90-set.local.toml
   - rm -r ~/recall-store ~/.local/state/recall
-  - then recall recur sync, which removes the timer
+  - then recall config doctor, which removes the timer when you say yes

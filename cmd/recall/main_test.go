@@ -19,6 +19,7 @@ var commandAudience = map[string]bool{
 	"status":        true,
 	"proposals":     true,
 	"config":        true,
+	"recur":         true,
 	"observe":       false,
 	"archive":       false,
 	"propose":       false,
@@ -28,7 +29,6 @@ var commandAudience = map[string]bool{
 	"hook":          false,
 	"extension":     false,
 	"events":        false,
-	"recur":         false,
 	"learn":         false,
 	"archive-chats": false,
 }

@@ -4,6 +4,7 @@ The store is a local directory or an S3 bucket that every machine sharing it rea
 A local store needs no setup beyond the directory.
 An S3 store is one bucket that `recall init` creates on the first machine, and every other machine joins with `recall init --join s3://<bucket>`.
 It needs two IAM policies: one for the profile that creates the bucket, once, and one for the profile every machine runs with.
+recall talks to S3 itself, so the AWS CLI is optional.
 
 ## Init asks for the profiles and names the bucket
 

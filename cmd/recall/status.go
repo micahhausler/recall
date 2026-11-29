@@ -189,66 +189,64 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 	} else if plan, err := sched.Sync(jobs, true, io.Discard); err != nil {
 		line("timer:", "%s, unreadable: %s", d.scheduler, clean(err))
 	} else if len(plan) > 0 {
-		line("timer:", "%s, out of date (%d %s); recall recur sync installs it", d.scheduler, len(plan), plural(len(plan), "change", "changes"))
+		does, _ := timerFix(plan)
+		line("timer:", "%s, out of date (%d %s); recall recur sync %s", d.scheduler, len(plan), plural(len(plan), "change", "changes"), does)
 	} else if len(jobs) == 0 {
 		line("timer:", "none")
 	} else {
 		line("timer:", "%s, %d %s installed", d.scheduler, len(jobs), plural(len(jobs), "job", "jobs"))
 	}
 
-	h := s.Hooks
-	hookLoop := config.HookRunsLoop(s.Harnesses)
-	steps := []struct {
-		name, step, stamp, offKey, offValue string
-		hookOn                              bool
-	}{
-		{"archive", config.StepArchive, "archive", "hooks.archive", "false", h.Archive},
-		{"observe", config.StepMap, "map", "hooks.map", "false", h.Map},
-		{"propose", config.StepLearn, "learn", "hooks.learn_every", "0", h.LearnEvery > 0},
+	// timerOff: the timer is declared and turned off, so plain init won't ask.
+	timerOff := false
+	if c, err := config.Load(d.base); err == nil {
+		_, declared := c.Get("recur.jobs." + config.SyncJob + ".command")
+		_, on := jobs[config.SyncJob]
+		timerOff = declared && !on
 	}
-	for _, step := range steps {
-		label := step.name + ":"
-		hookOff := fmt.Sprintf("recall config set %s %s", step.offKey, step.offValue)
-		names := coveringJobs(jobs, step.step)
-		switch {
-		case len(names) > 0:
-			last := "never run"
-			if when, note, ran := lastRun(env, runSource{job: names[0]}); ran {
-				last = "last run " + when.In(d.loc).Format("2006-01-02 15:04") + note
+	for _, step := range config.LoopSteps {
+		label := step + ":"
+		if step == "propose" && storeDown == "" && reducer != s.Host {
+			if reducer == "" {
+				line(label, "no machine proposes for this store yet; recall init --claim makes this one the proposing machine")
+			} else {
+				line(label, "not this machine; %s proposes", reducer)
 			}
-			line(label, "timer job %s (%s), %s", names[0], jobs[names[0]].Schedule, last)
-			var off []string
-			for _, n := range names {
-				off = append(off, "recall config set recur.jobs."+n+".enabled false")
+			continue
+		}
+		names := coveringJobs(jobs, step)
+		if len(names) == 0 {
+			switch {
+			case timerOff:
+				line(label, "off; recall init --reconfigure turns the timer back on")
+			default:
+				line(label, "off; recall init offers the timer")
 			}
-			// The hook takes the step back once no job runs it.
-			if step.hookOn {
-				off = append(off, hookOff)
-			}
-			more("off: %s && recall recur sync", strings.Join(off, " && "))
-			for _, n := range names {
-				var also []string
-				for _, other := range steps {
-					if other.step != step.step && config.RunsStep(jobs[n].Command, other.step) {
-						also = append(also, other.name)
-					}
+			continue
+		}
+		last := "never run"
+		if when, note, ran := lastRun(env, runSource{job: names[0]}); ran {
+			last = "last run " + when.In(d.loc).Format("2006-01-02 15:04") + note
+		}
+		line(label, "timer job %s (%s), %s", names[0], jobs[names[0]].Schedule, last)
+		var off []string
+		for _, n := range names {
+			off = append(off, "recall config set recur.jobs."+n+".enabled false")
+		}
+		more("off: %s && recall recur sync", strings.Join(off, " && "))
+		for _, n := range names {
+			var also []string
+			for _, other := range config.LoopSteps {
+				if other == "propose" && storeDown == "" && reducer != s.Host {
+					continue
 				}
-				if len(also) > 0 {
-					more("turning off job %s also turns off %s", n, strings.Join(also, " and "))
+				if other != step && config.RunsStep(jobs[n].Command, other) {
+					also = append(also, other)
 				}
 			}
-		case step.hookOn && !hookLoop:
-			line(label, "not running; %s is on, but no enabled agent's session-end hook runs the loop", step.offKey)
-		case step.hookOn:
-			// Hook stamps mark a try, not a finish.
-			last := "never run"
-			if when, _, ran := lastRun(env, runSource{hookStep: step.stamp}); ran {
-				last = "last tried " + when.In(d.loc).Format("2006-01-02 15:04")
+			if len(also) > 0 {
+				more("turning off job %s also turns off %s", n, strings.Join(also, " and "))
 			}
-			line(label, "session-end hook, %s", last)
-			more("off: %s", hookOff)
-		default:
-			line(label, "off")
 		}
 	}
 
@@ -320,10 +318,10 @@ func coveringJobs(jobs map[string]config.Job, step string) []string {
 	return out
 }
 
-// runSource is where a step's last run is recorded: a recur job's log, a
-// session-end hook stamp, or a step of the last `recall sync`.
+// runSource is where a step's last run is recorded: a recur job's log or a
+// step of the last `recall sync`.
 type runSource struct {
-	job, hookStep, syncStep string
+	job, syncStep string
 }
 
 // syncAll is the whole last sync, as a syncStep.
@@ -353,27 +351,7 @@ func lastRun(env *archiveEnv, src runSource) (when time.Time, note string, ok bo
 		}
 		return time.Time{}, "", false
 	}
-	hookStep := src.hookStep
-	dir := hookStateDir(env)
-	switch hookStep {
-	case "map":
-		// The worker's banner; the map has no stamp of its own.
-		for _, l := range tailLines(filepath.Join(dir, "hook.log")) {
-			if f := strings.Fields(l); len(f) >= 4 && f[0] == "---" && f[2] == "recall" && f[3] == "hook" {
-				if t, err := time.Parse(time.RFC3339, f[1]); err == nil {
-					when, ok = t, true
-				}
-			}
-		}
-		return when, "", ok
-	case "learn":
-		hookStep = "learn-tried"
-	}
-	fi, err := os.Stat(filepath.Join(dir, "hook-"+hookStep+".stamp"))
-	if err != nil {
-		return time.Time{}, "", false
-	}
-	return fi.ModTime(), "", true
+	return time.Time{}, "", false
 }
 
 // lastJobRun reads the newest start marker in a job's log and its exit.

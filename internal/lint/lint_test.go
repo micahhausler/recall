@@ -40,7 +40,7 @@ func linter(t *testing.T, home string, bins ...string) *Linter {
 	}
 	return &Linter{
 		Home:  home,
-		Names: map[string]bool{"recur": true, "archive-chats": true, "help": true},
+		Names: map[string]bool{"recur": true, "keep": true, "help": true},
 		LookPath: func(name string) (string, error) {
 			if onPath[name] {
 				return "/bin/" + name, nil
@@ -59,7 +59,7 @@ func TestLintFindsStaleMentions(t *testing.T) {
 		"Read `~/missing.md` when you can.",         // finding
 		"Run `jobs-sync --check` after.",            // not on PATH: finding
 		"Run `chat-archive run` weekly.",            // on PATH: no finding
-		"Use `/recur` or `/archive-chats`.",         // skills exist
+		"Use `/recur` or `/keep`.",                  // skills exist
 		"Use `/distill-prompts` for the loop.",      // finding
 		"`/help` is a builtin.",                     // no finding
 		"Keep `one sentence per line` in Markdown.", // prose: never checked

@@ -17,15 +17,6 @@ const (
 	starterPath   = "../../config.example.toml"
 )
 
-// undocumented: schema keys the reference leaves out, each named for the change that deletes it.
-const noHook = "the change that removes the session-end hook"
-
-var undocumented = map[string]string{
-	"hooks.map":         noHook,
-	"hooks.archive":     noHook,
-	"hooks.learn_every": noHook,
-}
-
 // commentedKey matches a commented-out "# key = value" line.
 var commentedKey = regexp.MustCompile(`^# ([a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*) = (.+)$`)
 
@@ -152,18 +143,12 @@ func TestReferenceKeysInSchema(t *testing.T) {
 		if !inSchema(k) {
 			t.Errorf("config.reference.toml names %q, which no schema pattern matches", k)
 		}
-		if pr, ok := undocumented[k]; ok {
-			t.Errorf("config.reference.toml names %q, which %s deletes; leave it out", k, pr)
-		}
 	}
 }
 
-func TestReferenceCoversSchema(t *testing.T) {
+func TestReferenceNamesEverySchemaKey(t *testing.T) {
 	keys := referenceKeys(t)
 	for _, p := range schema {
-		if _, ok := undocumented[p]; ok {
-			continue
-		}
 		found := false
 		for _, k := range keys {
 			if matches(p, k) {
@@ -173,11 +158,6 @@ func TestReferenceCoversSchema(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("config.reference.toml has no key for schema pattern %q", p)
-		}
-	}
-	for k, pr := range undocumented {
-		if !inSchema(k) {
-			t.Errorf("%q left the schema in %s; drop it from undocumented", k, pr)
 		}
 	}
 }

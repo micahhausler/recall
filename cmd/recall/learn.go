@@ -88,9 +88,14 @@ every change waits for your review.
 `
 
 // mapWindowDays is the default map window: `recall observe --since`
-// covers this many days unless told otherwise, `recall init` prints it,
-// and the hook worker's first run maps back over it.
+// covers this many days unless told otherwise, and `recall init` and each
+// sync map back over it.
 const mapWindowDays = 30
+
+// mapIdle is observe's default quiet period: a session whose transcript
+// changed more recently is skipped, so one picked up again the same day is
+// observed once.
+const mapIdle = 6 * time.Hour
 
 // learnOpts are the learn steps' flags.
 type learnOpts struct {
@@ -300,7 +305,7 @@ func execLearn(cmd string, o learnOpts) int {
 
 	switch cmd {
 	case "map":
-		return learnMap(ctx, env, runner, o.since, o.limit, o.dryRun, o.archives, o.idle, nil)
+		return learnMap(ctx, env, runner, o.since, o.limit, o.dryRun, o.archives, o.idle)
 	case "observations":
 		name := o.harness
 		if name == "" {
@@ -783,11 +788,8 @@ feed:
 }
 
 // learnMap maps the window's sessions and reads the evidence sources.
-// evidenceGate, when set, says whether a named source is scanned this run;
-// the hook worker passes one so a scan's subprocess calls happen at most
-// once a day, while a map run by hand (nil) always scans.
 func learnMap(ctx context.Context, env *archiveEnv, runner model.Runner, since string, limit int, dryRun, fromArchives bool,
-	idle time.Duration, evidenceGate func(name string) bool) int {
+	idle time.Duration) int {
 	p, err := planMap(ctx, env, runner, since, limit, fromArchives, idle)
 	if err != nil {
 		return fail(err)
@@ -795,7 +797,7 @@ func learnMap(ctx context.Context, env *archiveEnv, runner model.Runner, since s
 	if dryRun {
 		return p.dryRun(ctx)
 	}
-	return p.execute(ctx, evidenceGate, nil)
+	return p.execute(ctx, nil)
 }
 
 // mapPass is one observe pass, planned: the sessions it would read and
@@ -978,7 +980,7 @@ func (p *mapPass) dryRun(ctx context.Context) int {
 
 // execute runs the pass. progress, when set, is called after each session
 // with how many of the pass's sessions are done.
-func (p *mapPass) execute(ctx context.Context, evidenceGate func(name string) bool, progress func(done, total int)) int {
+func (p *mapPass) execute(ctx context.Context, progress func(done, total int)) int {
 	env, st, run := p.env, p.st, p.run
 	run.total, run.progress = len(p.jobs), progress
 	run.runAll(ctx, p.jobs, env.settings.Learn.MapWorkers)
@@ -1003,9 +1005,6 @@ func (p *mapPass) execute(ctx context.Context, evidenceGate func(name string) bo
 	// agent-authored changes, read with no model call. A source that can't
 	// answer (gh missing, offline) is a warning, not a failed map.
 	for _, name := range env.settings.Learn.Evidence {
-		if evidenceGate != nil && !evidenceGate(name) {
-			continue
-		}
 		src, err := evidence.Open(name, evidence.Options{Repos: evidenceRepos(p.repos), Trailer: env.settings.Learn.EvidenceTrailer, Credentials: env.credentials()})
 		if err != nil {
 			return fail(err)
@@ -1589,7 +1588,7 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 // reducerGate refuses a reduce on a machine that isn't the store's reducer,
 // unless forced: a reduce here would assign rule ids the store ledger never
 // learns. An unclaimed store passes, and the reduce claims it; a store that
-// can't be read warns and passes, so an offline hook run never wedges.
+// can't be read warns and passes, so an offline sync never wedges.
 func reducerGate(ctx context.Context, env *archiveEnv, st store.Store, force bool) error {
 	claim, err := storeReducer(ctx, st)
 	if err != nil {

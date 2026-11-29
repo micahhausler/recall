@@ -39,4 +39,4 @@ Undo:
   - rm ~/.config/recall/config.d/90-set.local.toml
   - rm -r ~/.local/state/recall
   - delete s3://chat-archive-123456789012-us-west-2-an/learn/reducer
-  - then recall recur sync, which removes the timer
+  - then recall config doctor, which removes the timer when you say yes

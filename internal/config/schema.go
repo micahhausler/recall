@@ -54,9 +54,6 @@ var schema = []string{
 	"learn.replay",
 	"learn.evidence",
 	"learn.evidence_trailer",
-	"hooks.map",
-	"hooks.archive",
-	"hooks.learn_every",
 	"lint.ignore",
 	"keep.targets",
 	"keep.bin",
@@ -109,6 +106,8 @@ var removedKeys = []removedKey{
 	{pattern: "learn.window_days", text: "pass recall propose --window, like --window 365d or --window all; delete the key"},
 	{pattern: "archive-chats.lookback", text: "each archive run checks 4 weeks; pass recall archive --lookback N for more, and delete the key"},
 	{pattern: "store.s3.retention_days", text: "recall sets no lifecycle rule; delete the key"},
+	{pattern: "hooks", text: "the session-end hook is gone, and the recall sync timer runs the loop on every harness; recall init installs it, and recall config doctor removes the [hooks] table"},
+	{pattern: "extensions.archive-chats", text: "the archive-chats skill is gone, and recall sync keeps the archive current; delete the key"},
 	{pattern: "store.s3.bucket_prefix", text: "set the full name in store.s3.bucket, like recall config set store.s3.bucket chat-archive-<account id>-<region>-an, and delete the key"},
 }
 
@@ -123,7 +122,7 @@ func recurPrefixCleanup(prefix, goos string) string {
 	case strings.HasPrefix(RecurPrefix+".", prefix+".") || strings.HasPrefix(prefix+".", RecurPrefix+"."):
 		return s + "; this prefix overlaps " + RecurPrefix + ", so a pattern for its jobs would match recall's own, and its jobs need removing by hand"
 	}
-	s += ", then remove the jobs marked " + prefix + " before running recall recur sync"
+	s += ", then remove the jobs marked " + prefix + " before running recall config doctor"
 	if goos == "darwin" {
 		return s + `: for f in ~/Library/LaunchAgents/` + prefix + `.*.plist; do launchctl bootout gui/$(id -u) "$f"; rm "$f"; done`
 	}
@@ -154,8 +153,23 @@ func (w Warning) String() string {
 }
 
 func allowed(key string) bool {
+	if removed(key) {
+		return false
+	}
 	for _, pattern := range schema {
 		if matches(pattern, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// removed reports whether a removedKeys row matches key or a table above it.
+func removed(key string) bool {
+	ks := strings.Split(key, ".")
+	for _, r := range removedKeys {
+		ps := strings.Split(r.pattern, ".")
+		if len(ps) <= len(ks) && matches(r.pattern, strings.Join(ks[:len(ps)], ".")) {
 			return true
 		}
 	}
@@ -307,24 +321,10 @@ type Settings struct {
 	Learn     LearnSettings
 	Lint      LintSettings
 	Keep      KeepSettings
-	Hooks     HookSettings
 	Review    ReviewSettings
 	// Extensions are the owner's instruction files per extension point (a
 	// skill name, or learn-reduce), home-expanded, in order.
 	Extensions map[string][]string
-}
-
-// HookSettings say what the plugin's session hooks may do in the
-// background when a session ends. All are off by default: the hooks are
-// installed with the plugin, and each step spends money or bandwidth only
-// when the owner turns it on.
-type HookSettings struct {
-	// Map observes sessions that have gone quiet, with the map model.
-	Map bool
-	// Archive uploads missing weeks to the store, at most once a day.
-	Archive bool
-	// LearnEvery is how many days apart the reduce and apply run; 0 never.
-	LearnEvery int
 }
 
 // ReviewSettings say how recall reaches the repositories it sends changes
@@ -565,9 +565,6 @@ func (c *Config) Settings(home, hostname string) (*Settings, error) {
 			}
 		}
 	}
-	c.boolKey("hooks.map", &s.Hooks.Map, &err)
-	c.boolKey("hooks.archive", &s.Hooks.Archive, &err)
-	num("hooks.learn_every", &s.Hooks.LearnEvery)
 	str("learn.runner", &s.Learn.Runner)
 	str("learn.map_model", &s.Learn.MapModel)
 	str("learn.reduce_model", &s.Learn.ReduceModel)
