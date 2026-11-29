@@ -78,6 +78,8 @@ type Warning struct {
 	Origin Origin
 	// Replacement says what replaces a removed key; empty when recall knows none.
 	Replacement string
+	// Since is the release that removed or renamed the key, like 0.5.0.
+	Since string
 	// RenamedTo is a renamed key's new name, and Value its value.
 	RenamedTo string
 	Value     any
@@ -90,11 +92,10 @@ func (w Warning) String() string {
 	if w.table {
 		what = "table"
 	}
-	s := fmt.Sprintf("%s: unknown %s %q, ignored", w.Origin, what, w.Key)
 	if w.Replacement != "" {
-		s += "; " + w.Replacement
+		return fmt.Sprintf("%s: %s, ignored; %s", w.Origin, removedNote(w.Key, w.RenamedTo, w.Since), w.Replacement)
 	}
-	return s
+	return fmt.Sprintf("%s: unknown %s %q, ignored", w.Origin, what, w.Key)
 }
 
 func allowed(key string) bool {
@@ -193,8 +194,11 @@ func (c *Config) validate() ([]Warning, error) {
 			return nil, fmt.Errorf("%s: %s", origin, msg)
 		}
 		value := valueIn(c.trees[origin.File], n.segs)
-		warnings = append(warnings, Warning{Key: key, Origin: origin, Replacement: replacement(key, value), RenamedTo: renamedTo(key),
-			Value: value, segs: n.segs, table: n.table})
+		w := Warning{Key: key, Origin: origin, Value: value, segs: n.segs, table: n.table}
+		if r, ok := removedRow(key); ok {
+			w.Replacement, w.Since, w.RenamedTo = r.replacementFor(value), r.since, r.renamedTo(key)
+		}
+		warnings = append(warnings, w)
 	}
 	return warnings, nil
 }

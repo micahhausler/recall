@@ -317,7 +317,7 @@ func (r *doctorRun) keys() error {
 		}
 		f := finding{onYes: wn.Removed(), def: wn.Removed()}
 		if wn.Removed() {
-			f.problem = fmt.Sprintf("%s: %q is a %s recall removed", t(wn.Origin.String()), wn.Key, what)
+			f.problem = fmt.Sprintf("%s: %q is a %s recall removed in v%s", t(wn.Origin.String()), wn.Key, what, wn.Since)
 			f.detail = []string{wn.Replacement}
 		} else {
 			f.problem = fmt.Sprintf("%s: recall doesn't know the %s %q", t(wn.Origin.String()), what, wn.Key)
@@ -351,7 +351,7 @@ func (r *doctorRun) keys() error {
 func (r *doctorRun) renamed(c *config.Config, wn config.Warning, f *finding) {
 	t := func(p string) string { return tilde(p, r.d.home) }
 	file, to := wn.Origin.File, wn.RenamedTo
-	f.problem = fmt.Sprintf("%s: %q is a key recall renamed to %q", t(wn.Origin.String()), wn.Key, to)
+	f.problem = fmt.Sprintf("%s: %q is a key recall renamed to %q in v%s", t(wn.Origin.String()), wn.Key, to, wn.Since)
 	drop := filepath.Join(filepath.Dir(r.d.base), "config.d", config.SetFile)
 	value := formatValue(wn.Value)
 	f.detail = []string{fmt.Sprintf("%s = %s, unless it moves to %s", wn.Key, value, to)}

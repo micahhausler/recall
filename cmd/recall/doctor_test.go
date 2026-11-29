@@ -432,7 +432,7 @@ func TestDoctorUnknownKeysDefaults(t *testing.T) {
 		t.Errorf("code = %d:\n%s", code, out)
 	}
 	wantIn(t, out,
-		`50-mine.toml:3: "learn.ledger" is a key recall removed`,
+		`50-mine.toml:3: "learn.ledger" is a key recall removed in v0.5.0`,
 		"the rule ledger is always",
 		"Remove learn.ledger from ~/.config/recall/config.d/50-mine.toml? [Y/n]",
 		`recall doesn't know the key "learn.from_a_newer_recall"`,
@@ -496,7 +496,7 @@ func TestDoctorUnknownKeysDryRunAndByHand(t *testing.T) {
 	body := "[learn]\nledger = [\n  \"a\",\n]\n"
 	f.write(t, drop, body)
 	_, out := f.run(t, doctorOpts{dryRun: true})
-	wantIn(t, out, `"learn.ledger" is a key recall removed`, "fix: delete \"learn.ledger\" at ~/.config/recall/config.d/50-mine.toml:2 by hand: its value isn't on one line of its own")
+	wantIn(t, out, `"learn.ledger" is a key recall removed in v0.5.0`, "fix: delete \"learn.ledger\" at ~/.config/recall/config.d/50-mine.toml:2 by hand: its value isn't on one line of its own")
 	_, out = f.run(t, doctorOpts{yes: true})
 	if strings.Contains(out, "fixed") {
 		t.Errorf("doctor fixed a multi-line value:\n%s", out)
@@ -771,7 +771,7 @@ func TestDoctorMovesRenamedKeys(t *testing.T) {
 	if code != 0 {
 		t.Errorf("code = %d:\n%s", code, out)
 	}
-	wantIn(t, out, "moves learn.map_model to learn.observe_model", "moves learn.reduce_effort to learn.propose_effort", "moves learn.map_workers to learn.observe_workers")
+	wantIn(t, out, `"learn.map_model" is a key recall renamed to "learn.observe_model" in v0.5.0`, "moves learn.map_model to learn.observe_model", "moves learn.reduce_effort to learn.propose_effort", "moves learn.map_workers to learn.observe_workers")
 	c, err := config.Load(f.base)
 	if err != nil || len(c.Warnings()) != 0 {
 		t.Fatalf("after: %v, %v", c.Warnings(), err)

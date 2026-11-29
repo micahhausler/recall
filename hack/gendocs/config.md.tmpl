@@ -15,7 +15,7 @@ recall's config is layered TOML.
 - `recall config show` prints the merged result with the file and line each value came from.
 - `recall config show --defaults` prints every key the schema knows with the value recall uses on this machine, and each key a file sets with its value and origin, in bold on a terminal and marked `*` otherwise.
 - A key the schema doesn't know warns on stderr with its file and line and is ignored, so an older binary runs with a newer config.
-- A removed key's warning names what replaces it.
+- A removed or renamed key's warning names the release that removed or renamed it and what replaces it, like `config.toml:3: "learn.map_model" was renamed to "learn.observe_model" in v0.5.0, ignored; recall config set learn.observe_model haiku, and delete the key`.
 - `recall config doctor` offers to remove each key the schema doesn't know: a removed key defaults to yes, and a key recall has never heard of defaults to no.
 - A renamed key, such as `learn.map_model`, keeps the value that wins by file rank, with an old name counting as its new one and the new name winning within one file.
   In `config.d/90-set.local.toml`, doctor moves the old key to its new name when the new name is unset or set only in a file that drop-in outranks, and deletes it when the new name is set in that drop-in or a later file.
