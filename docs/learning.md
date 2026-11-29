@@ -1,6 +1,6 @@
 # Learning: how sessions become reviewed rules
 
-This doc is the design of `recall learn`, the command that reads sessions and stages rule changes for review.
+This doc is the design of the learning loop that `recall observe` and `recall propose` run: it reads sessions and stages rule changes for review.
 Throughout, the owner is the person whose sessions and context files recall works on.
 
 This doc uses the loop's design terms, and the commands and help use plainer ones:
@@ -26,43 +26,15 @@ proposed edits -> apply (worktree per repo) -> a pull request or branch per repo
 ```
 
 - **Model calls go through the harness's own CLI.** recall runs it headless with no tools, text in on stdin and text out on stdout, as `claude -p --disallowedTools '*'` or `kiro-cli chat --no-interactive --trust-tools=`. No API client lives in the binary, so existing auth, billing, and model selection work unchanged. The session Kiro saves for such a run is deleted.
-- **Each step's effort is pinned by config, or left to the harness.** `learn.observe_effort`, `learn.propose_effort`, and `learn.apply_effort` set the effort level each step's model runs at, from the runner's own levels, and replays run at observe's.
-  Through claude the level is `--effort`, and `CLAUDE_CODE_EFFORT_LEVEL`, which outranks the flag, is dropped from the run's environment.
-  Through kiro the level is `--effort`, which holds for that run only, and `none` is a level too; which levels a given model honors is Kiro's to decide.
-  An unset level passes nothing, and the harness default applies.
-  A level the runner's CLI doesn't take fails at config load, before any model call.
-  Each observation and rule-hit record, and each reduce run's `reduce.json`, `replay.json`, and `apply.json`, stores the model and effort it asked for and, when the harness reports it, the full model ID that answered.
-  A model alias follows its family's newest release, and a full model ID pins one version; either way the records say which version produced each result.
-  Each observation, rule-hit, memory-note, evidence, and host-review record, and each run's `reduce.json` and `apply.json`, stores the recall version that wrote it as `recall_version`, which no fingerprint or cache key includes, so a new version alone never observes or judges a session again.
+- **Each step's effort is pinned by config, or left to the harness.** `learn.*_effort` pins each step's effort, and replays run at observe's; unset leaves the harness default.
+  A level the runner's CLI doesn't take fails at config load; Kiro also takes `none`, and through claude a set level drops `CLAUDE_CODE_EFFORT_LEVEL`, which outranks `--effort`, from the run's environment.
+  A model alias follows its family's newest release, and a full model ID pins one version; either way the records say which version answered.
 - **Only the apply step gets file tools.** It runs the same CLI with `Read Edit Write Glob Grep` and nothing else, confined to the apply step's worktrees.
-  Kiro can't confine write tools to directories, so through kiro the apply gets no tools either, and the binary writes the files the model returns (text mode, under [Apply](#apply)).
+  Kiro can't confine write tools to directories, so through kiro the apply gets no tools either, and the binary writes the files the model returns (text mode, under [Apply](#apply-one-worktree-per-repo-and-no-live-file)).
 - **Every change reaches the owner as a pull request or a branch.** `learn.review` picks which. `pr` pushes and opens a pull request with `gh`, and `branch` leaves the branch in place, which works with any git host or none. With `review.credentials.command` set, `pr` and the `github` evidence source act as the credential that command prints per repository, in place of the machine's own login ([pr-credentials.md](pr-credentials.md)). `review.assignees` lists the logins `pr` assigns each pull request to once it is open; a login the forge won't assign is a warning, and the pull request stays open.
 
 The loop borrows from muse (github.com/ellistarn/muse), which runs the same observe-then-fold shape over conversation history.
 The structured output lines, the fingerprint cache, the compression before the model call, and conservative folding here all started there.
-
-## Six prompts are embedded in the binary
-
-The prompts live in `internal/learn/prompts` and are compiled into the binary, so each release pins the wording every step runs on.
-Each prompt describes its input and fixes the shape of its output, which the binary parses.
-`apply-text.md` is a variant of `apply.md`, so the table counts it with apply. Changing `map.md` or either rule-hit prompt changes every session's fingerprint, so the next map reads each session again.
-`learn.observe_model` and `learn.observe_effort` are part of the fingerprint too, so changing either observes every session again; an unset effort adds nothing to it.
-
-| Prompt | Step | What it asks for | What comes back |
-| --- | --- | --- | --- |
-| [`map.md`](../internal/learn/prompts/map.md) | Map | Read one compressed session and report only corrections, context, procedures, tool failures, and skill misses. It says most sessions are routine and the expected answer is `NONE`. | `Quote:` and `Observation[category]:` lines, or `NONE` |
-| [`hits.md`](../internal/learn/prompts/hits.md) | Map | Judge the session against the rules listed under CURRENT RULES. It is appended to `map.md` the first time a session is read, so one call observes and judges. | `Rule[id]:` lines marked relevant, followed, or violated |
-| [`hits-only.md`](../internal/learn/prompts/hits-only.md) | Map | The same judgment for a session already observed, when a rule it wasn't shown needs judging. It goes ahead of `hits.md` in place of `map.md`. | `Rule[id]:` lines, or `NONE` |
-| [`reduce.md`](../internal/learn/prompts/reduce.md) | Reduce | Fold the window's candidates into proposals, starting from the rules as they are. An add needs two sessions, or one where the owner said "always" or "never". | A `## Proposals` section with one block per add, reword, retire, skill, or graduate |
-| [`apply.md`](../internal/learn/prompts/apply.md) | Apply | Turn each checked proposal into an edit in a git worktree, changing only the paths the binary routed it to. | One `Applied[kind]:` or `Skipped[kind]:` line per proposal |
-| [`apply-text.md`](../internal/learn/prompts/apply-text.md) | Apply, text mode | The same edits with no tools, for a runner that can't confine file edits: the input carries the files, and the model returns each changed file whole. | One block per changed file between marker lines, then the same outcome lines |
-| [`replay.md`](../internal/learn/prompts/replay.md) | Replay | Act as the agent at one past moment, decide the next action, then judge that action against the recorded mistake. | A `Next:` line and a `Verdict: repeats` or `Verdict: avoids` line |
-
-- **Empty is an explicit answer.** The map prompt expects `NONE` for most sessions, and the reduce prompt says zero proposals is a fine outcome. Models can't reliably emit empty output, so every output line has a fixed prefix and anything else is discarded.
-- **Quotes make evidence checkable.** The map must put the owner's exact words, at least three of them, before every correction, context, and procedure. The binary checks each quote against the session, and a checked quote is what makes an observation owner-typed.
-- **The reduce is told what the binary will reject.** Its prompt names the checks on targets, budget, scope, and pending reviews, so the one model call goes to proposals that can land.
-- **The replay decides before it judges.** The prompt has the model pick its next action from the rules and the session alone. The recorded mistake is the yardstick for the verdict and never an instruction.
-- **Personal details stay out.** The map, reduce, and apply prompts each forbid copying secrets, hostnames, account IDs, ARNs, internal URLs, or names of people.
 
 ## Map: one cheap pass per session
 
@@ -80,19 +52,25 @@ A small model then reads the session and records corrections, repeated context, 
   On a local store the map writes straight to the store, and nothing waits.
 - **A refused session is mapped as far as the model accepts,** and the same content is never retried on another model.
 
-## Report: what recall noticed
+## Candidates: the binary groups and counts observations first
 
-`recall report` shows the owner what the map found and how the rules they already have fare, before any proposal and with no model call.
-It groups the window's observations the way the reduce does, on a copy of the candidate ledger, so a lesson keeps the candidate id a reduce gave it and the report saves nothing.
+The reduce never reads every observation ever mapped.
+The binary first groups the window's observations into counted candidates, with no model call.
+The window is `learn.retire_days`, and `recall propose --window 365d` or `--window all` sets it for one run without moving retirement.
 
-- **A finding is a lesson two or more sessions showed.** Each gives its session count, the days it spans, and the newest quote the binary found in the owner's own prompts.
-- **The owner's words rank first.** Findings with more owner-typed sessions come first, then more sessions.
-- **Only the owner's sessions count.** Native memory notes, outside evidence, and counted repeats stay out.
-- **A cited lesson says what became of it:** proposed, waiting for review, merged, or closed.
-- **The report card scores the rules already on the ledger.** The map judges every session against the rules in force when it ran (`hits/`), so each rule shows as broken, followed, or never relevant, with how many sessions were judged against it, how many it mattered in, and how many followed or broke it.
-  A session judged more than once counts once, at its worst, and a hit on a wording the rule has since replaced doesn't count.
-  A rule never relevant for `learn.retire_days` is the one aging proposes to retire.
-- **The backfill prints it twice.** `recall init`'s backfill shows the findings so far halfway through the map, and the full report once the map, and on the reducer the reduce and apply, finish.
+- **Grouping favors precision.** Observations join by shared wording, so a count is a floor.
+- **Evidence is used once.** A candidate behind a pending proposal is held back, and one the owner merged or rejected returns only with evidence from later sessions.
+- **The candidate ledger holds observation text,** so by default it stays on the machine that runs the reduce.
+
+## Owner-typed evidence
+
+An observation can become a rule loaded into every session, so text a tool printed could end up steering every later session.
+The pull request is one gate.
+The binary enforces a second.
+
+- **The binary checks every quote.** The map quotes the owner's words behind each observation, and the binary looks for them in the prompts the owner typed. A quote it can't find is removed.
+- **New rules need owner-typed evidence.** A new rule, a new skill, or a hook must cite at least one checked quote.
+- **The check proves the words were typed.** Whether the lesson follows from them is the reviewer's call.
 
 ## Reduce: one weekly pass
 
@@ -103,32 +81,6 @@ The reduce folds conservatively.
 The current rules are the prior, new observations have to justify a change, and volume is not importance.
 The binary checks the output and holds back a proposal aimed outside `learn.targets` and `learn.repos`.
 `extensions.learn-reduce` files join the input as owner instructions, so the owner can steer the reduce without editing its prompt.
-
-## Native memory: an input, not a competitor
-
-Some harnesses keep notes the agent writes for itself.
-Those notes stay on one machine and nobody reviews them.
-`recall` reads them as evidence and never writes them.
-
-- **A note is never owner-typed.** It is the agent's paraphrase, so it supports a proposal and can't be its only evidence.
-- **What recurs gets promoted** into a context file, where it is reviewed, versioned, and the same on every machine.
-
-## Repeats: what the agent keeps doing
-
-A successful tool call renders as its name alone, so the map model never notices an agent that opens the same files at the start of every session.
-The binary counts that instead, with no model call.
-
-- **The threshold.** A repo has a repeat when at least three sessions, and at least half of those the owner typed into, began with the same action.
-- **Repeats are tool-derived.** They support a proposal, such as a pointer in the repo's context file, and never count as owner-typed. `learn.repeat_evidence_sessions` lets a new rule rest on repeats alone, and is off by default.
-
-## Outside evidence: review comments and CI
-
-A review comment or a failed check on an agent-authored change is a correction no transcript holds.
-With `learn.evidence = ["github"]`, recall reads them through the `gh` CLI.
-The key is empty by default.
-
-- **Only the agent's pull requests count,** identified by the co-author trailer on their commits (`learn.evidence_trailer`). It defaults to the primary harness's: `Co-Authored-By: Claude`, or `Co-Authored-By: Kiro` with `harness.claude` off. Kiro writes no trailer of its own, so its owner adds a steering rule telling it to.
-- **Other people's text is tool-derived.** It is always redacted and never counts as owner-typed, except a comment the owner wrote.
 
 ## Scope: where a rule lands
 
@@ -147,37 +99,21 @@ A rule in a global file costs context in every session, so a lesson that holds i
 ## Budget: what a rule costs
 
 The loop learns from what went wrong, so left alone its rules only accumulate.
-`learn.budget` caps what one context file costs in tokens, and is off by default.
+`learn.budget` caps what one context file costs in tokens.
+At 0, the default, it caps nothing, and the reduce still reports what each file and each rule costs in tokens.
 
 An add that would put its file over budget must name a rule in that file to remove in its place.
 The apply makes both edits in one change, so the owner reviews the trade as one diff.
 
-## Owner-typed evidence
-
-An observation can become a rule loaded into every session, so text a tool printed could end up steering every later session.
-The pull request is one gate.
-The binary enforces a second.
-
-- **The binary checks every quote.** The map quotes the owner's words behind each observation, and the binary looks for them in the prompts the owner typed. A quote it can't find is removed.
-- **New rules need owner-typed evidence.** A new rule, a new skill, or a hook must cite at least one checked quote.
-- **The check proves the words were typed.** Whether the lesson follows from them is the reviewer's call.
-
-## Candidates
-
-The reduce never reads every observation ever mapped.
-The binary first groups the window's observations into counted candidates, with no model call.
-The window is `learn.retire_days`, and `recall propose --window 365d` or `--window all` sets it for one run without moving retirement.
-
-- **Grouping favors precision.** Observations join by shared wording, so a count is a floor.
-- **Evidence is used once.** A candidate behind a pending proposal is held back, and one the owner merged or rejected returns only with evidence from later sessions.
-- **The candidate ledger holds observation text,** so by default it stays on the machine that runs the reduce.
-
-## Apply
+## Apply: one worktree per repo, and no live file
 
 `recall learn apply` stages one reduce run's proposals for review.
 Nothing it does writes a live file.
+The reduce proposes and the apply edits, as two stages behind one command.
 
 - **The binary routes each proposal before a model sees it** and holds back one that is off target, reuses a taken name, or lands outside a git checkout.
+- **`proposals.md` is the contract between them.** The owner can read it, `--dry-run` stops at it, and a failed apply retries from it without re-running the reduce.
+- **The model that decides what to change never holds the pen.** The reduce runs with no tools, and the apply edits only staged git worktrees.
 - **Each repo gets a fresh worktree** on a `learn-<date>` branch.
 - **One model run with file tools makes the edits,** limited to the exact paths the binary named.
 - **A runner that can't confine file edits applies in text mode.** Kiro trusts a tool on any path, so it can't keep writes inside the worktrees, and it gets no tools at all.
@@ -197,65 +133,6 @@ A proposal the owner closes is a judgment, and the loop keeps it.
 - **A merge doesn't prove every proposal landed.** The binary checks each proposal against the merged base and records the ones that aren't there as rejected. A rule the owner reworded by hand still counts as landed.
 - **A rejection sticks.** A rejected proposal can come back only reworded and on evidence from later sessions.
 - **A slow review never gets a duplicate.** Apply holds back a proposal that matches a pending review.
-
-## A timer, weekly by default, runs the loop
-
-`recall init` installs one timer, weekly by default, that runs `recall sync`, the same on every harness.
-Weekly, Monday at noon, is the default schedule, not a requirement: `recall init --advanced` asks for any five-field cron schedule, and `--reconfigure` keeps a schedule already set.
-`recall config set recur.jobs.recall-sync.schedule '<cron>'` changes it later, and `recall config doctor` then updates the timer; `recall recur sync` does too.
-On macOS, init refuses a schedule that expands to more than 500 launchd calendar intervals, which launchd can't install.
-Each step of a sync runs only when it is due, so a timer that fires more often than weekly never archives a week twice or proposes more than once a week, though the imports run on every firing.
-`recall sync` is the scheduled form of the loop's steps ([commands.md](commands.md)).
-Every machine archives, observes, and uploads its observations; only the proposing machine runs the imports and proposes.
-Sync takes a lock under `~/.local/state/recall`, so two syncs never run at once.
-Propose runs a week after its last settled run, and a failed propose waits a day, so a reduce that keeps failing can't become a paid model call per sync.
-Propose runs at most once a week whatever the timer's schedule: the week is fixed, not a key, so a daily timer still proposes weekly, and a monthly one proposes monthly.
-The plugin carries one harness hook, on session start, which prints the notes for the session's repo and nothing for a repo with no notes.
-
-- **Session start only reads a file.** `recall hook session-start` looks up the origin of the checkout the session starts in and prints that repo's notes as added context: no store, no network, and no model. A session that moves into a repo after it starts gets no repo note.
-- **No recursion.** Every harness run recall starts carries `RECALL_HOOK=1`, and recall's hooks do nothing when they see it.
-- **One reducer per store.** A reduce on every machine would send duplicate proposals, so the first `recall init` that answers that this machine writes proposals claims the store.
-  `recall init --claim` moves the claim after naming the machine that holds it, and `recall learn reducer --take` still works.
-  On a store that isn't a local directory, init and `--claim` read the claim and the stored observations only after the confirmation, and `--dry-run` never reaches the store.
-- **Init keeps what a file sets.** `recall init` never changes a key a config file already sets, and skips the question that key answers; `--reconfigure` asks every question again and writes the answers only to `config.d/90-set.local.toml`.
-- **Init backfills on request.** `recall init` asks whether to map the last 7, 30, or 90 days or every session, with each window's map calls and their cost beside it.
-  It runs the map after the confirmation, under the sync's lock, then prints the report.
-  On the store's reducer it then asks whether to send proposals now or at the next sync.
-  Choosing now runs the sync's own upload and propose steps without the weekly wait, and a propose that settles writes `hook-learn.stamp`, so the first sync waits a week.
-  Another machine maps only.
-- **`recall init` installs one timer.** A yes to "Run automatically?" declares the recur job `recall-sync` (`recall sync`, on `0 12 * * 1` unless `--advanced` picks another schedule) and installs it into cron or launchd.
-  Init sets `PATH` in `recur.env` to its own, without empty, relative, or temporary-directory entries, and keeps the other entries, so the scheduler finds `recall` and the harness CLI.
-  When that leaves out the directory the runner's CLI is in, the summary warns and names it.
-  A `recall-sync` job a config file already declares, such as one shared from another machine, is installed after the confirmation when this machine's scheduler lacks it or is out of date, and init sets `PATH` in `recur.env` for it when no file sets `recur.env`; init turns off the recur jobs on this machine it replaces.
-  Init and `recall recur sync` never write a crontab they couldn't read.
-  A `crontab -l` that fails reads as an empty crontab only when it says so, as cron's "no crontab for you" or busybox's "can't open 'you': No such file or directory" naming the current user.
-  Any other failure shows on the summary, `recall status`, and `recall config doctor`, and init installs no timer.
-  `recall init` skips the question when older recur jobs already run every step the machine needs: archive and observe, plus propose on the proposing machine, plus the upload on a store that isn't `fs`.
-  Only `recall sync` uploads the observations in `~/.local/state/recall/pending/`, so on an S3 store, step jobs such as `recall archive` and `recall learn run` never cover the loop without a job that runs `recall sync`; `recall status` shows upload as off, and `recall config doctor` names the jobs.
-  Otherwise, and always on `recall init --reconfigure`, a yes turns off each older recur job that runs a loop step, so no step runs twice.
-  On `recall init --reconfigure`, a no turns those jobs off too, unless they already run every step the machine needs or the timer is already off; then they stay on.
-
-## Observe-call cost estimates come from a price table
-
-`recall observe --dry-run` and the backfill `recall init` offers print about what their observe calls cost.
-The estimate counts the characters of each call's model input, prompt included, at four characters per token.
-Every call also carries what the runner's CLI loads on its own: the size of its global context file, such as `~/.claude/CLAUDE.md`, measured on this machine, plus about 3,000 tokens for the CLI's system prompt, an approximate figure.
-The estimate adds a fixed output allowance per call and prices it all at the map model's rate in `internal/config/prices.json`; a Kiro call costs a fixed number of credits.
-The estimate names the date the map model's provider was checked, such as "prices as of 2026-11-27", and never compares it with the clock.
-A map model the table doesn't price prints "no price for model <name> in prices.json" in place of a cost.
-The estimate reads no recorded usage, because that would mean a store read per stored observation.
-No pricing API returns prices, so the table names each provider's public pricing page and the date it was checked.
-When prices change, `go run ./hack/prices` sends that page and the current table through the configured runner, writes the file only when the answer passes the table's checks, and prints the diff.
-The checks keep each provider's source and every model, leave a provider with no source untouched, date the table today, and refuse a new model without `-new-models` or a price that moves more than tenfold either way.
-Editing the numbers and the `checked` date by hand works too, and `go test ./internal/config` fails while any harness's default model lacks a price.
-
-## Why apply is a separate stage
-
-The reduce proposes and the apply edits, and they stay two stages behind one command.
-
-- `proposals.md` is the contract. The owner can read it, `--dry-run` stops at it, and a failed apply retries from it without re-running the reduce.
-- The model that decides what to change never holds the pen. The reduce runs with no tools, and the apply edits only staged  git worktrees.
-- Through kiro, the apply model has no pen either: Kiro can't confine write tools, so it gets none, and the binary writes the files it returns, after checking each path against the ones it listed.
 
 ## Rule ledger
 
@@ -280,6 +157,8 @@ It has one entry per rule.
 - **Ids are stable.** `recall learn rules sync` reconciles the ledger with the bullets in the targets. A rule keeps its id and dates across a move, a reword, or a hand edit, and a deleted rule's id is never reused.
 - **Hits move the dates everywhere.** The reduce updates `last_relevant` and `last_violated` from every host's rule hits.
 - **The store's copy is authoritative.** The reducer writes each new version to the store, never overwriting an old one. Every other host treats its local file as a cache, and only the reducer assigns rule ids.
+- **Every record names what produced it.** Each observation and rule-hit record, and each run's `reduce.json`, `replay.json`, and `apply.json`, stores the model and effort it asked for and, when the harness reports it, the full model ID that answered.
+  Each observation, rule-hit, memory-note, evidence, and host-review record, and each run's `reduce.json` and `apply.json`, also stores the `recall_version` that wrote it, which no fingerprint or cache key includes, so an upgrade alone never observes or judges a session again.
 
 ## Aging
 
@@ -294,7 +173,7 @@ The ledger records the models behind each rule, and `recall learn age` flags one
 That marks a rule worth a trial without it, never a retirement on that alone.
 A session that names no model, such as an import from a source that doesn't record one, counts as evidence for a rule but never decides aging: it adds nothing to the recent models, so it can't keep an old rule current, and a rule earned partly on it records only the named models.
 
-## Replay
+## Replay: a rule must change what the agent does
 
 A replay asks a model what the agent would do next at one past moment.
 The model gets the session up to the prompt the agent was answering when it made the mistake, as compressed text, and answers with one next action and a verdict of `repeats` or `avoids`.
@@ -305,7 +184,7 @@ It is one call to the map model with no tools, so nothing is executed.
 - **The binary compares the two verdicts.** A model never decides what is held back.
 - **The same switch tests rules a new model may have outgrown.** When the agent avoids the mistake in every replay without the rule, the binary proposes retiring it.
 
-## Graduation
+## Graduation: a rule a script can enforce becomes the script
 
 A rule a script could check or enforce becomes a proposed script, and the prose rule retires when the script lands.
 A rule the agent can't break beats one it has to remember.
@@ -317,6 +196,102 @@ Neither leaves prose behind, so the rule stops costing context.
 - **The loop can narrow what the agent may do and can't widen it.** The binary never adds an `allow` rule, even through a reviewed change.
 - **The model never edits a settings file.** The binary makes that edit itself.
 - **A hook script may only block.** One that could approve a call or steer the agent stops the run.
+
+## Native memory: an input, not a competitor
+
+Some harnesses keep notes the agent writes for itself.
+Those notes stay on one machine and nobody reviews them.
+`recall` reads them as evidence and never writes them.
+
+- **A note is never owner-typed.** It is the agent's paraphrase, so it supports a proposal and can't be its only evidence.
+- **What recurs gets promoted** into a context file, where it is reviewed, versioned, and the same on every machine.
+
+## Repeats: what the agent keeps doing
+
+A successful tool call renders as its name alone, so the map model never notices an agent that opens the same files at the start of every session.
+The binary counts that instead, with no model call.
+
+- **The threshold.** A repo has a repeat when at least three sessions, and at least half of those the owner typed into, began with the same action.
+- **Repeats are tool-derived.** They support a proposal, such as a pointer in the repo's context file, and never count as owner-typed. `learn.repeat_evidence_sessions` lets a new rule rest on repeats alone, and is off by default.
+- **An expected nonzero exit is no failure.** A `grep` that matched nothing or a `diff` that found differences never counts as a repeated tool failure.
+
+## Outside evidence: review comments and CI
+
+A review comment or a failed check on an agent-authored change is a correction no transcript holds.
+With `learn.evidence = ["github"]`, recall reads them through the `gh` CLI on every observe pass, so on every `recall sync` and `recall observe`.
+The key is empty by default.
+
+- **Only the agent's pull requests count,** identified by the co-author trailer on their commits (`learn.evidence_trailer`). It defaults to the primary harness's: `Co-Authored-By: Claude`, or `Co-Authored-By: Kiro` with `harness.claude` off. Kiro writes no trailer of its own, so its owner adds a steering rule telling it to.
+- **Other people's text is tool-derived.** It is always redacted and never counts as owner-typed, except a comment the owner wrote.
+
+## Report: what recall noticed
+
+`recall report` shows the owner what the map found and how the rules they already have fare, before any proposal and with no model call.
+It groups the window's observations the way the reduce does, on a copy of the candidate ledger, so a lesson keeps the candidate id a reduce gave it and the report saves nothing.
+
+- **A finding is a lesson two or more sessions showed.** Each gives its session count, the days it spans, and the newest quote the binary found in the owner's own prompts.
+- **The owner's words rank first.** Findings with more owner-typed sessions come first, then more sessions.
+- **Only the owner's sessions count.** Native memory notes, outside evidence, and counted repeats stay out.
+- **A cited lesson says what became of it:** proposed, waiting for review, merged, or closed.
+- **The report card scores the rules already on the ledger.** The map judges every session against the rules in force when it ran (`hits/`), so each rule shows as broken, followed, or never relevant, with how many sessions were judged against it, how many it mattered in, and how many followed or broke it.
+  A session judged more than once counts once, at its worst, and a hit on a wording the rule has since replaced doesn't count.
+  A rule never relevant for `learn.retire_days` is the one aging proposes to retire.
+- **`recall init` prints it twice.** The observe pass it offers shows the findings so far halfway through, then the full report once observing finishes, or on the proposing machine once the propose finishes.
+
+## The prompts are embedded in the binary
+
+The prompts live in `internal/learn/prompts` and are compiled into the binary, so each release pins the wording every step runs on.
+Each prompt describes its input and fixes the shape of its output, which the binary parses.
+`apply-text.md` is a variant of `apply.md`, so the table counts it with apply. Changing `map.md` or either rule-hit prompt changes every session's fingerprint, so the next map reads each session again.
+`learn.observe_model` and `learn.observe_effort` are part of the fingerprint too, so changing either observes every session again; an unset effort adds nothing to it.
+
+| Prompt | Step | What it asks for | What comes back |
+| --- | --- | --- | --- |
+| [`map.md`](../internal/learn/prompts/map.md) | Map | Read one compressed session and report only corrections, context, procedures, tool failures, and skill misses. It says most sessions are routine and the expected answer is `NONE`. | `Quote:` and `Observation[category]:` lines, or `NONE` |
+| [`hits.md`](../internal/learn/prompts/hits.md) | Map | Judge the session against the rules listed under CURRENT RULES. It is appended to `map.md` the first time a session is read, so one call observes and judges. | `Rule[id]:` lines marked relevant, followed, or violated |
+| [`hits-only.md`](../internal/learn/prompts/hits-only.md) | Map | The same judgment for a session already observed, when a rule it wasn't shown needs judging. It goes ahead of `hits.md` in place of `map.md`. | `Rule[id]:` lines, or `NONE` |
+| [`reduce.md`](../internal/learn/prompts/reduce.md) | Reduce | Fold the window's candidates into proposals, starting from the rules as they are. An add needs two sessions, or one where the owner said "always" or "never". | A `## Proposals` section with one block per add, reword, retire, skill, or graduate |
+| [`apply.md`](../internal/learn/prompts/apply.md) | Apply | Turn each checked proposal into an edit in a git worktree, changing only the paths the binary routed it to. | One `Applied[kind]:` or `Skipped[kind]:` line per proposal |
+| [`apply-text.md`](../internal/learn/prompts/apply-text.md) | Apply, text mode | The same edits with no tools, for a runner that can't confine file edits: the input carries the files, and the model returns each changed file whole. | One block per changed file between marker lines, then the same outcome lines |
+| [`replay.md`](../internal/learn/prompts/replay.md) | Replay | Act as the agent at one past moment, decide the next action, then judge that action against the recorded mistake. | A `Next:` line and a `Verdict: repeats` or `Verdict: avoids` line |
+
+- **Empty is an explicit answer.** The map prompt expects `NONE` for most sessions, and the reduce prompt says zero proposals is a fine outcome. Models can't reliably emit empty output, so every output line has a fixed prefix and anything else is discarded.
+- **Quotes make evidence checkable.** The map must put the owner's exact words, at least three of them, before every correction, context, and procedure. The binary checks each quote against the session, and a checked quote is what makes an observation owner-typed.
+- **The reduce is told what the binary will reject.** Its prompt names the checks on targets, budget, scope, and pending reviews, so the one model call goes to proposals that can land.
+- **The replay decides before it judges.** The prompt has the model pick its next action from the rules and the session alone. The recorded mistake is the yardstick for the verdict and never an instruction.
+- **Personal details stay out.** The map, reduce, and apply prompts each forbid copying secrets, hostnames, account IDs, ARNs, internal URLs, or names of people.
+
+## A timer, weekly by default, runs the loop
+
+`recall init` installs one timer, weekly by default, that runs `recall sync`, the same on every harness.
+Each step of a sync runs only when it is due, so a timer that fires more often than weekly never archives a week twice or proposes more than once a week, though the imports run on every firing.
+`recall sync` is the scheduled form of the loop's steps ([commands.md](commands.md)).
+Every machine archives, observes, and uploads its observations; only the proposing machine runs the imports and proposes.
+Sync takes a lock under `~/.local/state/recall`, so two syncs never run at once.
+Propose runs a week after its last settled run, and a failed propose waits a day, so a reduce that keeps failing can't become a paid model call per sync.
+Propose runs at most once a week whatever the timer's schedule: the week is fixed, not a key, so a daily timer still proposes weekly, and a monthly one proposes monthly.
+The plugin carries one harness hook, on session start, which prints the notes for the session's repo and nothing for a repo with no notes.
+
+- **Session start only reads a file.** `recall hook session-start` looks up the origin of the checkout the session starts in and prints that repo's notes as added context: no store, no network, and no model. A session that moves into a repo after it starts gets no repo note.
+- **No recursion.** Every harness run recall starts carries `RECALL_HOOK=1`, and recall's hooks do nothing when they see it.
+- **One reducer per store.** A reduce on every machine would send duplicate proposals, so the first `recall init` that answers that this machine writes proposals claims the store.
+  `recall init --claim` moves the claim after naming the machine that holds it, and `recall learn reducer --take` still works.
+- **Init reads the store only after the confirmation, and keeps what a file sets.** On a store that isn't a local directory, init and `--claim` read the claim and the stored observations after the confirmation, and `--dry-run` never reaches the store.
+  A key a config file sets keeps its value and skips its question, and init writes its answers only to `config.d/90-set.local.toml`.
+- **Init observes on request.** It observes the window the owner picks under the sync's lock and prints the report; on the proposing machine, sending proposals now runs the sync's upload and propose steps, and a propose that settles makes the first sync wait a week.
+- **A yes to "Run automatically?" declares the recur job `recall-sync`** and installs it into cron or launchd, with `PATH` in `recur.env` set to init's own so the scheduler finds `recall` and the harness CLI.
+  Init and `recall recur sync` never write a crontab they couldn't read: a failed `crontab -l` reads as empty only when it says the user has no crontab.
+  [commands.md](commands.md#earlier-spellings-keep-working) says which older recur jobs init leaves on and which it turns off.
+
+## Observe-call cost estimates come from a price table
+
+`recall observe --dry-run` and the observe pass `recall init` offers print about what their observe calls cost.
+The estimate counts the characters of each call's model input, prompt included, at four characters per token.
+Every call also carries what the runner's CLI loads on its own: the size of its global context file, such as `~/.claude/CLAUDE.md`, measured on this machine, plus about 3,000 tokens for the CLI's system prompt, an approximate figure.
+The estimate adds a fixed output allowance per call and prices it all at the observe model's rate in `internal/config/prices.json`; a Kiro call costs a fixed number of credits.
+The estimate names the date the observe model's provider was checked, such as "prices as of 2026-11-27", and never compares it with the clock.
+An observe model the table doesn't price prints "no price for model <name> in prices.json" in place of a cost.
+The estimate reads no recorded usage, because that would mean a store read per stored observation.
 
 ## Separation: each config keeps its own store and model
 
@@ -331,16 +306,6 @@ An adapter emits the schema in `docs/events.md`, and the map and reduce never se
 Claude Code reads `CLAUDE.md` and skills, and Kiro reads steering files under `~/.kiro/steering/`.
 Rules in both ride the same ledger, and the targets stay per harness so each file keeps its native conventions.
 
-## Status and doctor: when a setup breaks after init
-
-`recall status` reports what is on, when each step last ran, and what is failing, and changes nothing.
-`recall config doctor` checks each setting against the machine and the store and prints the fix for each problem it finds: a timer that doesn't match the declared jobs, a context file outside a git checkout, a `host` that drifted, a key the schema doesn't know, observations waiting more than 8 days to upload, a `gh` that isn't signed in, a runner CLI missing from `PATH` or from the `PATH` the timer runs with, and the stale paths and commands `recall lint` finds.
-In a terminal it asks before it writes config or changes the timer, `--yes` applies those fixes without asking, and `--dry-run` only prints.
-A key recall renamed moves to its new name with its value, and a key recall removed is offered for removal with a default of yes, and a key recall has never heard of defaults to no and `--yes` leaves it, since a newer recall on another machine may use it.
-Doctor never edits a context file, never moves the proposing machine, and never changes a key `recall init` asks about; `recall init --reconfigure` and `recall init --claim` do those.
-With `learn.review` set to `pr`, doctor checks that `gh` is installed and that `gh auth status` passes, and prints none of `gh`'s output.
-Doctor never runs `review.credentials.command`, so it doesn't check the credential that command supplies; with the command set, it checks only that `gh` is installed.
-
 ## Tune the loop once it runs
 
 These keys are off until you set them:
@@ -348,8 +313,8 @@ These keys are off until you set them:
 | Key | What it adds |
 | --- | --- |
 | `learn.budget` | A [token cap](#budget-what-a-rule-costs) per context file. |
-| `learn.settings` | Graduation into a [hook or permission rule](#graduation) the agent can't skip. |
-| `learn.replay` | A [replay](#replay) of the moment that earned a new rule, to hold back a rule that changes nothing. |
+| `learn.settings` | Graduation into a [hook or permission rule](#graduation-a-rule-a-script-can-enforce-becomes-the-script) the agent can't skip. |
+| `learn.replay` | A [replay](#replay-a-rule-must-change-what-the-agent-does) of the moment that earned a new rule, to hold back a rule that changes nothing. |
 | `learn.evidence = ["github"]` | [Review comments and failed checks](#outside-evidence-review-comments-and-ci) on the agent's pull requests, as evidence. |
 | `learn.repeat_evidence_sessions` | New rules that rest on [repeats the binary counted](#repeats-what-the-agent-keeps-doing), such as a recurring tool failure. |
 | `review.credentials.command` | [A bot that opens each pull request](pr-credentials.md), so you can approve it as yourself. |

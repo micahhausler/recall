@@ -11,7 +11,7 @@ Everything about the App, its private key, and the bot's identity lives in `reca
 Each run mints a token that expires within an hour and reaches one repository.
 The App's private key signs the request for it, and that key can stay wrapped by the machine's TPM or held by an SSH agent.
 
-## Install
+## Homebrew installs it, and Go builds it
 
 ```sh
 brew tap micahhausler/recall https://github.com/micahhausler/recall
@@ -25,72 +25,6 @@ go install github.com/micahhausler/recall/cmd/recall-github-app@latest
 ```
 
 Release archives named `recall-github-app_<version>_<os>_<arch>.tar.gz` sit beside recall's own on the releases page.
-
-## Commands
-
-| Command | What it does |
-| --- | --- |
-| `recall-github-app token` | Prints a credential for the request in `RECALL_EXEC_INFO`. recall runs this. |
-| `recall-github-app status` | Shows the App, its key and fingerprint, and where it is installed, and mints a test token for each repository, then revokes it. Exits 1 on any problem. |
-| `recall-github-app create` | Registers a new App through GitHub's manifest flow, stores its key, and writes the config. |
-| `recall-github-app import-key PEM` | Stores a key downloaded from the App's settings page, for an existing App, rotation, or another machine. `PEM` is a file, or `-` for stdin. |
-| `recall-github-app --version` | Prints the release tag. |
-
-Flags: `--config PATH`, `--permission NAME=LEVEL` (`token`, repeatable), `--key KIND:PATH` (`create`, `import-key`; `create` takes `tpm` or `file`), `--client-id ID` (`import-key`), and `--name APP`, `--description TEXT`, `--homepage URL`, and `--port N` (`create`).
-`create` requires `--name`, because GitHub App names are unique across GitHub.
-A flag a command doesn't take is a usage error.
-`--key` defaults to a `tpm:` key on Linux and has no default elsewhere, and its path is absolute or starts with `~/`.
-
-## The contract
-
-recall runs `token` once per repository per run, sets `RECALL_EXEC_INFO` to the request, and reads the answer from stdout.
-The object's Go type is recall's own `api/credentials/v1`, and its `command` package reads the request and writes the answer, so the two sides can't spell a field differently.
-
-```toml
-# recall config, on a machine that publishes
-[review.credentials]
-command = ["recall-github-app", "token"]
-timeout = "30s"
-```
-
-What `token` prints:
-
-```json
-{
-  "apiVersion": "recall.credentials/v1",
-  "kind": "Credential",
-  "spec": {"repo": "github.com/you/example"},
-  "status": {
-    "token": "ghs_...",
-    "expirationTimestamp": "2026-03-02T13:00:00Z",
-    "commitIdentity": {"name": "recall-you[bot]", "email": "4242+recall-you[bot]@users.noreply.github.com"},
-    "owner": "you"
-  }
-}
-```
-
-- `token` always sends all of `status`, and echoes `spec` back with the fields it honored.
-- `status.owner` is the login of the account that owns the App, which recall asks to review each pull request.
-- A failure exits 1 with the reason on stderr and nothing on stdout.
-- A request for a repository the App isn't installed on fails and says where to install it.
-  Nothing falls back to another identity.
-- Only `github.com` repositories are answered.
-
-## The token
-
-| Scope | Value |
-| --- | --- |
-| Repositories | The one in `spec.repo` |
-| Contents | write: push the proposal branch |
-| Pull requests | write: open the pull request and read its state |
-| Checks, Commit statuses | read: recall's evidence scan reports failed checks |
-| Lifetime | One hour, set by GitHub |
-
-A caller other than recall, such as a wrapper that files issues, adds a permission with `--permission`, e.g. `--permission issues=write`.
-`token` asks for one only when the config's `extra_permissions` holds it at that level or higher.
-`token` checks what GitHub says it granted against what it asked for, and drops a token that reaches another repository, more than one, or any other permission.
-`token` writes a token only to stdout, never caches one, and refuses to print one to a terminal.
-recall holds it in memory for the run.
 
 ## Setup for a new App
 
@@ -157,7 +91,56 @@ A Mac has no TPM this command can use, and its Secure Enclave holds no RSA keys.
 It adds nothing to the agent and leaves the download alone: it can't tell whether an agent keeps its keys after a restart, so the download may be the only lasting copy.
 `create` refuses an `ssh-agent:` key, because GitHub hands a new App's key over once and nothing here can put it into an agent.
 
-## Config
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `recall-github-app token` | Prints a credential for the request in `RECALL_EXEC_INFO`. recall runs this. |
+| `recall-github-app status` | Shows the App, its key and fingerprint, and where it is installed, and mints a test token for each repository, then revokes it. Exits 1 on any problem. |
+| `recall-github-app create` | Registers a new App through GitHub's manifest flow, stores its key, and writes the config. |
+| `recall-github-app import-key PEM` | Stores a key downloaded from the App's settings page, for an existing App, rotation, or another machine. `PEM` is a file, or `-` for stdin. |
+| `recall-github-app --version` | Prints the release tag. |
+
+Flags: `--config PATH`, `--permission NAME=LEVEL` (`token`, repeatable), `--key KIND:PATH` (`create`, `import-key`; `create` takes `tpm` or `file`), `--client-id ID` (`import-key`), and `--name APP`, `--description TEXT`, `--homepage URL`, and `--port N` (`create`).
+`create` requires `--name`, because GitHub App names are unique across GitHub.
+A flag a command doesn't take is a usage error.
+`--key` defaults to a `tpm:` key on Linux and has no default elsewhere, and its path is absolute or starts with `~/`.
+
+## recall's config runs `token` as its credential command
+
+```toml
+# recall config, on a machine that publishes
+[review.credentials]
+command = ["recall-github-app", "token"]
+timeout = "30s"
+```
+
+`token` answers with the credential object [pr-credentials.md](pr-credentials.md#the-command-answers-a-json-request-with-a-credential) describes.
+
+- `token` always sends all of `status`, and echoes `spec` back with the fields it honored.
+- `status.owner` is the login of the account that owns the App, which recall asks to review each pull request.
+- A failure exits 1 with the reason on stderr and nothing on stdout.
+- A request for a repository the App isn't installed on fails and says where to install it.
+  Nothing falls back to another identity.
+- Only `github.com` repositories are answered.
+
+## A token reaches one repository for one hour
+
+| Scope | Value |
+| --- | --- |
+| Repositories | The one in `spec.repo` |
+| Contents | write: push the proposal branch |
+| Pull requests | write: open the pull request and read its state |
+| Checks, Commit statuses | read: recall's evidence scan reports failed checks |
+| Lifetime | One hour, set by GitHub |
+
+A caller other than recall, such as a wrapper that files issues, adds a permission with `--permission`, e.g. `--permission issues=write`.
+`token` asks for one only when the config's `extra_permissions` holds it at that level or higher.
+`token` checks what GitHub says it granted against what it asked for, and drops a token that reaches another repository, more than one, or any other permission.
+`token` writes a token only to stdout, never caches one, and refuses to print one to a terminal.
+recall holds it in memory for the run.
+
+## A per-machine config file records the App and its key
 
 ```toml
 # ~/.config/recall-github-app/config.toml (per machine)
@@ -189,7 +172,7 @@ extra_permissions = { issues = "write" }
 The rest is what GitHub says about the App, kept so `token` doesn't ask every time; `token` asks when one is missing, and `status` fails when one disagrees with GitHub.
 Nothing in the file is secret.
 
-## Keys
+## The key lives in a TPM, an SSH agent, or a file
 
 | Kind | Where the key lives | Use |
 | --- | --- | --- |

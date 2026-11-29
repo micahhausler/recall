@@ -6,32 +6,37 @@
 A hidden command is a stable interface: it stays callable across releases, because a cron line, a config file, or a script may call it directly.
 Each command's own `-h` prints its flags, shown under [Usage](#usage).
 
-## Every command and who it is for
+## People type these commands
 
-| Command | For | What it does |
-| --- | --- | --- |
-| `recall init [--dry-run]` | people | set this machine up: a few questions, one summary, one confirmation |
-| `recall init --reconfigure` | people | ask every question again |
-| `recall init --claim` | people | make this machine the proposing machine |
-| `recall init --join s3://BUCKET` | people | join the store another machine set up |
-| `recall sync [--force]` | people | run each step that's due: imports, archive, observe, propose on the proposing machine |
-| `recall report [--since 30d\|all]` | people | say what recall noticed; no model call |
-| `recall status` | people | what is on, the timer and its last run, the proposing machine, pending proposals |
-| `recall proposals` | people | list sent proposals and what became of them |
-| `recall config show\|get\|set\|doctor` | people | read, write, and repair the layered TOML config |
-| `recall recur sync\|check\|list\|run` | people | install, check, list, or run the recurring jobs the config declares, in cron or launchd |
-| `recall observe [--since 30d\|all]` | the timer, skills, hooks, and scripts | observe new or changed sessions, one model call each |
-| `recall archive [--lookback N]` | the timer, skills, hooks, and scripts | upload each finished week missing from the store |
-| `recall archive build WEEK OUT` | the timer, skills, hooks, and scripts | write one week's tarball locally |
-| `recall propose [--out DIR]` | the timer, skills, hooks, and scripts | fold observations into proposals and send them for review |
-| `recall import [NAME...]` | the timer, skills, hooks, and scripts | fetch sessions through the import plugins config names |
-| `recall lint [FILES...]` | the timer, skills, hooks, and scripts | find stale paths and commands in context files |
-| `recall skills` | the timer, skills, hooks, and scripts | report which skills sessions actually invoke |
-| `recall events [PATH...]` | the timer, skills, hooks, and scripts | print normalized transcript events as JSONL |
-| `recall hook ...` | the timer, skills, hooks, and scripts | what the plugin's session-start hook runs |
-| `recall extension NAME` | the timer, skills, hooks, and scripts | print the owner's extension files for a skill |
-| `recall learn ...` | the timer, skills, hooks, and scripts | the learning loop's steps under their earlier names |
-| `recall archive-chats ...` | the timer, skills, hooks, and scripts | the archive verbs under their earlier names |
+| Command | What it does |
+| --- | --- |
+| `recall init [--dry-run]` | set this machine up: a few questions, one summary, one confirmation |
+| `recall init --reconfigure` | ask every question again |
+| `recall init --claim` | make this machine the proposing machine |
+| `recall init --join s3://BUCKET` | join the store another machine set up |
+| `recall sync [--force]` | run each step that's due: imports, archive, observe, propose on the proposing machine |
+| `recall report [--since 30d\|all]` | say what recall noticed; no model call |
+| `recall status` | what is on, the timer and its last run, the proposing machine, pending proposals |
+| `recall proposals` | list sent proposals and what became of them |
+| `recall config show\|get\|set\|doctor` | read, write, and repair the layered TOML config |
+| `recall recur sync\|check\|list\|run` | install, check, list, or run the recurring jobs the config declares, in cron or launchd |
+
+## The timer, skills, hooks, and scripts call these commands
+
+| Command | What it does |
+| --- | --- |
+| `recall observe [--since 30d\|all]` | observe new or changed sessions, one model call each |
+| `recall archive [--lookback N]` | upload each finished week missing from the store |
+| `recall archive build WEEK OUT` | write one week's tarball locally |
+| `recall propose [--out DIR]` | fold observations into proposals and send them for review |
+| `recall import [NAME...]` | fetch sessions through the import plugins config names |
+| `recall lint [FILES...]` | find stale paths and commands in context files |
+| `recall skills` | report which skills sessions actually invoke |
+| `recall events [PATH...]` | print normalized transcript events as JSONL |
+| `recall hook ...` | what the plugin's session-start hook runs |
+| `recall extension NAME` | print the owner's extension files for a skill |
+| `recall learn ...` | the learning loop's steps under their earlier names |
+| `recall archive-chats ...` | the archive verbs under their earlier names |
 
 ## Earlier spellings keep working
 
@@ -47,9 +52,10 @@ Each command's own `-h` prints its flags, shown under [Usage](#usage).
 The earlier spelling takes the same flags and runs the same step.
 The other `learn` verbs keep their one spelling.
 `recall archive-chats setup`, `policy`, `estimate`, `check`, and `info` print what replaced each and run nothing: `recall init` sets the bucket up, prints its policies, and shows the cost, `recall status` shows the store's settings, the account its config names, and this machine's uploads, and `recall config doctor` checks the run profile can write.
-When recur jobs already run every step a machine needs under either spelling (archive and observe, plus propose on the proposing machine, plus the upload on a store that isn't `fs`, which only `recall sync` runs), `recall init` adds no timer.
-Otherwise a yes to its timer question turns off each recur job that runs a step, since `recall sync` replaces it.
+When recur jobs already run every step a machine needs under either spelling (archive and observe, plus propose on the proposing machine, plus the upload on a store that isn't `fs`, which only `recall sync` runs), `recall init` skips its timer question and adds no timer, except on `--reconfigure`.
+A yes to the timer question turns off each recur job that runs a step, since `recall sync` replaces it.
 On `recall init --reconfigure`, a no turns those jobs off too, unless they already run every step the machine needs or the timer is already off; then they stay on.
+`recall init --reconfigure` keeps a timer schedule a config file already sets.
 
 ## Usage
 

@@ -12,15 +12,14 @@ recall has adapters for Claude Code and Kiro CLI, and reads any other agent thro
 
 - `recall init --advanced` asks which agents stay on, and `recall config set harness.kiro.enabled true` turns Kiro on.
 - Claude Code isn't required: with `harness.claude` off, the loop's defaults follow Kiro, so `learn.runner` is `kiro` and graduated skills land in `~/.kiro/skills`.
-- The kiro runner applies through text mode: Kiro trusts a tool on any path, so it can't keep edits inside the apply worktrees, and it gets no tools.
-  Its input carries the files the proposals change, it answers with each changed file whole, and recall writes only the paths it listed, inside the worktrees.
+- The kiro runner gets no tools and applies in [text mode](learning.md#apply-one-worktree-per-repo-and-no-live-file): it returns each changed file whole, and recall writes only the paths it listed.
 - With the kiro harness on, `recall init` installs the `keep` skill into Kiro CLI as a power, from files built into the binary, and rerunning it after an upgrade replaces the installed power.
 - The Kiro IDE imports the repository as a power from its GitHub URL.
 
 ## A harness recall has no adapter for reads through a known format
 
 A `[harness.<name>]` table recall doesn't know by name is a harness of its own, read through a `format` recall does know.
-recall archives and maps its sessions under its own name, and gives it no `learn.targets` entry and no runner.
+recall archives and observes its sessions under its own name, and gives it no `learn.targets` entry and no runner.
 
 ## A harness run from another home reads a known harness's format
 
@@ -42,13 +41,13 @@ format = "events"
 ```
 
 - Its `source` defaults to `~/.local/state/recall/import/<name>/sessions`.
-- Its sessions ran on another machine, so the map never looks their paths up here, and it has no context files, skills, or native memory.
+- Its sessions ran on another machine, so observe never looks their paths up here, and it has no context files, skills, or native memory.
 - A harness name is a store prefix, so `analysis`, `hits`, `reviews`, `ledger`, `learn`, and any name starting `evidence-` are refused.
 
 ## An import plugin fetches sessions from systems recall can't read in place
 
 An import plugin is a program that fetches chat history from somewhere recall has no adapter for, such as an internal agent platform or a product's data export, and writes it as recall's normalized events.
-recall runs the plugin, validates and redacts what it wrote, and stores each session under the events harness's `source`, where it archives and maps like any other harness's.
+recall runs the plugin, validates and redacts what it wrote, and stores each session under the events harness's `source`, where it is archived and observed like any other harness's.
 [import.md](import.md) is the contract a plugin follows, and [`examples/import-example`](../examples/import-example) is a plugin built on it.
 
 ```toml
