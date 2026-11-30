@@ -72,3 +72,26 @@ func TestRepoNoteHarnesses(t *testing.T) {
 		}
 	}
 }
+
+// KnownEnabled lists the known harnesses that are enabled, in table order,
+// and leaves out one recall doesn't know.
+func TestKnownEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		enabled []string
+		want    string
+	}{
+		{nil, ""},
+		{[]string{"claude"}, "claude"},
+		{[]string{"kiro"}, "kiro"},
+		{[]string{"kiro", "claude"}, "claude,kiro"},
+		{[]string{"claude-work", "kiro", "claude"}, "claude,kiro"},
+	} {
+		enabled := map[string]HarnessSettings{}
+		for _, name := range tc.enabled {
+			enabled[name] = HarnessSettings{Enabled: true}
+		}
+		if got := strings.Join(KnownEnabled(enabled), ","); got != tc.want {
+			t.Errorf("KnownEnabled(%v) = %q, want %q", tc.enabled, got, tc.want)
+		}
+	}
+}

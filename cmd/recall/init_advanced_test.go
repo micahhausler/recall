@@ -270,7 +270,7 @@ func TestInitAdvancedReconfigureAgentState(t *testing.T) {
 	if _, on := setKeys(t, h.home).Harnesses[config.HarnessKiro]; on {
 		t.Error("leaving kiro unchecked turned it on")
 	}
-	h.runInit(t, enters(3)+"\x1b[B "+enter+enters(9)+noNow+enter, "--advanced", "--reconfigure")
+	h.runInit(t, enters(3)+"\x1b[B "+enter+enter+enters(9)+noNow+enter, "--advanced", "--reconfigure")
 	if _, on := setKeys(t, h.home).Harnesses[config.HarnessKiro]; !on {
 		t.Error("checking kiro didn't turn it on")
 	}
@@ -296,6 +296,9 @@ func TestInitAdvancedEveryAgentOff(t *testing.T) {
 	out := h.runInit(t, enters(3)+" "+enter+enters(9)+"2"+enter+"2"+enter+enter, "--advanced")
 	if !strings.Contains(out, "stop archiving and observing claude sessions") || !strings.Contains(out, "nothing to observe") {
 		t.Errorf("output:\n%s", out)
+	}
+	if !strings.Contains(out, "runner: claude, learn.runner's default for the enabled harnesses; ") || strings.Contains(out, "isn't enabled here") {
+		t.Errorf("runner line:\n%s", out)
 	}
 	if s := setKeys(t, h.home); len(s.Harnesses) != 0 || h.runner.maps != 0 {
 		t.Errorf("harnesses %v, observed %d", s.Harnesses, h.runner.maps)
@@ -363,5 +366,47 @@ func TestInitAdvancedNoScheduleQuestion(t *testing.T) {
 				t.Errorf("asked for a schedule:\n%s", out)
 			}
 		})
+	}
+}
+
+// Unchecking the agent a file names as the runner, with one agent left,
+// writes that agent without a question.
+func TestInitAdvancedRunnerTurnedOff(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	if err := os.MkdirAll(filepath.Join(h.home, ".kiro", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, h.home, "[learn]\nrunner = \"claude\"\n")
+	out := h.runInit(t, enters(3)+" "+enter+enters(9)+noNow+enter, "--advanced")
+	if strings.Contains(out, runnerQuestion) {
+		t.Errorf("asked with one agent left:\n%s", out)
+	}
+	if !strings.Contains(out, `runner: kiro, as init sets it, in place of "claude" set before; `) {
+		t.Errorf("no replaced runner line:\n%s", out)
+	}
+	data, err := os.ReadFile(filepath.Join(h.home, ".config", "recall", "config.d", "90-set.local.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "runner = 'kiro'") {
+		t.Errorf("drop-in doesn't set the runner:\n%s", data)
+	}
+}
+
+// The model questions offer the chosen runner's names and levels.
+func TestInitAdvancedRunnerSetsModels(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	if err := os.MkdirAll(filepath.Join(h.home, ".kiro", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := h.runInit(t, enters(4)+"2"+enter+enters(9)+noNow+enter, "--advanced")
+	for _, want := range []string{runnerQuestion + "\n", "Model for observe?\n", "Answer [auto]: ",
+		"The kiro runner's levels: none, low, medium, high, xhigh, max; Enter passes no --effort."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output misses %q:\n%s", want, out)
+		}
+	}
+	if l := setKeys(t, h.home).Learn; l.Runner != "kiro" {
+		t.Errorf("runner = %q", l.Runner)
 	}
 }

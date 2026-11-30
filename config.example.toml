@@ -8,7 +8,7 @@ store.path = "~/recall-store"
 learn.review = "branch"
 # Checkouts whose own context files a proposal may change; init lists the ones your sessions ran in.
 learn.repos = []
-# Model calls go through the primary harness's CLI, and the models default to that runner's.
+# Model calls go through the runner's CLI, which init asks for when more than one agent is enabled, and the models default to that runner's.
 # learn.runner = "claude"
 # learn.observe_model = "sonnet"
 # learn.propose_model = "opus"

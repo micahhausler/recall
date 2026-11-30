@@ -498,8 +498,8 @@ func TestInitNamesRunner(t *testing.T) {
 	if !strings.Contains(out, "runner: claude, learn.runner's default for the enabled harnesses; observe, propose, and apply call claude\n") {
 		t.Errorf("no default runner line:\n%s", out)
 	}
-	if strings.Contains(out, "set learn.runner") {
-		t.Errorf("init plans learn.runner:\n%s", out)
+	if strings.Contains(out, "set learn.runner") || strings.Contains(out, runnerQuestion) {
+		t.Errorf("init plans or asks for learn.runner:\n%s", out)
 	}
 	dir := filepath.Join(h.home, ".config", "recall")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -508,8 +508,19 @@ func TestInitNamesRunner(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[harness.kiro]\n[learn]\nrunner = \"kiro\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out := h.dryRun(t); !strings.Contains(out, "runner: kiro, as configured; observe, propose, and apply call kiro-cli\n") {
+	out = h.dryRun(t)
+	if !strings.Contains(out, "runner: kiro, as configured; observe, propose, and apply call kiro-cli, and claude sessions are only archived and observed\n") {
 		t.Errorf("no configured runner line:\n%s", out)
+	}
+	if strings.Contains(out, runnerQuestion) {
+		t.Errorf("init asks for a configured runner:\n%s", out)
+	}
+	// Synced from another machine, naming an agent that isn't enabled here.
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[learn]\nrunner = \"kiro\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := h.dryRun(t); !strings.Contains(out, "runner: kiro, as configured, though kiro isn't enabled here; observe, propose, and apply call kiro-cli, and claude sessions are only archived and observed\n") {
+		t.Errorf("no runner line for an agent not enabled here:\n%s", out)
 	}
 }
 

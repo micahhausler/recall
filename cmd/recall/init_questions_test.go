@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/prompt"
 	"github.com/micahhausler/recall/internal/store"
 )
 
@@ -901,5 +902,157 @@ func TestInitSharedStoreStepJobsAskForTimer(t *testing.T) {
 		if _, on := s.Recur.Jobs[name]; on {
 			t.Errorf("%s is still on", name)
 		}
+	}
+}
+
+// With two agents enabled, plain init asks which runs recall's prompts, and
+// the loop's defaults follow the answer.
+func TestInitAsksRunner(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	if err := os.MkdirAll(filepath.Join(h.home, ".kiro", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := h.runInit(t, enters(3)+"2"+enter+noNow+enter)
+	for _, want := range []string{runnerQuestion + "\n", "  1. claude\n  2. kiro\nAnswer [1]: ",
+		"call kiro-cli, and claude sessions are only archived and observed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output misses %q:\n%s", want, out)
+		}
+	}
+	l := setKeys(t, h.home).Learn
+	if l.Runner != "kiro" || l.Skills != filepath.Join(h.home, ".kiro", "skills") ||
+		l.EvidenceTrailer != "Co-Authored-By: Kiro" || l.ObserveModel != "auto" {
+		t.Errorf("runner, skills, trailer, observe model = %q, %q, %q, %q", l.Runner, l.Skills, l.EvidenceTrailer, l.ObserveModel)
+	}
+}
+
+// --reconfigure with one agent enabled writes it in place of a runner a
+// file names that isn't enabled here.
+func TestInitReconfigureWritesOnlyAgent(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	writeConfig(t, h.home, "[learn]\nrunner = \"kiro\"\n")
+	out := h.runInit(t, enters(3)+noNow+enter, "--reconfigure")
+	if strings.Contains(out, runnerQuestion) || !strings.Contains(out, `runner: claude, as init sets it, in place of "kiro" set before; `) {
+		t.Errorf("output:\n%s", out)
+	}
+	data, err := os.ReadFile(filepath.Join(h.home, ".config", "recall", "config.d", "90-set.local.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "runner = 'claude'") {
+		t.Errorf("drop-in doesn't set the runner:\n%s", data)
+	}
+}
+
+// --reconfigure asks again, defaulting to the configured runner, and
+// writes the answer to the drop-in.
+func TestInitReconfigureAsksRunner(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	if err := os.MkdirAll(filepath.Join(h.home, ".kiro", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, h.home, "[harness.kiro]\n\n[learn]\nrunner = \"kiro\"\n")
+	out := h.runInit(t, enters(3)+enter+noNow+enter, "--reconfigure")
+	if !strings.Contains(out, runnerQuestion+"\n") || !strings.Contains(out, "  2. kiro\nAnswer [2]: ") {
+		t.Errorf("no runner question defaulting to kiro:\n%s", out)
+	}
+	data, err := os.ReadFile(filepath.Join(h.home, ".config", "recall", "config.d", "90-set.local.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "runner = 'kiro'") {
+		t.Errorf("drop-in doesn't set the runner:\n%s", data)
+	}
+}
+
+// askRunner offers only agents whose CLI is on PATH, replaces a configured
+// runner whose CLI is missing when another enabled agent's isn't, and
+// writes nothing when no enabled agent's CLI is on PATH.
+func TestAskRunnerPath(t *testing.T) {
+	both := "[harness.kiro]\n"
+	claudeOnly := "[harness.kiro]\nenabled = false\n"
+	for _, tc := range []struct {
+		name, toml  string
+		bins        []string
+		a           config.Answers
+		ask, runner string
+	}{
+		{"unset, only kiro-cli", both, []string{"kiro-cli"}, config.Answers{},
+			"1. claude (unavailable: claude isn't on PATH)\n  2. kiro\nAnswer [2]: ", "kiro"},
+		{"unset, no CLI", both, nil, config.Answers{}, "", ""},
+		{"configured CLI missing", both + "[learn]\nrunner = \"claude\"\n", []string{"kiro-cli"}, config.Answers{},
+			"Answer [2]: ", "kiro"},
+		{"configured CLI present", both + "[learn]\nrunner = \"claude\"\n", []string{"claude", "kiro-cli"}, config.Answers{}, "", ""},
+		{"configured, no CLI", both + "[learn]\nrunner = \"claude\"\n", nil, config.Answers{}, "", ""},
+		{"turned off, one left", both + "[learn]\nrunner = \"claude\"\n", []string{"kiro-cli"},
+			config.Answers{Detected: []string{"claude", "kiro"}, Off: []string{"claude"}}, "", "kiro"},
+		{"turned off, one left without its CLI", both + "[learn]\nrunner = \"claude\"\n", []string{"claude"},
+			config.Answers{Detected: []string{"claude", "kiro"}, Off: []string{"claude"}}, "", ""},
+		{"not enabled here, CLI missing", claudeOnly + "[learn]\nrunner = \"kiro\"\n", []string{"claude"}, config.Answers{}, "", "claude"},
+		{"not enabled here, CLI present", claudeOnly + "[learn]\nrunner = \"kiro\"\n", []string{"claude", "kiro-cli"}, config.Answers{}, "", ""},
+		{"not enabled here, reconfigure", claudeOnly + "[learn]\nrunner = \"kiro\"\n", []string{"claude", "kiro-cli"},
+			config.Answers{Reconfigure: true}, "", "claude"},
+		{"one enabled, its CLI missing", claudeOnly + "[learn]\nrunner = \"kiro\"\n", []string{"kiro-cli"},
+			config.Answers{Reconfigure: true}, "", ""},
+	} {
+		home := t.TempDir()
+		base := filepath.Join(home, "config.toml")
+		if err := os.WriteFile(base, []byte(tc.toml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := config.Load(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := c.Settings(home, "laptop-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		for _, b := range tc.bins {
+			if err := os.WriteFile(filepath.Join(bin, b), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("PATH", bin)
+		var out strings.Builder
+		raw := &prompt.FakeRaw{}
+		a := tc.a
+		if err := askRunner(prompt.New(strings.NewReader(enter), &out, raw.Raw), c, &archiveEnv{home: home, settings: s}, &a); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.ReplaceAll(out.String(), "\r\n", "\n")
+		if tc.ask == "" && got != "" || tc.ask != "" && !strings.Contains(got, tc.ask) || a.Runner != tc.runner {
+			t.Errorf("%s: runner %q, want %q; asked:\n%s", tc.name, a.Runner, tc.runner, got)
+		}
+	}
+}
+
+// The cost of observing counts the sessions of every agent init turns on,
+// whichever agent runs the prompts.
+func TestInitWindowCountsEveryEnabledAgent(t *testing.T) {
+	v2, err := os.ReadFile(filepath.Join("..", "..", "internal", "harness", "kiro", "testdata", "v2.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	every := map[string]string{}
+	for _, pick := range []string{"1", "2"} {
+		h := newInitHome(t, vetSessions)
+		src := filepath.Join(h.home, ".kiro", "sessions", "cli", "abc.jsonl")
+		if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(src, v2, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := h.runInit(t, enters(3)+pick+enter+noNow+enter)
+		for _, line := range strings.Split(out, "\n") {
+			if l, ok := strings.CutPrefix(strings.TrimSpace(line), "4. every session on disk: "); ok {
+				every[pick], _, _ = strings.Cut(l, " observe call(s)")
+			}
+		}
+	}
+	if every["1"] == "" || every["1"] != every["2"] {
+		t.Errorf("observe calls for every session: claude runner %q, kiro runner %q", every["1"], every["2"])
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/micahhausler/recall/internal/config"
@@ -230,16 +231,23 @@ func (r *initRun) askAll() (code int, done bool) {
 		if err := askAdvanced(r.ctx, r.ask, r.c, r.env, &r.ch, r.flags.reconfigure); err != nil {
 			return initAborted(err), true
 		}
-		// The agents, runner, and observe model decide what observing costs.
-		if a := r.ch.answers; len(a.Off) > 0 || len(a.On) > 0 || a.Models["observe"] != "" || a.Efforts["observe"] != "" {
-			planned, _ := config.Fresh(r.c, a, "")
-			env, err := advancedEnv(r.c, r.env, planned)
-			if err != nil {
-				return fail(err), true
-			}
-			r.env = env
-			r.sv = surveySessions(r.ctx, r.env)
+	} else if err := askRunner(r.ask, r.c, r.env, &r.ch.answers); err != nil {
+		return initAborted(err), true
+	}
+	// The agents, runner, and observe model decide what observing costs.
+	a := r.ch.answers
+	planned, _ := config.Fresh(r.c, a, "")
+	agents := slices.ContainsFunc(planned, func(kv config.KV) bool {
+		return strings.HasPrefix(kv.Key, "harness.") && strings.HasSuffix(kv.Key, ".enabled")
+	})
+	if agents || len(a.Off) > 0 || len(a.On) > 0 || (a.Runner != "" && a.Runner != r.env.settings.Learn.Runner) ||
+		a.Models["observe"] != "" || a.Efforts["observe"] != "" {
+		env, err := plannedEnv(r.c, r.env, planned)
+		if err != nil {
+			return fail(err), true
 		}
+		r.env = env
+		r.sv = surveySessions(r.ctx, r.env)
 	}
 	if err := askWindow(r.ask, r.env, r.sv, &r.ch); err != nil {
 		return initAborted(err), true
@@ -289,10 +297,12 @@ func (r *initRun) summarize() error {
 }
 
 // initConfirmQuestion closes every init; proposeNowQuestion follows
-// "See results now?" on the proposing machine.
+// "See results now?" on the proposing machine; runnerQuestion is asked
+// when more than one agent is enabled.
 const (
 	initConfirmQuestion = "Good to go?"
 	proposeNowQuestion  = "Send proposals now, or at the next sync?"
+	runnerQuestion      = "Which agent should run recall's prompts?"
 )
 
 // confirm asks "Good to go?", unless no terminal asks; when done is true

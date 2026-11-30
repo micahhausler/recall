@@ -50,7 +50,8 @@
 # learn.targets = ["~/.claude/CLAUDE.md", "~/.kiro/steering/AGENTS.md"]  # example
 # A directory in a private git checkout for notes on repos recall doesn't change. Default: unset.
 # learn.repo_notes = "~/src/notes/repo-notes"  # example
-# The harness CLI model calls go through: "claude" or "kiro". Default: the primary harness.
+# The agent whose CLI runs observe, propose, and apply, and whose skills directory and trailer the loop uses: "claude" or "kiro".
+# Default: the first enabled agent; recall init asks when more than one is enabled.
 # learn.runner = "claude"
 # The model that observes one session; kiro's default is "auto".
 # learn.observe_model = "sonnet"

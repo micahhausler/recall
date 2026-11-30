@@ -326,7 +326,7 @@ func TestInitFixtureRunsNoRealKiroCLI(t *testing.T) {
 		t.Fatalf("kiro-cli resolves to %q, %v; want the fixture's %s", p, err, h.kiro)
 	}
 	h.checkKiroCLI(t)
-	out := h.runInit(t, enter+enter+enter+"5"+enter+enter)
+	out := h.runInit(t, enter+enter+enter+enter+"5"+enter+enter)
 	if !strings.Contains(out, `kiro power: Installed power "recall"`) {
 		t.Errorf("no install through the fake:\n%s", out)
 	}

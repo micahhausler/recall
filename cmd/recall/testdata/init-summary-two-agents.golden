@@ -1,0 +1,45 @@
+recall init on laptop-a
+
+Turns on:
+  - archive and observe kiro sessions, found on disk
+  - keep archives and observations in ~/recall-store, a local directory
+  - review proposals on a local branch in each checkout; no git remote or gh needed
+  - run `recall sync` every Monday at noon: archive, observe, and propose
+  - this machine becomes the store's proposing machine; any other machine only uploads its sessions
+  - proposals will be sent right after the report: a local branch in ~/.claude
+  - runner: claude, as init sets it; observe, propose, and apply call claude, and kiro sessions are only archived and observed
+
+Leaves this machine:
+  - each session observed sends its full text, redacted, to the model through claude
+  - each proposal sends the stored observations and your context files to the model through claude
+  - not the store: it is the local directory ~/recall-store/
+
+Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
+  and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,
+  stored observations, and the session text sent to the model; a secret in any other shape gets
+  through. Turn it off: recall config set archive-chats.redact false
+
+Cost:
+  - now: 6 session(s) from the last 30 days to observe and 0 to judge against your rules: 6 observe call(s), about $0.13 (about 22k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time; init runs them once you confirm
+  - per week: about 2 session(s) at your last 30 days' pace: 2 observe call(s), about $0.04 (about 7.4k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time
+  - per week, on this machine: one propose and one apply model call
+
+Context files:
+  - ~/.claude/CLAUDE.md: in the git checkout ~/.claude
+  - ~/.kiro/steering/AGENTS.md: not in a git checkout, and review needs one; fix: git init ~/.kiro/steering
+
+Writes:
+  - ~/.config/recall/config.d/90-set.local.toml: harness.kiro.enabled, learn.runner, store.kind, store.path, learn.review, recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command, recur.env
+  - ~/recall-store/: the store's directory
+  - ~/recall-store/learn/reducer and ~/recall-store/learn/proposer: name this machine as the store's proposing machine
+  - ~/.local/state/recall/ledger.json: the rules in your context files
+  - your crontab: adds the line for the timer, which runs `recall recur run recall-sync`
+  - Kiro CLI's powers: the keep skill, through kiro-cli powers install
+  - observations in ~/recall-store/, and state in ~/.local/state/recall/
+  - ~/.claude/.git/: a review branch with the proposals
+
+Undo:
+  - rm ~/.config/recall/config.d/90-set.local.toml
+  - rm -r ~/recall-store ~/.local/state/recall
+  - then recall config doctor, which removes the timer when you say yes
+  - kiro-cli powers uninstall recall

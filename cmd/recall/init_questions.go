@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/prompt"
@@ -200,6 +201,76 @@ func (q *initQuestions) askRepos() error {
 		a.Repos = append(a.Repos, items[i].Label)
 	}
 	return nil
+}
+
+// askRunner asks which agent runs recall's prompts when more than one is
+// enabled once a's plan applies, offering only agents whose CLI is on PATH.
+// A learn.runner a file sets stays unless Reconfigure, a's Off turns that
+// agent off, or its CLI is missing while another enabled agent's isn't.
+// With one agent enabled, it answers without asking, and only to change a
+// file's value.
+func askRunner(ask *prompt.Prompter, c *config.Config, env *archiveEnv, a *config.Answers) error {
+	plan, _ := config.Fresh(c, *a, "")
+	s, err := c.With(plan).Settings(env.home, env.settings.Host)
+	if err != nil {
+		return err
+	}
+	on := config.KnownEnabled(s.Harnesses)
+	opts := make([]prompt.Option, len(on))
+	var avail []int
+	for i, name := range on {
+		opts[i] = prompt.Option{Label: name, Unavailable: missingCLI(env, name)}
+		if opts[i].Unavailable == "" {
+			avail = append(avail, i)
+		}
+	}
+	if len(avail) == 0 {
+		return nil
+	}
+	v, set := c.Get("learn.runner")
+	cur, _ := v.(string)
+	replace := set && (slices.Contains(a.Off, cur) || missingCLI(env, cur) != "")
+	if set && !a.Reconfigure && !replace {
+		return nil
+	}
+	def := avail[0]
+	for _, i := range avail {
+		if on[i] == cur {
+			def = i
+		}
+	}
+	if len(on) == 1 {
+		if set && on[0] != cur {
+			a.Runner = on[0]
+		}
+		return nil
+	}
+	if ask == nil {
+		a.Runner = on[def]
+		return nil
+	}
+	i, err := ask.Choose(runnerQuestion, "Observe, propose, and apply call its CLI; the other agents' sessions are still archived and observed.", opts, def)
+	if err != nil {
+		return err
+	}
+	a.Runner = on[i]
+	return nil
+}
+
+// missingCLI says why a known harness's CLI can't run on this machine, or "";
+// with a test runner injected, every CLI counts as present.
+func missingCLI(env *archiveEnv, name string) string {
+	if env.runner != nil {
+		return ""
+	}
+	bin := config.DefaultCLI(name)
+	if bin == "" {
+		return ""
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		return bin + " isn't on PATH"
+	}
+	return ""
 }
 
 // askWindow asks whether to observe now, counted with env and sv, and

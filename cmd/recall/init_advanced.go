@@ -25,7 +25,10 @@ func askAdvanced(ctx context.Context, ask *prompt.Prompter, c *config.Config, en
 	if err := q.askAgents(); err != nil {
 		return err
 	}
-	// The runner and its defaults follow the agents left on.
+	if err := askRunner(ask, c, env, &ch.answers); err != nil {
+		return err
+	}
+	// The runner and its defaults follow the agents left enabled and the runner answer.
 	plan, _ := config.Fresh(c, ch.answers, "")
 	after, err := c.With(plan).Settings(env.home, env.settings.Host)
 	if err != nil {
@@ -308,9 +311,9 @@ func ghLogin(ctx context.Context) (string, error) {
 	return login, nil
 }
 
-// advancedEnv is env with plan's settings, for counting what observing
-// costs once the advanced answers are written.
-func advancedEnv(c *config.Config, env *archiveEnv, plan []config.KV) (*archiveEnv, error) {
+// plannedEnv is env with plan's settings, for counting what observing
+// costs once init's answers are written.
+func plannedEnv(c *config.Config, env *archiveEnv, plan []config.KV) (*archiveEnv, error) {
 	s, err := c.With(plan).Settings(env.home, env.settings.Host)
 	if err != nil {
 		return nil, err

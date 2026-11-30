@@ -121,6 +121,24 @@ func TestInitSummaryKiroOnly(t *testing.T) {
 	}
 }
 
+// Claude Code and Kiro both enabled: with no terminal, the runner question
+// takes its default, claude, and the plan writes it.
+func TestInitSummaryTwoAgents(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	if err := os.MkdirAll(filepath.Join(h.home, ".kiro", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, h.home)
+	out := h.dryRun(t)
+	checkGolden(t, "init-summary-two-agents.golden", out)
+	if !strings.Contains(out, "runner: claude, as init sets it; observe, propose, and apply call claude, and kiro sessions are only archived and observed\n") {
+		t.Errorf("no runner line:\n%s", out)
+	}
+	if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
+		t.Errorf("--dry-run wrote %v", got)
+	}
+}
+
 // The summary writes to its writer and nowhere else.
 func TestWriteInitSummaryTouchesNothing(t *testing.T) {
 	home := t.TempDir()

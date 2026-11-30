@@ -228,9 +228,10 @@ Usage:
 
 Lists every skill it can find with how often sessions invoked it, by the
 model or by slash command, and flags retirement candidates. The skill list
-is the harness's own, as a session started in your home directory sees it
-(plugin skills as plugin:skill), plus any --skills-dir. A project skill
-counts as found when the transcript recorded where it loaded from.
+is the runner's own, as a session started in your home directory sees it
+(plugin skills as plugin:skill), plus the skills directory of each other
+enabled agent and any --skills-dir. A project skill counts as found when
+the transcript recorded where it loaded from.
 ```
 
 ### recall events

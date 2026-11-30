@@ -63,10 +63,10 @@ type harnessDefaults struct {
 	loadsRepoNotes bool
 }
 
-// harnesses is every harness recall knows, in the order PrimaryHarness
-// prefers them. A new harness is a constant, an entry here, an adapter
-// listed under that constant in internal/harness/adapters, and a runner
-// listed under it in internal/model/runners; cmd/recall's
+// harnesses is every harness recall knows, in the order init lists them
+// and PrimaryHarness prefers them. A new harness is a constant, an entry
+// here, an adapter listed under that constant in internal/harness/adapters,
+// and a runner listed under it in internal/model/runners; cmd/recall's
 // TestKnownHarnessesAreWired fails until all of them are there.
 var harnesses = []harnessDefaults{
 	{
@@ -105,7 +105,7 @@ var harnesses = []harnessDefaults{
 }
 
 // KnownHarnesses are the harnesses recall has an adapter for, in the order
-// PrimaryHarness prefers them.
+// init lists them and PrimaryHarness prefers them.
 var KnownHarnesses = func() []string {
 	names := make([]string, len(harnesses))
 	for i, h := range harnesses {
@@ -142,15 +142,27 @@ func under(home string, rel []string) string {
 	return filepath.Join(append([]string{home}, rel...)...)
 }
 
-// PrimaryHarness is the enabled harness whose CLI and home the loop's
-// defaults follow: the first known one that is on, else the first known one.
+// PrimaryHarness is the first known harness that is enabled, else the
+// first known one. learn.runner defaults to it, and the loop's skills and
+// trailer follow it when learn.runner is unset or names no harness recall
+// knows.
 func PrimaryHarness(enabled map[string]HarnessSettings) string {
-	for _, name := range KnownHarnesses {
-		if _, ok := enabled[name]; ok {
-			return name
-		}
+	if names := KnownEnabled(enabled); len(names) > 0 {
+		return names[0]
 	}
 	return KnownHarnesses[0]
+}
+
+// KnownEnabled are the known harnesses that are enabled, in table order:
+// the agents init offers as the runner.
+func KnownEnabled(enabled map[string]HarnessSettings) []string {
+	var out []string
+	for _, name := range KnownHarnesses {
+		if _, ok := enabled[name]; ok {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // RepoNoteHarnesses are the enabled harnesses whose session-start hook
