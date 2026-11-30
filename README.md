@@ -32,6 +32,7 @@ recall init
 
 recall reads Claude Code and Kiro CLI sessions.
 Archiving needs only the binary, and observe and propose call `claude` or `kiro-cli` for the model.
+With more than one agent enabled, `recall init` asks which one runs them, and the others' sessions are only archived and observed.
 Review by pull request needs `gh`, and the timer needs cron or launchd.
 
 `go install github.com/micahhausler/recall/cmd/recall@latest` builds it from source.
@@ -118,6 +119,7 @@ Enter takes each default, and `recall init` skips a question a config file alrea
 | How do you want to review proposals? | A local branch in each checkout (`learn.review = "branch"`), or a pull request through `gh` (`"pr"`); Enter picks the branch unless this machine already uses pull requests and `gh` is signed in. |
 | Which of these repos may get proposals to their own context files? | `learn.repos`, from the repos your sessions ran in; none is fine. |
 | Run automatically? | The timer that runs `recall sync`, every Monday at noon unless `--advanced` picks another schedule. |
+| Which agent should run recall's prompts? | `learn.runner`, the agent whose CLI observe, propose, and apply call; asked only when more than one agent is enabled, and Enter takes the first whose CLI is on PATH. |
 | See results now? | Observes the last 7, 30, or 90 days, or every session, then prints the report, or observes nothing with "not now"; on the proposing machine it then asks whether to send the first proposals now or at the next sync. |
 
 `recall init --reconfigure` asks every question again.

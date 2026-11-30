@@ -920,7 +920,7 @@ func TestInitJoinReadsPlannedAgents(t *testing.T) {
 	if err := os.MkdirAll(config.DefaultSource(config.HarnessKiro, h.home), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h.runInit(t, "3"+enter+enter+"5"+enter+enter, "--join", "s3://"+testBucket)
+	h.runInit(t, "3"+enter+enter+enter+"5"+enter+enter, "--join", "s3://"+testBucket)
 	if got := strings.Join(h.calls("List "), ","); !strings.HasPrefix(got, "List claude/,List kiro/,") {
 		t.Errorf("lists = %s", got)
 	}

@@ -215,6 +215,8 @@ type Answers struct {
 	Cron string
 	// Detected are known harnesses with sessions on disk.
 	Detected []string
+	// Runner is learn.runner's answer; "" leaves the key alone.
+	Runner string
 	// Reconfigure re-answers keys a file already sets.
 	Reconfigure bool
 	// S3 is the bucket and run profile when Store is "s3".
@@ -258,6 +260,7 @@ func DefaultAnswers() Answers {
 func Fresh(c *Config, a Answers, path string) (plan []KV, notes []string) {
 	f := &fresh{c: c, a: a}
 	f.harnesses()
+	f.runner()
 	f.store()
 	if a.Proposes {
 		f.review()
@@ -312,6 +315,22 @@ func (f *fresh) harnesses() {
 		}
 		f.add(KV{"harness." + name + ".enabled", "true", "archive and observe " + name + " sessions, found on disk"})
 	}
+}
+
+// runner plans learn.runner's answer; init answers only when the key
+// should change or be asked again.
+func (f *fresh) runner() {
+	if f.a.Runner == "" {
+		return
+	}
+	v, set := f.c.Get("learn.runner")
+	cur, _ := v.(string)
+	why := "as init sets it"
+	if set && cur != f.a.Runner {
+		why += ", in place of " + tomlValue(v) + " set before"
+	}
+	// Why is the runner line's how-phrase, not a bullet.
+	f.add(KV{"learn.runner", strconv.Quote(f.a.Runner), why})
 }
 
 // store plans the bucket init set up or joined, or the fs store unless a

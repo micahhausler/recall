@@ -221,7 +221,7 @@ A review comment or a failed check on an agent-authored change is a correction n
 With `learn.evidence = ["github"]`, recall reads them through the `gh` CLI on every observe pass, so on every `recall sync` and `recall observe`.
 The key is empty by default.
 
-- **Only the agent's pull requests count,** identified by the co-author trailer on their commits (`learn.evidence_trailer`). It defaults to the primary harness's: `Co-Authored-By: Claude`, or `Co-Authored-By: Kiro` with `harness.claude` off. Kiro writes no trailer of its own, so its owner adds a steering rule telling it to.
+- **Only the agent's pull requests count,** identified by the co-author trailer on their commits (`learn.evidence_trailer`). It defaults to the runner's: `Co-Authored-By: Claude`, or `Co-Authored-By: Kiro` with `learn.runner = "kiro"` or only Kiro enabled. Kiro writes no trailer of its own, so its owner adds a steering rule telling it to.
 - **Other people's text is tool-derived.** It is always redacted and never counts as owner-typed, except a comment the owner wrote.
 
 ## Report: what recall noticed
@@ -278,6 +278,9 @@ The plugin carries one harness hook, on session start, which prints the notes fo
   `recall init --claim` moves the claim after naming the machine that holds it, and `recall learn reducer --take` still works.
 - **Init reads the store only after the confirmation, and keeps what a file sets.** On a store that isn't a local directory, init and `--claim` read the claim and the stored observations after the confirmation, and `--dry-run` never reaches the store.
   A key a config file sets keeps its value and skips its question, and init writes its answers only to `config.d/90-set.local.toml`.
+- **Init asks which agent runs the loop when more than one is enabled.** Only an agent whose CLI is on PATH can be picked, and the default is the configured `learn.runner` under `--reconfigure`, else the first such agent in table order.
+  A `learn.runner` a file sets skips the question unless `--reconfigure`, init's answers turn that agent off, or its CLI is missing while another enabled agent's is on PATH.
+  With one agent enabled, init writes it in those cases without asking, and writes nothing when its CLI is missing.
 - **Init observes on request.** It observes the window the owner picks under the sync's lock and prints the report; on the proposing machine, sending proposals now runs the sync's upload and propose steps, and a propose that settles makes the first sync wait a week.
 - **A yes to "Run automatically?" declares the recur job `recall-sync`** and installs it into cron or launchd, with `PATH` in `recur.env` set to init's own so the scheduler finds `recall` and the harness CLI.
   Init and `recall recur sync` never write a crontab they couldn't read: a failed `crontab -l` reads as empty only when it says the user has no crontab.

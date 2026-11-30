@@ -648,8 +648,7 @@ func TestApplySettings(t *testing.T) {
 	}
 }
 
-// Init leaves learn.runner to its default, so the runner follows the
-// harnesses a later file turns on or off.
+// With no runner answer, init leaves learn.runner to its default.
 func TestFreshLeavesRunnerUnset(t *testing.T) {
 	for _, toml := range []string{"", "[harness.kiro]\n", "[harness.claude]\nenabled = false\n[harness.kiro]\n"} {
 		b := filepath.Join(t.TempDir(), "config.toml")
@@ -668,6 +667,49 @@ func TestFreshLeavesRunnerUnset(t *testing.T) {
 				if kv.Key == "learn.runner" {
 					t.Errorf("%q: init sets learn.runner = %s", toml, kv.Value)
 				}
+			}
+		}
+	}
+}
+
+// Init writes the runner answer it was given, and says what it replaces.
+func TestFreshRunnerAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name, toml string
+		a          func(*Answers)
+		value, why string
+	}{
+		{"unset", "", func(a *Answers) {}, `"kiro"`, "as init sets it"},
+		{"set", "[learn]\nrunner = \"claude\"\n", func(a *Answers) {},
+			`"kiro"`, `as init sets it, in place of "claude" set before`},
+		{"set the same, reconfigure", "[learn]\nrunner = \"kiro\"\n", func(a *Answers) { a.Reconfigure = true },
+			`"kiro"`, "as init sets it"},
+		{"set, turned off", "[learn]\nrunner = \"claude\"\n", func(a *Answers) { a.Off = []string{"claude"} },
+			`"kiro"`, `as init sets it, in place of "claude" set before`},
+	} {
+		b := base(t)
+		write(t, b, tc.toml)
+		c, err := Load(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := DefaultAnswers()
+		a.Detected = []string{"claude", "kiro"}
+		a.Runner = "kiro"
+		tc.a(&a)
+		plan, _ := Fresh(c, a, "/usr/bin:/bin")
+		var got KV
+		for _, kv := range plan {
+			if kv.Key == "learn.runner" {
+				got = kv
+			}
+		}
+		if got.Value != tc.value || got.Why != tc.why {
+			t.Errorf("%s: learn.runner = %s, %q; want %s, %q", tc.name, got.Value, got.Why, tc.value, tc.why)
+		}
+		if tc.name == "unset" {
+			if len(plan) < 2 || plan[0].Key != "harness.kiro.enabled" || plan[1].Key != "learn.runner" {
+				t.Errorf("%s: plan = %s; want learn.runner right after the harness keys", tc.name, planKeys(plan))
 			}
 		}
 	}
@@ -751,6 +793,9 @@ func TestKiroDefaults(t *testing.T) {
 	}
 	if s.Learn.ObserveModel != "auto" || s.Learn.ProposeModel != "auto" {
 		t.Errorf("models = %q, %q; want auto for kiro", s.Learn.ObserveModel, s.Learn.ProposeModel)
+	}
+	if s.Learn.Skills != "/home/you/.kiro/skills" || s.Learn.EvidenceTrailer != "Co-Authored-By: Kiro" {
+		t.Errorf("skills, trailer = %q, %q; want kiro's", s.Learn.Skills, s.Learn.EvidenceTrailer)
 	}
 }
 
@@ -954,17 +999,21 @@ func TestReviewCredentials(t *testing.T) {
 // still wins, and with Claude Code on nothing moves.
 func TestPrimaryHarnessDefaults(t *testing.T) {
 	for _, tc := range []struct {
-		name, toml            string
-		runner, skills, model string
+		name, toml                     string
+		runner, skills, model, trailer string
 	}{
 		{"kiro only", "[harness.claude]\nenabled = false\n\n[harness.kiro]\n",
-			"kiro", "/home/you/.kiro/skills", "auto"},
+			"kiro", "/home/you/.kiro/skills", "auto", "Co-Authored-By: Kiro"},
 		{"kiro only, keys set", "[harness.claude]\nenabled = false\n\n[harness.kiro]\n\n[learn]\nrunner = \"claude\"\nskills = \"/s\"\n",
-			"claude", "/s", "sonnet"},
+			"claude", "/s", "sonnet", "Co-Authored-By: Claude"},
 		{"both on", "[harness.kiro]\n",
-			"claude", "/home/you/.claude/skills", "sonnet"},
+			"claude", "/home/you/.claude/skills", "sonnet", "Co-Authored-By: Claude"},
+		{"both enabled, runner kiro", "[harness.kiro]\n\n[learn]\nrunner = \"kiro\"\n",
+			"kiro", "/home/you/.kiro/skills", "auto", "Co-Authored-By: Kiro"},
+		{"both enabled, unknown runner", "[harness.kiro]\n\n[learn]\nrunner = \"other\"\n",
+			"other", "/home/you/.claude/skills", "sonnet", "Co-Authored-By: Claude"},
 		{"neither on", "[harness.claude]\nenabled = false\n",
-			"claude", "/home/you/.claude/skills", "sonnet"},
+			"claude", "/home/you/.claude/skills", "sonnet", "Co-Authored-By: Claude"},
 	} {
 		b := base(t)
 		write(t, b, tc.toml)
@@ -977,12 +1026,8 @@ func TestPrimaryHarnessDefaults(t *testing.T) {
 			t.Fatal(err)
 		}
 		l := s.Learn
-		wantTrailer := "Co-Authored-By: Claude"
-		if strings.HasPrefix(tc.name, "kiro only") {
-			wantTrailer = "Co-Authored-By: Kiro"
-		}
-		if l.EvidenceTrailer != wantTrailer {
-			t.Errorf("%s: evidence trailer = %q, want %q", tc.name, l.EvidenceTrailer, wantTrailer)
+		if l.EvidenceTrailer != tc.trailer {
+			t.Errorf("%s: evidence trailer = %q, want %q", tc.name, l.EvidenceTrailer, tc.trailer)
 		}
 		if l.Runner != tc.runner || l.Skills != tc.skills || l.ObserveModel != tc.model || l.ApplyModel != tc.model {
 			t.Errorf("%s: runner, skills, map model, apply model = %q, %q, %q, %q; want %q, %q, %q, %q",

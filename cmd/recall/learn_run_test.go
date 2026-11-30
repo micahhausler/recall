@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/model"
 )
 
@@ -323,5 +326,60 @@ func TestLearnRunWithoutAnEditorAppliesInTextMode(t *testing.T) {
 	got := gitIn(t, filepath.Join(f.home, ".claude"), "show", "learn-"+filepath.Base(day)+":CLAUDE.md")
 	if !strings.Contains(got, "- Run go vet before saying a change is done.") {
 		t.Errorf("the branch's CLAUDE.md = %q", got)
+	}
+}
+
+// inventoryLog wraps a harness whose CLI isn't on PATH: it records each
+// inventory and fails it, as the real one would.
+type inventoryLog struct {
+	harness.Harness
+	calls *[]string
+}
+
+func (h inventoryLog) Inventory(context.Context, string) (harness.Inventory, error) {
+	*h.calls = append(*h.calls, h.Name())
+	if h.Name() == "claude" {
+		return harness.Inventory{}, nil
+	}
+	return harness.Inventory{}, errors.New(h.Name() + " CLI isn't on PATH")
+}
+
+// Propose and apply start only the runner's CLI: another enabled agent's
+// missing CLI fails neither, and its skills on disk still count as taken.
+func TestProposeStartsOnlyRunnerCLI(t *testing.T) {
+	f := newHookFixtureWith(t, "[learn]\nreview = \"branch\"\n\n[harness.kiro]\n").noOwnerEvidence()
+	var calls []string
+	for i, h := range f.env.harnesses {
+		f.env.harnesses[i] = inventoryLog{h, &calls}
+	}
+	skill := filepath.Join(f.home, ".kiro", "skills", "kiro-only", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skill, []byte("---\nname: kiro-only\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	taken, err := takenList(ctx, f.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(taken, "kiro-only") {
+		t.Errorf("taken = %v, want kiro's skill on disk", taken)
+	}
+	runner := lessonRunner{}
+	f.env.runner = runner
+	f.transcript(t, "sess-vet", f.clk.T.Add(-8*time.Hour))
+	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
+		t.Fatalf("learn map = %d", code)
+	}
+	if code, done := learnRun(ctx, f.env, runner, "", reduceWindow{}, false); code != 0 || !done {
+		t.Fatalf("learn run = %d, done %v", code, done)
+	}
+	if got := f.pending(t); got != 1 {
+		t.Errorf("pending reviews = %d, want 1", got)
+	}
+	if slices.Contains(calls, "kiro") || !slices.Contains(calls, "claude") {
+		t.Errorf("inventories = %v, want claude's only", calls)
 	}
 }

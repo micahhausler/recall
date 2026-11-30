@@ -34,7 +34,8 @@ recall's config is layered TOML.
 ### Kiro's keys follow its layout and its models
 
 - `harness.kiro.source` holds Kiro CLI's `cli/<id>.jsonl` sessions and its v3 engine's `<hash>/sess_<id>/messages.jsonl`, and each harness reads its context files from the parent of its source.
-- `learn.runner` defaults to the primary harness: `kiro` when `harness.claude.enabled` is false and a `[harness.kiro]` table is declared, and `claude` otherwise.
+- `learn.runner` defaults to the primary harness, the first enabled agent in the order `recall init` lists them, and `recall init` asks which agent runs recall's prompts when more than one is enabled and writes the answer.
+- `learn.skills` and `learn.evidence_trailer` follow a `learn.runner` a file sets to an agent recall knows, and the primary harness otherwise.
 - `learn.observe_model`, `learn.propose_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "kiro"`, and `kiro-cli chat --list-models` lists the IDs Kiro accepts.
 
 ### Learn and lint keys name files in git checkouts

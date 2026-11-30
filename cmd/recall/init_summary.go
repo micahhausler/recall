@@ -402,7 +402,7 @@ func newSummaryView(w io.Writer, sum *initSummary) *summaryView {
 
 // turnsOn prints the header and what turns on.
 func (v *summaryView) turnsOn() {
-	w, sum, s, t, cli, claimKey, foreign, roots := v.w, v.sum, v.s, v.t, v.cli, v.claimKey, v.foreign, v.roots
+	w, sum, s, t, claimKey, foreign, roots := v.w, v.sum, v.s, v.t, v.claimKey, v.foreign, v.roots
 	fmt.Fprintf(w, "recall init on %s\n", s.Host)
 
 	fmt.Fprintln(w, "\nTurns on:")
@@ -411,8 +411,11 @@ func (v *summaryView) turnsOn() {
 		if (strings.HasPrefix(kv.Key, "recur.") && strings.HasSuffix(kv.Key, ".command")) || kv.Key == "recur.env" || kv.Key == "store.path" {
 			continue
 		}
-		fmt.Fprintf(w, "  - %s\n", kv.Why)
 		on++
+		if kv.Key == "learn.runner" {
+			continue // the runner line says it
+		}
+		fmt.Fprintf(w, "  - %s\n", kv.Why)
 	}
 	if on == 0 {
 		fmt.Fprintln(w, "  - nothing new; every key init would choose is already set")
@@ -452,11 +455,7 @@ func (v *summaryView) turnsOn() {
 		fmt.Fprintf(w, "  - kept: %s\n", note)
 	}
 	if r := s.Learn.Runner; r != "" {
-		how := "learn.runner's default for the enabled harnesses"
-		if sum.runnerSet {
-			how = "as configured"
-		}
-		fmt.Fprintf(w, "  - runner: %s, %s; observe, propose, and apply call %s\n", r, how, cli)
+		v.runnerLine(r)
 	}
 	if sum.cliGap != "" && sum.cliDefault != "" {
 		fmt.Fprintf(w, "  - warning: recur.env sets no PATH, and the scheduler's default, %s, leaves out %s, where %s is, so the timer can't run it; add a PATH to recur.env\n",
@@ -465,6 +464,35 @@ func (v *summaryView) turnsOn() {
 		fmt.Fprintf(w, "  - warning: the timer's PATH in recur.env leaves out %s, where %s is, so the timer can't run it; add that directory to recur.env\n",
 			t(sum.cliGap), sum.cli)
 	}
+}
+
+// runnerLine prints which agent runs recall's prompts, and how init got it.
+func (v *summaryView) runnerLine(r string) {
+	w, sum, s := v.w, v.sum, v.s
+	how := "learn.runner's default for the enabled harnesses"
+	planned := false
+	for _, kv := range sum.plan {
+		if kv.Key == "learn.runner" {
+			how, planned = kv.Why, true
+		}
+	}
+	if !planned && sum.runnerSet {
+		how = "as configured"
+	}
+	if _, on := s.Harnesses[r]; !planned && sum.runnerSet && !on && config.DefaultCLI(r) != "" {
+		how += ", though " + r + " isn't enabled here"
+	}
+	var others []string
+	for _, name := range config.KnownEnabled(s.Harnesses) {
+		if name != r {
+			others = append(others, name)
+		}
+	}
+	line := fmt.Sprintf("  - runner: %s, %s; observe, propose, and apply call %s", r, how, v.cli)
+	if len(others) > 0 {
+		line += ", and " + joinAnd(others) + " sessions are only archived and observed"
+	}
+	fmt.Fprintln(w, line)
 }
 
 // leaves prints what leaves this machine.

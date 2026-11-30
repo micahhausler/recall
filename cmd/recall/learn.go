@@ -156,7 +156,7 @@ func learnFlags(fs *pflag.FlagSet, name string, verbs ...string) *learnOpts {
 		fs.BoolVar(&o.take, "take", false, "reducer: move the store's claim to this host")
 	}
 	if uses("observations") {
-		fs.StringVar(&o.harness, "harness", "", "observations: which harness (default the primary one: claude, or kiro with claude off)")
+		fs.StringVar(&o.harness, "harness", "", "observations: which harness (default the runner's when it is enabled, else the first enabled agent)")
 	}
 	return o
 }
@@ -309,7 +309,10 @@ func execLearn(cmd string, o learnOpts) int {
 	case "observations":
 		name := o.harness
 		if name == "" {
-			name = config.PrimaryHarness(env.settings.Harnesses)
+			name = env.settings.Learn.Runner
+			if _, on := env.settings.Harnesses[name]; !on {
+				name = config.PrimaryHarness(env.settings.Harnesses)
+			}
 		}
 		return learnObservations(ctx, env, name)
 	case "candidates":

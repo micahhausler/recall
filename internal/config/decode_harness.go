@@ -32,10 +32,10 @@ func (d *decoder) harnesses(s *Settings) {
 
 // harnessDefaults fills in what follows the enabled harnesses: Claude
 // Code when no table declares it, the context files, and the loop's
-// runner, skills, trailer, and models. The loop runs through the primary
-// harness, lands graduated skills where that harness loads them, and asks
-// the runner's CLI for the models that CLI knows. A runner recall has no
-// defaults for gets the first known harness's.
+// runner, skills, trailer, and models. The runner defaults to the primary
+// harness; skills and trailer follow a known runner a file sets, else the
+// primary harness; the models follow the runner's CLI. A runner recall
+// has no defaults for gets the first known harness's models.
 func (c *Config) harnessDefaults(s *Settings, home string) {
 	if _, declared := c.Get("harness." + HarnessClaude); !declared {
 		s.Harnesses[HarnessClaude] = HarnessSettings{Source: DefaultSource(HarnessClaude, home), Enabled: true}
@@ -57,10 +57,16 @@ func (c *Config) harnessDefaults(s *Settings, home string) {
 			*dst = def
 		}
 	}
-	primary := PrimaryHarness(s.Harnesses)
-	ifUnset("learn.runner", &s.Learn.Runner, primary)
-	ifUnset("learn.skills", &s.Learn.Skills, DefaultSkills(primary, home))
-	ifUnset("learn.evidence_trailer", &s.Learn.EvidenceTrailer, DefaultTrailer(primary))
+	// The loop's harness: a known learn.runner a file sets, else the primary harness.
+	loop := PrimaryHarness(s.Harnesses)
+	ifUnset("learn.runner", &s.Learn.Runner, loop)
+	if _, set := c.Get("learn.runner"); set {
+		if _, known := defaultsFor(s.Learn.Runner); known {
+			loop = s.Learn.Runner
+		}
+	}
+	ifUnset("learn.skills", &s.Learn.Skills, DefaultSkills(loop, home))
+	ifUnset("learn.evidence_trailer", &s.Learn.EvidenceTrailer, DefaultTrailer(loop))
 	runner, ok := defaultsFor(s.Learn.Runner)
 	if !ok {
 		runner = harnesses[0]
