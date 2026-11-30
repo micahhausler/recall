@@ -110,6 +110,7 @@ func TestDefaultsFollowSettings(t *testing.T) {
 }
 
 func TestDefaultsFollowLoadedConfig(t *testing.T) {
+	fakeSources(t, true)
 	for _, c := range []struct {
 		name, text string
 		want       map[string]string

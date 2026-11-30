@@ -28,6 +28,7 @@ recall init
 ```
 
 `recall init` asks a few questions, shows what it will turn on and what it costs, and changes nothing until you confirm.
+Once you confirm, it sends one short test prompt through your agent's CLI to check the model answers, and skips the first observe pass when it doesn't.
 `recall init --dry-run` prints that summary and changes nothing.
 
 recall reads Claude Code and Kiro CLI sessions.

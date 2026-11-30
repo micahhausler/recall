@@ -121,8 +121,11 @@ func newHookFixtureWith(t *testing.T, toml string) *hookFixture {
 		t.Fatal(err)
 	}
 	base := filepath.Join(home, ".config", "recall", "config.toml")
-	if err := os.MkdirAll(filepath.Dir(base), 0o755); err != nil {
-		t.Fatal(err)
+	// A Claude Code machine: its transcripts directory exists.
+	for _, dir := range []string{filepath.Dir(base), filepath.Join(home, ".claude", "projects")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(base, []byte(toml), 0o644); err != nil {
 		t.Fatal(err)

@@ -218,6 +218,11 @@ func TestStarterIsWhatInitWrites(t *testing.T) {
 	}
 	claude := freshKeys(t, "", starterPATH)
 	kiro := freshKeys(t, "[harness.claude]\nenabled = false\n[harness.kiro]\n", starterPATH)
+	// With no Claude Code directory, a Kiro table alone plans the same.
+	fakeSources(t, false)
+	if kiroOnly := freshKeys(t, "[harness.kiro]\n", starterPATH); !reflect.DeepEqual(kiroOnly, kiro) {
+		t.Errorf("[harness.kiro] alone plans %v; with claude disabled, %v", kiroOnly, kiro)
+	}
 	starter := c.Leaves()
 	for _, k := range starter {
 		if !inSchema(k) {

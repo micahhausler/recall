@@ -648,27 +648,53 @@ func TestApplySettings(t *testing.T) {
 	}
 }
 
-// With no runner answer, init leaves learn.runner to its default.
-func TestFreshLeavesRunnerUnset(t *testing.T) {
-	for _, toml := range []string{"", "[harness.kiro]\n", "[harness.claude]\nenabled = false\n[harness.kiro]\n"} {
-		b := filepath.Join(t.TempDir(), "config.toml")
-		if err := os.WriteFile(b, []byte(toml), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		c, err := Load(b)
-		if err != nil {
-			t.Fatal(err)
-		}
+// Init pins learn.runner only when the primary harness isn't the default
+// one, so a default harness enabled later leaves the runner alone.
+func TestFreshPinsRunner(t *testing.T) {
+	for _, tc := range []struct {
+		toml        string
+		hasSessions bool
+		want        string
+	}{
+		{"", false, ""},
+		{"", true, ""},
+		{"[harness.kiro]\n", true, ""},
+		{"[harness.kiro]\n", false, `"kiro"`},
+		{"[harness.claude]\nenabled = false\n[harness.kiro]\n", true, `"kiro"`},
+		{"[harness.kiro]\n[learn]\nrunner = \"claude\"\n", false, ""},
+		{"[harness.claude]\nenabled = true\n[harness.kiro]\n", false, ""},
+	} {
+		fakeSources(t, tc.hasSessions)
+		c := loadText(t, tc.toml)
 		for _, existing := range []bool{false, true} {
 			a := DefaultAnswers()
 			a.Reconfigure = existing
+			a.Home = "/home/you"
 			plan, _ := Fresh(c, a, "/usr/bin:/bin")
+			got := ""
 			for _, kv := range plan {
 				if kv.Key == "learn.runner" {
-					t.Errorf("%q: init sets learn.runner = %s", toml, kv.Value)
+					got = kv.Value
 				}
 			}
+			if got != tc.want {
+				t.Errorf("%q, sessions %v, reconfigure %v: learn.runner = %q, want %q", tc.toml, tc.hasSessions, existing, got, tc.want)
+			}
 		}
+	}
+	// A Kiro-only machine at init: kiro detected, nothing configured.
+	fakeSources(t, false)
+	a := DefaultAnswers()
+	a.Detected, a.Home = []string{HarnessKiro}, "/home/you"
+	plan, _ := Fresh(loadText(t, ""), a, "")
+	if got := planKeys(plan); !strings.HasPrefix(got, `harness.kiro.enabled=true learn.runner="kiro" `) {
+		t.Errorf("Kiro-only plan = %s", got)
+	}
+	// No pin when that agent's CLI isn't on PATH.
+	a.NoCLI = []string{HarnessKiro}
+	plan, _ = Fresh(loadText(t, ""), a, "")
+	if got := planKeys(plan); strings.Contains(got, "learn.runner") {
+		t.Errorf("Kiro-only plan, kiro-cli missing = %s", got)
 	}
 }
 
@@ -774,6 +800,7 @@ func TestInboxReviewIsRemoved(t *testing.T) {
 }
 
 func TestKiroDefaults(t *testing.T) {
+	fakeSources(t, true)
 	b := base(t)
 	write(t, b, "[harness.kiro]\n\n[learn]\nrunner = \"kiro\"\n")
 	c, err := Load(b)
@@ -998,6 +1025,7 @@ func TestReviewCredentials(t *testing.T) {
 // so a Kiro-only machine needs nothing under ~/.claude; a key the owner set
 // still wins, and with Claude Code on nothing moves.
 func TestPrimaryHarnessDefaults(t *testing.T) {
+	fakeSources(t, true)
 	for _, tc := range []struct {
 		name, toml                     string
 		runner, skills, model, trailer string
@@ -1039,6 +1067,7 @@ func TestPrimaryHarnessDefaults(t *testing.T) {
 // A harness recall doesn't know reads in a known one's format from its own
 // source, and adds no target and no runner.
 func TestHarnessFormat(t *testing.T) {
+	fakeSources(t, true)
 	b := base(t)
 	write(t, b, "[harness.work]\nformat = \"claude\"\nsource = \"~/.other-claude/projects\"\n")
 	c, err := Load(b)
@@ -1087,6 +1116,7 @@ func TestHarnessFormatErrors(t *testing.T) {
 // An events harness's source defaults to its import directory, and it
 // adds no target and no runner.
 func TestHarnessFormatEvents(t *testing.T) {
+	fakeSources(t, true)
 	b := base(t)
 	write(t, b, "[harness.chat]\nformat = \"events\"\n\n[harness.notes]\nformat = \"events\"\nsource = \"~/notes/events\"\n")
 	c, err := Load(b)
@@ -1490,11 +1520,12 @@ func TestFreshTimerSchedule(t *testing.T) {
 	}
 }
 
-// A Kiro-only machine gets the same plan as a Claude Code one.
+// A Kiro-only machine gets the same plan as a Claude Code one, plus the
+// pinned runner.
 func TestFreshWithoutClaude(t *testing.T) {
 	kiro, _ := Fresh(loadText(t, "[harness.claude]\nenabled = false\n\n[harness.kiro]\n"), DefaultAnswers(), "/usr/bin:/bin")
 	claude, _ := Fresh(loadText(t, ""), DefaultAnswers(), "/usr/bin:/bin")
-	if got, want := planKeys(kiro), planKeys(claude); got != want || !strings.Contains(got, "recall-sync") {
+	if got, want := planKeys(kiro), `learn.runner="kiro" `+planKeys(claude); got != want || !strings.Contains(got, "recall-sync") {
 		t.Errorf("Kiro-only plan = %s\nClaude plan    = %s", got, want)
 	}
 }
@@ -1611,7 +1642,7 @@ func TestFreshAdvanced(t *testing.T) {
 	a.Check = "gitleaks stdin --redact --no-banner"
 	plan, _ := Fresh(loadText(t, ""), a, "")
 	got := planKeys(plan)
-	want := `harness.claude.enabled=false harness.kiro.enabled=true store.kind="fs" store.path="~/recall-store" learn.review="branch" learn.repos=[] ` +
+	want := `harness.claude.enabled=false harness.kiro.enabled=true learn.runner="kiro" store.kind="fs" store.path="~/recall-store" learn.review="branch" learn.repos=[] ` +
 		`recur.jobs.recall-sync.schedule="0 12 * * 1" recur.jobs.recall-sync.command="recall sync" ` +
 		`review.credentials.command=["recall-github-app", "token"] review.assignees=["you"] archive-chats.redact=false ` +
 		`learn.observe_model="haiku" learn.propose_model="opus" learn.apply_effort="low" learn.check="gitleaks stdin --redact --no-banner"`

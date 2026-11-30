@@ -6,6 +6,15 @@ import (
 	"testing"
 )
 
+// fakeSources makes every transcripts directory exist, or none, for the
+// rest of the test.
+func fakeSources(t *testing.T, exist bool) {
+	t.Helper()
+	old := sourceExists
+	sourceExists = func(string) bool { return exist }
+	t.Cleanup(func() { sourceExists = old })
+}
+
 // Every known harness, on by itself, gives the loop everything it needs
 // with no other key set: a new entry in the harness table can't leave a
 // default out.
@@ -92,6 +101,103 @@ func TestKnownEnabled(t *testing.T) {
 		}
 		if got := strings.Join(KnownEnabled(enabled), ","); got != tc.want {
 			t.Errorf("KnownEnabled(%v) = %q, want %q", tc.enabled, got, tc.want)
+		}
+	}
+}
+
+// The default harness is enabled without a table only when its transcripts
+// directory exists or no other harness is enabled; an enabled key always
+// wins.
+func TestDefaultHarnessRule(t *testing.T) {
+	const home = "/home/you"
+	def, other := KnownHarnesses[0], KnownHarnesses[1]
+	for _, tc := range []struct {
+		name, toml  string
+		hasSessions bool
+		enabled     []string
+	}{
+		{"default only", "", true, []string{def}},
+		{"nothing yet", "", false, []string{def}},
+		{"other only", "[harness." + other + "]\n", false, []string{other}},
+		{"both", "[harness." + other + "]\n", true, []string{def, other}},
+		{"other enabled, default enabled with no directory", "[harness." + def + "]\nenabled = true\n[harness." + other + "]\n", false, []string{def, other}},
+		{"other enabled, default disabled with its directory", "[harness." + def + "]\nenabled = false\n[harness." + other + "]\n", true, []string{other}},
+		{"other enabled, default table sets only source", "[harness." + def + "]\nsource = \"/elsewhere\"\n[harness." + other + "]\n", false, []string{def, other}},
+		{"other disabled", "[harness." + other + "]\nenabled = false\n", false, []string{def}},
+		{"events harness only", "[harness.chat]\nformat = \"events\"\n", false, []string{"chat"}},
+	} {
+		fakeSources(t, tc.hasSessions)
+		s, err := loadText(t, tc.toml).Settings(home, "laptop-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var enabled []string
+		for name := range s.Harnesses {
+			enabled = append(enabled, name)
+		}
+		slices.Sort(enabled)
+		want := slices.Sorted(slices.Values(tc.enabled))
+		if !slices.Equal(enabled, want) {
+			t.Errorf("%s: enabled = %v, want %v", tc.name, enabled, want)
+		}
+	}
+
+	// With only the other harness enabled, the loop follows it.
+	fakeSources(t, false)
+	s, err := loadText(t, "[harness."+other+"]\n").Settings(home, "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := s.Learn
+	if p := PrimaryHarness(s.Harnesses); p != other || l.Runner != other ||
+		!slices.Equal(l.Targets, []string{DefaultTarget(other, home)}) || l.Skills != DefaultSkills(other, home) {
+		t.Errorf("other only: primary %q, runner %q, targets %v, skills %q", p, l.Runner, l.Targets, l.Skills)
+	}
+}
+
+// Sessions that appear later enable the default harness beside the other one, and
+// a runner init pinned stays where it was, with its skills.
+func TestDefaultHarnessSessionsLater(t *testing.T) {
+	const home = "/home/you"
+	def, other := KnownHarnesses[0], KnownHarnesses[1]
+	c := loadText(t, "[harness."+other+"]\nenabled = true\n[learn]\nrunner = \""+other+"\"\n")
+	fakeSources(t, true)
+	s, err := c.Settings(home, "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, defOn := s.Harnesses[def]
+	_, otherOn := s.Harnesses[other]
+	if !defOn || !otherOn || s.Learn.Runner != other || s.Learn.Skills != DefaultSkills(other, home) {
+		t.Errorf("enabled %v %v, runner %q, skills %q", defOn, otherOn, s.Learn.Runner, s.Learn.Skills)
+	}
+}
+
+// The rule asks for the default harness's own transcripts directory.
+func TestDefaultHarnessSource(t *testing.T) {
+	var asked []string
+	old := sourceExists
+	sourceExists = func(p string) bool { asked = append(asked, p); return false }
+	t.Cleanup(func() { sourceExists = old })
+	if !defaultHarnessOn(false, false, "/home/you") || defaultHarnessOn(false, true, "/home/you") || !defaultHarnessOn(true, true, "/home/you") {
+		t.Error("rule")
+	}
+	if defaultHarnessOn(false, true, "") {
+		t.Error("an empty home stats a relative path")
+	}
+	if want := DefaultSource(KnownHarnesses[0], "/home/you"); !slices.Contains(asked, want) {
+		t.Errorf("asked %v, want %s", asked, want)
+	}
+}
+
+func TestIsHarnessHome(t *testing.T) {
+	const home = "/home/you"
+	for dir, want := range map[string]bool{
+		"/home/you/.claude": true, "/home/you/.claude/": true, "/home/you/.kiro": true,
+		"/home/you/.kiro/steering": false, "/home/you": false, "/home/you/src/app": false,
+	} {
+		if got := IsHarnessHome(dir, home); got != want {
+			t.Errorf("IsHarnessHome(%q) = %v, want %v", dir, got, want)
 		}
 	}
 }

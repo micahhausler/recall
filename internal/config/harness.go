@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -102,6 +103,24 @@ var harnesses = []harnessDefaults{
 		// recall installs no session-start hook for Kiro, so it loads no
 		// repo notes.
 	},
+}
+
+// defaultHarness is the harness enabled without a table: the first in
+// harnesses.
+func defaultHarness() string { return harnesses[0].name }
+
+// sourceExists reports whether a transcripts directory is on disk; tests
+// swap it.
+var sourceExists = func(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// defaultHarnessOn is whether the default harness is enabled when no file
+// sets its enabled key: a table declares it, its transcripts directory is
+// on disk, or no other harness is enabled.
+func defaultHarnessOn(declared, othersOn bool, home string) bool {
+	return declared || (home != "" && sourceExists(DefaultSource(defaultHarness(), home))) || !othersOn
 }
 
 // KnownHarnesses are the harnesses recall has an adapter for, in the order
@@ -220,6 +239,18 @@ func DefaultTrailer(name string) string {
 func DefaultSource(name, home string) string {
 	h, _ := defaultsFor(name)
 	return under(home, h.source)
+}
+
+// IsHarnessHome reports whether dir is a known harness's own home, the
+// parent of its default source, which holds its credentials and state.
+func IsHarnessHome(dir, home string) bool {
+	dir = filepath.Clean(dir)
+	for _, h := range harnesses {
+		if src := under(home, h.source); src != "" && filepath.Dir(src) == dir {
+			return true
+		}
+	}
+	return false
 }
 
 // DefaultTarget is the context file a known harness loads in every session

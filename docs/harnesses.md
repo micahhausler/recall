@@ -7,7 +7,7 @@ recall has adapters for Claude Code and Kiro CLI, and reads any other agent thro
 
 | Harness | Transcripts | Context files | Runner |
 | --- | --- | --- | --- |
-| `claude` (on by default) | `~/.claude/projects` | `~/.claude/CLAUDE.md` and its `@` imports | `claude -p` |
+| `claude` (enabled when `~/.claude/projects` exists) | `~/.claude/projects` | `~/.claude/CLAUDE.md` and its `@` imports | `claude -p` |
 | `kiro` | `~/.kiro/sessions`, both the v2 and v3 engine layouts | `~/.kiro/steering/**/*.md`, including `AGENTS.md`, and the Markdown files they link | `kiro-cli chat --no-interactive` |
 
 - `recall init --advanced` asks which agents stay on, and `recall config set harness.kiro.enabled true` turns Kiro on.
@@ -15,10 +15,26 @@ recall has adapters for Claude Code and Kiro CLI, and reads any other agent thro
 - Only an agent whose CLI is on PATH can be the runner: init offers no other, and replaces a configured `learn.runner` whose CLI is missing when another enabled agent's CLI is on PATH.
 - The runner is the agent recall uses: observe, propose, and apply call its CLI, graduated skills land in its skills directory, and its trailer marks the pull requests evidence counts; every other enabled agent is only archived and observed, and recall never starts its CLI.
 - A `learn.runner` a synced file sets holds on every machine, and `recall init --reconfigure` asks again and writes this machine's answer to `config.d/90-set.local.toml`, which outranks it.
-- Claude Code isn't required: with `harness.claude` off, the loop's defaults follow Kiro, so `learn.runner` is `kiro` and graduated skills land in `~/.kiro/skills`.
 - The kiro runner gets no tools and applies in [text mode](learning.md#apply-one-worktree-per-repo-and-no-live-file): it returns each changed file whole, and recall writes only the paths it listed.
 - With the kiro harness on, `recall init` installs the `keep` skill into Kiro CLI as a power, from files built into the binary, and rerunning it after an upgrade replaces the installed power.
 - The Kiro IDE imports the repository as a power from its GitHub URL.
+
+## Claude Code is enabled when its transcripts directory exists
+
+`harness.claude` is enabled with no `[harness.claude]` table when `~/.claude/projects` exists on this machine, or when no other harness is enabled.
+
+- `harness.claude.enabled`, set in any file, wins either way, and a `[harness.claude]` table with no `enabled`, such as one that only sets `source`, enables it.
+- The directory decides, not the `claude` CLI on `PATH`: the timer's `PATH` differs from a shell's, and archiving needs only the transcripts.
+- A config synced to every machine enables Claude Code only where its sessions are, with no per-host file.
+- With only Kiro enabled, the loop's defaults follow Kiro: `learn.runner` is `kiro`, the target is `~/.kiro/steering/AGENTS.md`, and graduated skills land in `~/.kiro/skills`.
+
+### `recall init` pins the runner when the primary harness isn't Claude Code
+
+When the primary harness at init isn't Claude Code and its CLI is on PATH, `recall init` writes `learn.runner` into the machine's drop-in, so the runner stays the one the owner chose at init.
+With more than one agent enabled, init asks which one runs recall's prompts instead of pinning.
+Claude Code's first session creates `~/.claude/projects`, and from the next run on Claude Code is enabled beside the other harness, and its sessions are archived and observed.
+`learn.skills` and `learn.evidence_trailer` follow the pinned runner.
+Claude Code used once and removed leaves `~/.claude/projects` behind, so it stays enabled until `harness.claude.enabled = false` turns it off.
 
 ## A harness recall has no adapter for reads through a known format
 

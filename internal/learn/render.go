@@ -277,7 +277,7 @@ var exitCodeRE = regexp.MustCompile(`^Exit code (\d+)\n?`)
 // false test print nothing, so any output beyond the exit-code line means
 // something else in the chain went wrong; diff's differences are its output.
 func benignFailure(tool, command, output string) bool {
-	if tool != "Bash" || command == "" {
+	if !shellTool(tool) || command == "" {
 		return false
 	}
 	code := -1

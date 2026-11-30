@@ -376,3 +376,18 @@ func TestInitPinsHostOnMacOS(t *testing.T) {
 		}
 	}
 }
+
+// In a harness's own home, the git init fix ignores everything but the
+// context file.
+func TestGitInitFix(t *testing.T) {
+	const home = "/home/you"
+	for target, want := range map[string]string{
+		"/home/you/.claude/CLAUDE.md":          "git init ~/.claude, with a .gitignore that ignores everything there but CLAUDE.md",
+		"/home/you/.kiro/steering/AGENTS.md":   "git init ~/.kiro/steering",
+		"/home/you/src/notes/context/RULES.md": "git init ~/src/notes/context",
+	} {
+		if got := gitInitFix(target, home); got != want {
+			t.Errorf("gitInitFix(%q) = %q, want %q", target, got, want)
+		}
+	}
+}

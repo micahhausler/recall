@@ -325,6 +325,10 @@ func TestMapSessionSkipsRecallOwnRun(t *testing.T) {
 			t.Errorf("input %d: recall's own run was mapped: res=%+v err=%v", i, res, err)
 		}
 	}
+	// So is init's model check, which is the whole prompt.
+	if res, err := m.MapSession(context.Background(), "kiro", "sess_ping", []events.Event{ev(events.UserPrompt, model.PingPrompt)}); err != nil || res.Ran() {
+		t.Errorf("init's model check was mapped: res=%+v err=%v", res, err)
+	}
 }
 
 func TestMapSessionEmptyRenderSkipsModel(t *testing.T) {

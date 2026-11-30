@@ -45,6 +45,14 @@ func TestBenignFailure(t *testing.T) {
 	}
 }
 
+func TestShellTool(t *testing.T) {
+	for tool, want := range map[string]bool{"Bash": true, "Read": false, "Grep": false, "": false} {
+		if got := shellTool(tool); got != want {
+			t.Errorf("shellTool(%q) = %v, want %v", tool, got, want)
+		}
+	}
+}
+
 // Done-when: a rendered session with a no-match grep shows no FAILED line
 // for it, while a real failure still renders.
 func TestRenderSkipsBenignFailures(t *testing.T) {

@@ -281,6 +281,9 @@ The plugin carries one harness hook, on session start, which prints the notes fo
 - **Init asks which agent runs the loop when more than one is enabled.** Only an agent whose CLI is on PATH can be picked, and the default is the configured `learn.runner` under `--reconfigure`, else the first such agent in table order.
   A `learn.runner` a file sets skips the question unless `--reconfigure`, init's answers turn that agent off, or its CLI is missing while another enabled agent's is on PATH.
   With one agent enabled, init writes it in those cases without asking, and writes nothing when its CLI is missing.
+- **Init checks the model answers.** After the confirmation, init sends the runner one short test prompt, `Reply with the single word: ok`, on the observe model and effort, when the runner's CLI is on `PATH`.
+  A runner that doesn't answer prints a warning to check that the CLI is signed in and takes the observe model, skips the observe pass, and init still finishes; `--dry-run` sends nothing.
+  The prompt is one of recall's own, so a harness that saves the run never counts it as the owner's session.
 - **Init observes on request.** It observes the window the owner picks under the sync's lock and prints the report; on the proposing machine, sending proposals now runs the sync's upload and propose steps, and a propose that settles makes the first sync wait a week.
 - **A yes to "Run automatically?" declares the recur job `recall-sync`** and installs it into cron or launchd, with `PATH` in `recur.env` set to init's own so the scheduler finds `recall` and the harness CLI.
   Init and `recall recur sync` never write a crontab they couldn't read: a failed `crontab -l` reads as empty only when it says the user has no crontab.

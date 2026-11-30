@@ -30,15 +30,17 @@ func (d *decoder) harnesses(s *Settings) {
 	}
 }
 
-// harnessDefaults fills in what follows the enabled harnesses: Claude
-// Code when no table declares it, the context files, and the loop's
-// runner, skills, trailer, and models. The runner defaults to the primary
-// harness; skills and trailer follow a known runner a file sets, else the
-// primary harness; the models follow the runner's CLI. A runner recall
-// has no defaults for gets the first known harness's models.
+// harnessDefaults fills in what follows the enabled harnesses: the
+// default harness when no table declares it and defaultHarnessOn says so,
+// the context files, and the loop's runner, skills, trailer, and models.
+// The runner defaults to the primary harness; skills and trailer follow a
+// known runner a file sets, else the primary harness; the models follow
+// the runner's CLI. A runner recall has no defaults for gets the first
+// known harness's models.
 func (c *Config) harnessDefaults(s *Settings, home string) {
-	if _, declared := c.Get("harness." + HarnessClaude); !declared {
-		s.Harnesses[HarnessClaude] = HarnessSettings{Source: DefaultSource(HarnessClaude, home), Enabled: true}
+	def := defaultHarness()
+	if _, declared := c.Get("harness." + def); !declared && defaultHarnessOn(false, len(s.Harnesses) > 0, home) {
+		s.Harnesses[def] = HarnessSettings{Source: DefaultSource(def, home), Enabled: true}
 	}
 	if _, set := c.Get("learn.targets"); !set {
 		// Each enabled harness's own context file.
