@@ -1,0 +1,16 @@
+[owner] Run the tests and fix the failing one.
+
+[assistant] I'll run the tests first.
+
+[tool: exec_command]
+[tool: exec_command]
+[tool exec_command FAILED on `go vet ./...`: Exit code 1
+./main.go:3:2: undefined: foo]
+[tool: exec_command]
+[tool: apply_patch]
+[tool: view_image]
+[tool: web.search]
+[owner] Now update the README.
+
+[assistant] Fixed the call in main.go and updated the README.
+

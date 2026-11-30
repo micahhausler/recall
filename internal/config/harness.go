@@ -11,6 +11,7 @@ import (
 // names it through these.
 const (
 	HarnessClaude = "claude"
+	HarnessCodex  = "codex"
 	HarnessKiro   = "kiro"
 )
 
@@ -48,6 +49,9 @@ type harnessDefaults struct {
 	source []string
 	// target is the context file it loads into every session.
 	target []string
+	// override, when it exists, is loaded in place of target, so it is
+	// the target.
+	override []string
 	// skills is where it loads the owner's own skills from.
 	skills []string
 	// trailer is the commit trailer that marks its commits.
@@ -87,6 +91,25 @@ var harnesses = []harnessDefaults{
 		loadsRepoNotes: true,
 	},
 	{
+		name:   HarnessCodex,
+		cli:    "codex",
+		source: []string{".codex", "sessions"},
+		target: []string{".codex", "AGENTS.md"},
+		// Codex loads AGENTS.override.md alone when it exists.
+		override: []string{".codex", "AGENTS.override.md"},
+		skills:   []string{".codex", "skills"},
+		trailer:  "Co-Authored-By: Codex",
+		// Codex names its models differently; auto leaves the choice to it.
+		mapModel:    "auto",
+		reduceModel: "auto",
+		applyModel:  "auto",
+		// ultra delegates to subagents, and not every model takes it.
+		efforts: []string{"low", "medium", "high", "xhigh", "max"},
+		// Measured on the runner's own invocation.
+		promptTokens:   13000,
+		loadsRepoNotes: true,
+	},
+	{
 		name:   HarnessKiro,
 		cli:    "kiro-cli",
 		source: []string{".kiro", "sessions"},
@@ -108,6 +131,13 @@ var harnesses = []harnessDefaults{
 // defaultHarness is the harness enabled without a table: the first in
 // harnesses.
 func defaultHarness() string { return harnesses[0].name }
+
+// overrideExists reports whether a target's override file is on disk;
+// tests swap it.
+var overrideExists = func(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
+}
 
 // sourceExists reports whether a transcripts directory is on disk; tests
 // swap it.
@@ -255,8 +285,12 @@ func IsHarnessHome(dir, home string) bool {
 
 // DefaultTarget is the context file a known harness loads in every session
 // and the owner edits: CLAUDE.md for Claude Code, the global AGENTS.md
-// steering file for Kiro.
+// steering file for Kiro, and ~/.codex/AGENTS.md for Codex, or the
+// AGENTS.override.md Codex loads in its place when that exists.
 func DefaultTarget(name, home string) string {
 	h, _ := defaultsFor(name)
+	if o := under(home, h.override); o != "" && overrideExists(o) {
+		return o
+	}
 	return under(home, h.target)
 }

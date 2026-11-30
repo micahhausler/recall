@@ -244,7 +244,7 @@ func TestConfigShowHomeTrailingSlash(t *testing.T) {
 func TestConfigShowDefaultsKnownSources(t *testing.T) {
 	showFixture(t)
 	_, out, _ := capture(t, "config", "show", "--defaults")
-	want := "  harness.<name>.source = (unset)\n  harness.claude.source = \"~/.claude/projects\"\n  harness.kiro.source = \"~/.kiro/sessions\"\n"
+	want := "  harness.<name>.source = (unset)\n  harness.claude.source = \"~/.claude/projects\"\n  harness.codex.source = \"~/.codex/sessions\"\n  harness.kiro.source = \"~/.kiro/sessions\"\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("want\n%s\nin\n%s", want, out)
 	}

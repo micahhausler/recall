@@ -51,6 +51,10 @@ func printInitNext(env *archiveEnv, ch initChoice, claude, observed bool, timerE
 		step("Install the plugin, which carries the keep skill and the session-start hook:")
 		fmt.Println("       claude plugin marketplace add micahhausler/recall && claude plugin install recall@recall")
 	}
+	if _, codex := s.Harnesses[config.HarnessCodex]; codex {
+		step("Install the plugin into Codex, then open Codex and run /hooks to trust its session-start hook:")
+		fmt.Println("       codex plugin marketplace add micahhausler/recall && codex plugin add recall@recall")
+	}
 	timer, timerOn := s.Recur.Jobs[config.SyncJob]
 	switch {
 	case timerOn && crontabUnreadable(timerErr):

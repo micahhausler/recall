@@ -38,6 +38,12 @@ recall's config is layered TOML.
 - `learn.skills` and `learn.evidence_trailer` follow a `learn.runner` a file sets to an agent recall knows, and the primary harness otherwise.
 - `learn.observe_model`, `learn.propose_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "kiro"`, and `kiro-cli chat --list-models` lists the IDs Kiro accepts.
 
+### Codex's keys follow its layout and its models
+
+- `harness.codex.source` holds Codex CLI's `YYYY/MM/DD/rollout-<time>-<uuid>.jsonl` rollouts.
+- `learn.targets` includes `~/.codex/AGENTS.override.md` when that file exists, since Codex then loads only it, and `~/.codex/AGENTS.md` otherwise.
+- `learn.observe_model`, `learn.propose_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "codex"`, which leaves the model to Codex's own config, and `codex debug models` lists the IDs Codex accepts.
+
 ### Learn and lint keys name files in git checkouts
 
 - `learn.repos` lets a lesson whose every session ran in a listed repo land in that repo's `CLAUDE.md`, `.claude/CLAUDE.md`, or `AGENTS.md`, a path-scoped rule under `.claude/rules`, or a directory's own `CLAUDE.md`.
@@ -98,6 +104,7 @@ The defaults below are a Claude Code machine's with no config file, whose host i
 | `archive-chats.redact` | `true` |
 | `harness.<name>.source` | unset |
 | `harness.claude.source` | `"~/.claude/projects"` |
+| `harness.codex.source` | `"~/.codex/sessions"` |
 | `harness.kiro.source` | `"~/.kiro/sessions"` |
 | `harness.<name>.enabled` | `true` |
 | `harness.<name>.format` | unset |

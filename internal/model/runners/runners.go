@@ -12,12 +12,14 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/model/claude"
+	"github.com/micahhausler/recall/internal/model/codex"
 	"github.com/micahhausler/recall/internal/model/kiro"
 )
 
 var known = map[string]func() model.Runner{
 	config.HarnessClaude: claude.New,
 	config.HarnessKiro:   kiro.New,
+	config.HarnessCodex:  codex.New,
 }
 
 // editors are the runners whose harness can confine file edits to the

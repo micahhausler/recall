@@ -9,7 +9,7 @@ One JSON object per event:
 
 | Field | Meaning |
 | --- | --- |
-| `harness` | The harness the session belongs to: `claude`, `kiro`, or the name of a `[harness.<name>]` table read through a `format`. |
+| `harness` | The harness the session belongs to: `claude`, `codex`, `kiro`, or the name of a `[harness.<name>]` table read through a `format`. |
 | `host` | The machine the session ran on; empty when reading a downloaded archive, whose key path names the host. |
 | `session` | The session id: the transcript file name without `.jsonl`. |
 | `cwd` | The working directory of the turn. |
@@ -40,7 +40,7 @@ For example, a typed prompt and the tool call that followed it:
 ## An event's kind says what happened
 
 The transcript details in this section and the next are Claude Code's.
-The Kiro section below says how its transcripts map onto the same kinds.
+The Kiro and Codex sections below say how their transcripts map onto the same kinds.
 
 - `user_prompt`: text a person typed into the harness's interface, the interactive CLI or a product's chat window. For Claude Code, what counts as typed: a user turn with text, on the `cli` entrypoint, not meta, not a compaction summary, not wrapped in `<...>` tags. A `sdk-cli` session (a scripted `claude -p` run) emits no user prompts.
 - `assistant_text`: prose the model wrote.
@@ -103,3 +103,21 @@ The mapping:
 - A turn that ends with stop reason `refusal` is `refusal`.
 
 Kiro offers its skills and agents as slash commands, which its transcripts don't record as such, so `slash_command` and `builtin_command` never come from Kiro.
+
+### Codex
+
+`codex` reads Codex CLI's rollouts, `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<uuid>.jsonl`, lines of `{"timestamp", "type", "payload"}`; the session id is the uuid.
+The working directory comes from `session_meta` and each `turn_context`, which also names the model.
+
+The mapping:
+
+- A user message is a `user_prompt` when every content kind it carries is `user.text`; one with no content kinds, from an older Codex, is a prompt unless it opens with a `<...>` tag.
+  Developer messages emit nothing.
+- A rollout whose `session_meta` source is a subagent, or whose `thread_source` isn't `user`, such as a guardian review, is all `sidechain`; a `codex exec` rollout emits no `user_prompt`.
+- Each non-blank `output_text` of an assistant message is `assistant_text`, and a `refusal` content item is `refusal`.
+  A `compacted` line is `compact`.
+- In code mode the model's one tool, `exec`, runs the real tools, so tool events come from `item_completed` records: a command is `exec_command`, failed on a nonzero exit code with `Exit code <n>` before its output; a file change is `apply_patch` with the changed paths as `input`; and image views and web searches keep their own names.
+  A rollout without those records takes its tool events from the `function_call` and `custom_tool_call` response items instead.
+- Codex has no skill tool, so the first command in a session that reads a skill's `SKILL.md` is `skill_invoked`.
+
+Codex writes no slash-command record, so `slash_command` and `builtin_command` never come from Codex.

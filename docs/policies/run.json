@@ -11,6 +11,7 @@
       "Effect": "Allow",
       "Resource": [
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/codex/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
@@ -24,6 +25,7 @@
       "Effect": "Allow",
       "Resource": [
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/codex/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",

@@ -140,6 +140,7 @@ func TestDunderComplete(t *testing.T) {
 		{[]string{"config", "set", "learn.ru"}, "learn.runner\n:4\n"},
 		{[]string{"config", "set", "learn.runner", ""}, strings.Join(config.KnownHarnesses, "\n") + "\n:4\n"},
 		{[]string{"config", "set", "learn.runner", "k"}, "kiro\n:4\n"},
+		{[]string{"config", "set", "learn.runner", "c"}, "claude\ncodex\n:4\n"},
 		{[]string{"config", "set", "store.path", ""}, ":0\n"},
 		{[]string{"config", "set", "host", "x", ""}, ":4\n"},
 		{[]string{"config", "get", "host", ""}, ":4\n"},

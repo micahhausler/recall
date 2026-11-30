@@ -139,6 +139,31 @@ func TestInitSummaryTwoAgents(t *testing.T) {
 	}
 }
 
+// A machine with only Codex sessions enables codex and pins its runner.
+func TestInitSummaryCodexOnly(t *testing.T) {
+	h := newInitHome(t, nil)
+	if err := os.RemoveAll(filepath.Join(h.home, ".claude", "projects")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(h.home, ".codex", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A fake codex first on PATH, so the summary never finds a real one.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// recur.env drops TMPDIR entries; move it so bin stays.
+	t.Setenv("TMPDIR", t.TempDir())
+	before := snapshot(t, h.home)
+	out := h.dryRun(t)
+	checkGolden(t, "init-summary-codex.golden", out)
+	if got := changed(before, snapshot(t, h.home)); len(got) != 0 {
+		t.Errorf("--dry-run wrote %v", got)
+	}
+}
+
 // The summary writes to its writer and nowhere else.
 func TestWriteInitSummaryTouchesNothing(t *testing.T) {
 	home := t.TempDir()

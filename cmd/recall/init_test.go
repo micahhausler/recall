@@ -391,3 +391,19 @@ func TestGitInitFix(t *testing.T) {
 		}
 	}
 }
+
+// With codex enabled, the next steps install the plugin into Codex and name
+// the /hooks trust step; without it, they don't.
+func TestInitNextCodexPlugin(t *testing.T) {
+	const step = "codex plugin marketplace add micahhausler/recall && codex plugin add recall@recall"
+	for _, enabled := range []bool{false, true} {
+		s := &config.Settings{Harnesses: map[string]config.HarnessSettings{}, Recur: config.RecurSettings{Jobs: map[string]config.Job{}}}
+		if enabled {
+			s.Harnesses[config.HarnessCodex] = config.HarnessSettings{Enabled: true}
+		}
+		out := captureStdout(t, func() { printInitNext(&archiveEnv{settings: s}, initChoice{}, false, true, nil) })
+		if got := strings.Contains(out, step) && strings.Contains(out, "run /hooks to trust its session-start hook"); got != enabled {
+			t.Errorf("codex enabled %v:\n%s", enabled, out)
+		}
+	}
+}

@@ -99,6 +99,7 @@ func TestDefaultsFollowSettings(t *testing.T) {
 		"harness.<name>.import.timeout": `"10m"`,
 		"harness.claude.source":         `"~/.claude/projects"`,
 		"harness.kiro.source":           `"~/.kiro/sessions"`,
+		"harness.codex.source":          `"~/.codex/sessions"`,
 		"recur.jobs.<name>.enabled":     "true",
 		"keep.bin":                      `"~/bin"`,
 		"keep.targets":                  `["~/.claude/CLAUDE.md"]`,

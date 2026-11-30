@@ -1,13 +1,14 @@
 # Harnesses: the coding agents recall reads
 
 A harness is a coding agent whose transcripts recall reads.
-recall has adapters for Claude Code and Kiro CLI, and reads any other agent through one of their formats or through recall's own normalized events.
+recall has adapters for Claude Code, OpenAI's Codex CLI, and Kiro CLI, and reads any other agent through one of their formats or through recall's own normalized events.
 
-## Claude Code and Kiro CLI have adapters
+## Claude Code, Codex CLI, and Kiro CLI have adapters
 
 | Harness | Transcripts | Context files | Runner |
 | --- | --- | --- | --- |
 | `claude` (enabled when `~/.claude/projects` exists) | `~/.claude/projects` | `~/.claude/CLAUDE.md` and its `@` imports | `claude -p` |
+| `codex` | `~/.codex/sessions` | `~/.codex/AGENTS.md`, or `~/.codex/AGENTS.override.md` in its place | `codex exec` |
 | `kiro` | `~/.kiro/sessions`, both the v2 and v3 engine layouts | `~/.kiro/steering/**/*.md`, including `AGENTS.md`, and the Markdown files they link | `kiro-cli chat --no-interactive` |
 
 - `recall init --advanced` asks which agents stay on, and `recall config set harness.kiro.enabled true` turns Kiro on.
@@ -18,6 +19,21 @@ recall has adapters for Claude Code and Kiro CLI, and reads any other agent thro
 - The kiro runner gets no tools and applies in [text mode](learning.md#apply-one-worktree-per-repo-and-no-live-file): it returns each changed file whole, and recall writes only the paths it listed.
 - With the kiro harness on, `recall init` installs the `keep` skill into Kiro CLI as a power, from files built into the binary, and rerunning it after an upgrade replaces the installed power.
 - The Kiro IDE imports the repository as a power from its GitHub URL.
+
+### Codex CLI
+
+- `recall init` on a machine with `~/.codex/sessions` enables Codex, and `recall config set harness.codex.enabled true` enables it by hand.
+- Proposals target `~/.codex/AGENTS.override.md` when it exists, since Codex then loads only it, and `~/.codex/AGENTS.md` otherwise.
+- The codex runner applies in [text mode](learning.md#apply-one-worktree-per-repo-and-no-live-file), as the kiro runner does.
+- The plugin carries the skills and the session-start hook for Codex: `codex plugin marketplace add micahhausler/recall && codex plugin add recall@recall` installs it, and `/hooks` in Codex trusts the hook, which Codex skips until it is trusted.
+  recall never writes that trust into Codex's config.
+- Codex has no flag that removes every tool, so the runner confines a run three ways: the read-only sandbox (no writes, no network), `--disable shell_tool` (no command execution), and every MCP server `codex mcp list` names turned off with `-c`.
+  A run whose server list can't be read fails rather than run with the owner's servers on.
+  Codex's `apply_patch` tool, which the sandbox refuses, and its collaboration tools stay enabled.
+- A run is `--ephemeral` with `history.persistence = "none"`, so it writes no rollout and no prompt history, and `--disable hooks` keeps the owner's session hooks out of it.
+- Codex reports usage in tokens only, so recall records input and output tokens and no cost.
+- Codex's own memory isn't read: it is off by default, and its files aren't modeled.
+- A skill shows up as a command that reads its `SKILL.md`, since Codex has no skill tool; the first such read in a session counts as invoking the skill.
 
 ## Claude Code is enabled when its transcripts directory exists
 

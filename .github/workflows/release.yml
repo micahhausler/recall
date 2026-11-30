@@ -18,7 +18,7 @@ jobs:
           go-version: stable
       - name: Tag matches the plugin versions
         run: |
-          for manifest in .claude-plugin/plugin.json plugin.json; do
+          for manifest in .claude-plugin/plugin.json .codex-plugin/plugin.json plugin.json; do
             want="v$(jq -r .version "$manifest")"
             if [ "$GITHUB_REF_NAME" != "$want" ]; then
               echo "tag $GITHUB_REF_NAME doesn't match $manifest version $want"; exit 1

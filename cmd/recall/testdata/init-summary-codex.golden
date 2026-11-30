@@ -1,0 +1,42 @@
+recall init on laptop-a
+
+Turns on:
+  - archive and observe codex sessions, found on disk
+  - keep archives and observations in ~/recall-store, a local directory
+  - review proposals on a local branch in each checkout; no git remote or gh needed
+  - run `recall sync` every Monday at noon: archive, observe, and propose
+  - this machine becomes the store's proposing machine; any other machine only uploads its sessions
+  - proposals will be sent right after the report, as a local branch, once a context file is in a git checkout
+  - runner: codex, as init sets it, so it stays if claude is enabled later; observe, propose, and apply call codex
+
+Leaves this machine:
+  - each session observed sends its full text, redacted, to the model through codex
+  - each proposal sends the stored observations and your context files to the model through codex
+  - one short test prompt goes to the model through codex, to check it answers
+  - not the store: it is the local directory ~/recall-store/
+
+Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
+  and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,
+  stored observations, and the session text sent to the model; a secret in any other shape gets
+  through. Turn it off: recall config set archive-chats.redact false
+
+Cost:
+  - now: nothing from the last 30 days needs observing
+  - per week: one observe call per session you type into; no session in the last 30 days to price from
+  - per week, on this machine: one propose and one apply model call
+
+Context files:
+  - ~/.codex/AGENTS.md: not in a git checkout, and review needs one; fix: git init ~/.codex, with a .gitignore that ignores everything there but AGENTS.md
+
+Writes:
+  - ~/.config/recall/config.d/90-set.local.toml: harness.codex.enabled, learn.runner, store.kind, store.path, learn.review, recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command, recur.env
+  - ~/recall-store/: the store's directory
+  - ~/recall-store/learn/reducer and ~/recall-store/learn/proposer: name this machine as the store's proposing machine
+  - ~/.local/state/recall/ledger.json: the rules in your context files
+  - your crontab: adds the line for the timer, which runs `recall recur run recall-sync`
+  - state in ~/.local/state/recall/
+
+Undo:
+  - rm ~/.config/recall/config.d/90-set.local.toml
+  - rm -r ~/recall-store ~/.local/state/recall
+  - then recall config doctor, which removes the timer when you say yes

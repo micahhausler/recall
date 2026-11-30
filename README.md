@@ -31,8 +31,8 @@ recall init
 Once you confirm, it sends one short test prompt through your agent's CLI to check the model answers, and skips the first observe pass when it doesn't.
 `recall init --dry-run` prints that summary and changes nothing.
 
-recall reads Claude Code and Kiro CLI sessions.
-Archiving needs only the binary, and observe and propose call `claude` or `kiro-cli` for the model.
+recall reads Claude Code, Codex CLI, and Kiro CLI sessions.
+Archiving needs only the binary, and observe and propose call `claude`, `codex`, or `kiro-cli` for the model.
 With more than one agent enabled, `recall init` asks which one runs them, and the others' sessions are only archived and observed.
 Review by pull request needs `gh`, and the timer needs cron or launchd.
 
@@ -157,7 +157,7 @@ brew uninstall --cask recall
 rm -r ~/.config/recall ~/.local/state/recall
 ```
 
-With the kiro harness on, `kiro-cli powers uninstall recall` removes the Kiro power.
+With the kiro harness enabled, `kiro-cli powers uninstall recall` removes the Kiro power, and with the codex harness enabled, `codex plugin remove recall@recall` removes the Codex plugin.
 A local store is `~/recall-store` unless `store.path` names another directory, and `recall status` prints it, so remove it too; an S3 store's bucket stays until you delete it.
 [`docs/github-app.md`](docs/github-app.md) names where `recall-github-app` keeps its own config and key, which uninstalling recall leaves in place.
 
@@ -165,7 +165,7 @@ A local store is `~/recall-store` unless `store.path` names another directory, a
 
 - [`docs/commands.md`](docs/commands.md): every command, including the ones the timer, skills, and scripts call (`recall --help --all`).
 - [`docs/config.md`](docs/config.md): the layered config, extension files, and every key's default.
-- [`docs/harnesses.md`](docs/harnesses.md): Claude Code, Kiro CLI, and agents recall has no adapter for, through a known format or an import plugin.
+- [`docs/harnesses.md`](docs/harnesses.md): Claude Code, Codex CLI, Kiro CLI, and agents recall has no adapter for, through a known format or an import plugin.
 - [`docs/learning.md`](docs/learning.md): the design of the learning loop.
 - [`docs/store.md`](docs/store.md): the store's keys, IAM policies, and redaction.
 - [`docs/github-app.md`](docs/github-app.md): `recall-github-app`, an optional cask (`brew install --cask recall-github-app`) whose bot opens recall's pull requests so you approve them as yourself.

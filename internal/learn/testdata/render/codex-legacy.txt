@@ -1,0 +1,7 @@
+[owner] List the files, then check the build.
+
+[tool: shell]
+[tool: shell]
+[tool shell FAILED on `{"command": ["bash", "-lc", "go build ./..."], "workdir": "/home/you/src/app"}`: ./main.go:3:2: undefined: foo]
+[assistant] The build fails in main.go.
+

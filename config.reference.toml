@@ -46,18 +46,20 @@
 # harness.claude.source = "~/.claude/projects"
 # Where Kiro CLI keeps sessions.
 # harness.kiro.source = "~/.kiro/sessions"
+# Where Codex CLI keeps sessions.
+# harness.codex.source = "~/.codex/sessions"
 # The global context files rules live in. Default: each enabled harness's own file.
 # learn.targets = ["~/.claude/CLAUDE.md", "~/.kiro/steering/AGENTS.md"]  # example
 # A directory in a private git checkout for notes on repos recall doesn't change. Default: unset.
 # learn.repo_notes = "~/src/notes/repo-notes"  # example
-# The agent whose CLI runs observe, propose, and apply, and whose skills directory and trailer the loop uses: "claude" or "kiro".
+# The agent whose CLI runs observe, propose, and apply, and whose skills directory and trailer the loop uses: "claude", "codex", or "kiro".
 # Default: the first enabled agent; recall init asks when more than one is enabled.
 # learn.runner = "claude"
-# The model that observes one session; kiro's default is "auto".
+# The model that observes one session; kiro's and codex's default is "auto".
 # learn.observe_model = "sonnet"
-# The model that folds observations into proposals; kiro's default is "auto".
+# The model that folds observations into proposals; kiro's and codex's default is "auto".
 # learn.propose_model = "opus"
-# The model that applies reviewed proposals; kiro's default is "auto".
+# The model that applies reviewed proposals; kiro's and codex's default is "auto".
 # learn.apply_model = "sonnet"
 # The observe step's effort; unset passes no --effort, and a change observes every session again.
 # learn.observe_effort = "high"  # example
@@ -90,9 +92,9 @@
 # learn.replay = false
 # Sessions of the same counted repeat that let a new rule rest on repeats alone; 0 is off.
 # learn.repeat_evidence_sessions = 0
-# The commit trailer that marks a pull request as the agent's; kiro's default is "Co-Authored-By: Kiro".
+# The commit trailer that marks a pull request as the agent's; kiro's default is "Co-Authored-By: Kiro", and codex's "Co-Authored-By: Codex".
 # learn.evidence_trailer = "Co-Authored-By: Claude"
-# Where a proposed skill lands; kiro's default is "~/.kiro/skills".
+# Where a proposed skill lands; kiro's default is "~/.kiro/skills", and codex's "~/.codex/skills".
 # learn.skills = "~/.claude/skills"
 # Where a graduated script lands.
 # learn.bin = "~/bin"
