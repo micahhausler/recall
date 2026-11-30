@@ -30,11 +30,21 @@ type initRunner struct {
 	mu    sync.Mutex
 	maps  int
 	other int
+	// pings counts init's model checks, which fail with pingErr.
+	pings   []model.Call
+	pingErr error
 }
 
-func (r *initRunner) Run(ctx context.Context, _ model.Call, input string) (string, model.Usage, error) {
+func (r *initRunner) Run(ctx context.Context, call model.Call, input string) (string, model.Usage, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if input == model.PingPrompt {
+		r.pings = append(r.pings, call)
+		if r.pingErr != nil {
+			return "", model.Usage{}, r.pingErr
+		}
+		return "ok\n", model.Usage{}, nil
+	}
 	if strings.Contains(input, "# CANDIDATES") {
 		r.other++
 		i := strings.Index(input, "Candidate[")

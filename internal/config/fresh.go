@@ -217,6 +217,10 @@ type Answers struct {
 	Detected []string
 	// Runner is learn.runner's answer; "" leaves the key alone.
 	Runner string
+	// Home is the home directory Detected was read under.
+	Home string
+	// NoCLI are known harnesses whose CLI isn't on PATH; init pins none.
+	NoCLI []string
 	// Reconfigure re-answers keys a file already sets.
 	Reconfigure bool
 	// S3 is the bucket and run profile when Store is "s3".
@@ -253,10 +257,11 @@ func DefaultAnswers() Answers {
 }
 
 // Fresh returns what `recall init` sets for a: the store, review, repos,
-// and the recall sync timer, plus any detected harness not yet on. It never
-// changes a key a config file already sets unless a.Reconfigure, and it
-// says in notes what it kept. path, the PATH init runs with, becomes
-// recur.env's PATH so the scheduler finds recall and the harness CLI.
+// and the recall sync timer, plus any detected harness not yet on and
+// the runner (see runner). It never changes a key a config file already
+// sets unless a.Reconfigure, and it says in notes what it kept. path, the
+// PATH init runs with, becomes recur.env's PATH so the scheduler finds
+// recall and the harness CLI.
 func Fresh(c *Config, a Answers, path string) (plan []KV, notes []string) {
 	f := &fresh{c: c, a: a}
 	f.harnesses()
@@ -306,7 +311,7 @@ func (f *fresh) harnesses() {
 			}
 			continue
 		}
-		if c.harnessOn(name) {
+		if c.harnessOn(name, a.Home) {
 			continue
 		}
 		if f.set("harness."+name+".enabled") && !(a.Reconfigure && slices.Contains(a.On, name)) {
@@ -317,10 +322,13 @@ func (f *fresh) harnesses() {
 	}
 }
 
-// runner plans learn.runner's answer; init answers only when the key
-// should change or be asked again.
+// runner plans learn.runner's answer. With none, it pins the planned
+// primary harness when no file sets the key and that harness isn't the
+// default one, so the default harness being enabled later doesn't move
+// the loop to another vendor's CLI.
 func (f *fresh) runner() {
 	if f.a.Runner == "" {
+		f.pin()
 		return
 	}
 	v, set := f.c.Get("learn.runner")
@@ -331,6 +339,22 @@ func (f *fresh) runner() {
 	}
 	// Why is the runner line's how-phrase, not a bullet.
 	f.add(KV{"learn.runner", strconv.Quote(f.a.Runner), why})
+}
+
+// pin is runner's no-answer branch.
+func (f *fresh) pin() {
+	if f.set("learn.runner") {
+		return
+	}
+	s, err := f.c.With(f.plan).Settings(f.a.Home, "")
+	if err != nil {
+		return
+	}
+	p := PrimaryHarness(s.Harnesses)
+	if p == defaultHarness() || slices.Contains(f.a.NoCLI, p) {
+		return
+	}
+	f.add(KV{"learn.runner", strconv.Quote(p), "as init sets it, so it stays if " + defaultHarness() + " is enabled later"})
 }
 
 // store plans the bucket init set up or joined, or the fs store unless a
@@ -658,15 +682,22 @@ func tomlValue(v any) string {
 	return fmt.Sprint(v)
 }
 
-// harnessOn is whether a harness is on before settings resolve: Claude
-// Code unless harness.claude.enabled is false, any other once it has a
-// [harness.<name>] table that doesn't turn it off.
-func (c *Config) harnessOn(name string) bool {
+// harnessOn is whether a harness is enabled before settings resolve: one
+// with a [harness.<name>] table that doesn't disable it, or the default
+// harness when defaultHarnessOn says so.
+func (c *Config) harnessOn(name, home string) bool {
 	if on, ok := c.Get("harness." + name + ".enabled"); ok && on == false {
 		return false
 	}
 	_, declared := c.Get("harness." + name)
-	return declared || name == HarnessClaude
+	if declared || name != defaultHarness() {
+		return declared
+	}
+	others := false
+	for _, other := range c.tableNames("harness") {
+		others = others || (other != name && c.harnessOn(other, home))
+	}
+	return defaultHarnessOn(false, others, home)
 }
 
 // With is c with plan's values set, in memory only.

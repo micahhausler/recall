@@ -243,10 +243,10 @@ type plan struct {
 	owner bool
 }
 
-// selfPrompts open every input the loop sends through a runner; a session
+// selfPrompts open every input recall sends through a runner; a session
 // whose first prompt starts with one is recall's own model run read back as
 // a transcript, not a session the owner typed into.
-var selfPrompts = []string{mapPrompt, hitsOnlyPrompt, reducePrompt, applyPrompt, replayPrompt}
+var selfPrompts = []string{mapPrompt, hitsOnlyPrompt, reducePrompt, applyPrompt, replayPrompt, model.PingPrompt}
 
 // selfAuthored reports whether the session is one of recall's own model
 // runs: its first owner prompt starts with one of recall's embedded

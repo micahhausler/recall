@@ -996,6 +996,9 @@ func TestAskRunnerPath(t *testing.T) {
 			config.Answers{Reconfigure: true}, "", ""},
 	} {
 		home := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(home, ".claude", "projects"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		base := filepath.Join(home, "config.toml")
 		if err := os.WriteFile(base, []byte(tc.toml), 0o644); err != nil {
 			t.Fatal(err)

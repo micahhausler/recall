@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/prompt"
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/spf13/cobra"
@@ -370,7 +372,7 @@ func (r *initRun) writeConfig() error {
 }
 
 // setUp carries out the written config: store, claim, timer, checks,
-// Kiro power, rules, and backfill, then prints the next steps.
+// model check, Kiro power, rules, and backfill, then prints the next steps.
 func (r *initRun) setUp() int {
 	// Reload: the plan may have set keys.
 	env, err := initEnv()
@@ -399,13 +401,38 @@ func (r *initRun) setUp() int {
 		fmt.Printf("timer: %s is installed and current; nothing changed\n", config.SyncJob)
 	}
 	claude := r.warn()
+	answered := r.checkModel()
 	initKiroPower(r.ctx, os.Stdout, r.env.settings)
 	if code := learnRulesSync(r.ctx, r.env); code != 0 {
 		return code
 	}
-	observed := initBackfill(r.ctx, r.env, r.ch.window, r.ch.proposes && r.ch.proposeNow)
+	observed := answered && initBackfill(r.ctx, r.env, r.ch.window, r.ch.proposes && r.ch.proposeNow)
 	printInitNext(r.env, r.ch, claude, observed, timerErr)
 	return 0
+}
+
+// checkModel sends the runner one test prompt when its CLI is on PATH;
+// false means it didn't answer, so init skips the backfill.
+func (r *initRun) checkModel() bool {
+	cli := config.DefaultCLI(r.env.settings.Learn.Runner)
+	if r.env.runner == nil {
+		if _, err := exec.LookPath(cli); cli == "" || err != nil {
+			return true
+		}
+	}
+	if cli == "" {
+		cli = r.env.settings.Learn.Runner
+	}
+	sent, err := initModelCheck(r.ctx, r.env)
+	if err != nil {
+		fmt.Printf("warning: %s didn't answer a test prompt (%s); check that %s is signed in and takes learn.observe_model, then run recall observe\n",
+			cli, scrubOut(firstLine(err)), cli)
+		return false
+	}
+	if sent {
+		fmt.Printf("model: %s answered a test prompt\n", cli)
+	}
+	return true
 }
 
 // openStore creates an fs store and says where the store is.
@@ -427,18 +454,31 @@ func (r *initRun) openStore() error {
 	return nil
 }
 
-// initEnv loads the config init works on, initStdin is where init reads
-// its answers, initTerminal says whether a person is there to give them,
-// initRaw puts that terminal in raw mode, initScheduler installs the
-// timer, initGH is the gh question 2 checks, initGOOS decides whether
-// init pins host, and initAsked hears each question; tests swap them.
+// pingRunner sends the runner one test prompt on the observe model; sent
+// is false when no prompt went out.
+func pingRunner(ctx context.Context, env *archiveEnv) (sent bool, err error) {
+	r, err := env.newRunner()
+	if err != nil {
+		return false, err
+	}
+	l := env.settings.Learn
+	return true, model.Ping(ctx, r, model.Call{Model: l.ObserveModel, Effort: l.ObserveEffort})
+}
+
+// initEnv loads the config init works on, initModelCheck sends the
+// runner a test prompt, initStdin is where init reads its answers,
+// initTerminal says whether a person is there to give them, initRaw puts
+// that terminal in raw mode, initScheduler installs the timer, initGH is
+// the gh question 2 checks, initGOOS decides whether init pins host, and
+// initAsked hears each question; tests swap them.
 var (
-	initEnv                 = loadArchiveEnv
-	initStdin     io.Reader = os.Stdin
-	initTerminal            = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
-	initRaw                 = prompt.Terminal(os.Stdin)
-	initScheduler           = recur.ForOS()
-	initGH                  = "gh"
-	initGOOS                = runtime.GOOS
-	initAsked     func(prompt.Kind, string)
+	initEnv                  = loadArchiveEnv
+	initModelCheck           = pingRunner
+	initStdin      io.Reader = os.Stdin
+	initTerminal             = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+	initRaw                  = prompt.Terminal(os.Stdin)
+	initScheduler            = recur.ForOS()
+	initGH                   = "gh"
+	initGOOS                 = runtime.GOOS
+	initAsked      func(prompt.Kind, string)
 )

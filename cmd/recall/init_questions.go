@@ -40,10 +40,13 @@ type initFacts struct {
 // reconfigure; with no prompter every answer is its default.
 func askInit(ctx context.Context, ask *prompt.Prompter, c *config.Config, env *archiveEnv, f initFacts) (initChoice, error) {
 	q := &initQuestions{ctx: ctx, ask: ask, c: c, env: env, f: f}
-	q.ch.answers = config.Answers{Reconfigure: f.reconfigure}
+	q.ch.answers = config.Answers{Reconfigure: f.reconfigure, Home: env.home}
 	for _, name := range config.KnownHarnesses {
 		if src := config.DefaultSource(name, env.home); src != "" && pathExists(src) {
 			q.ch.answers.Detected = append(q.ch.answers.Detected, name)
+		}
+		if missingCLI(env, name) != "" {
+			q.ch.answers.NoCLI = append(q.ch.answers.NoCLI, name)
 		}
 	}
 	if err := q.askStore(); err != nil || q.ch.stop {

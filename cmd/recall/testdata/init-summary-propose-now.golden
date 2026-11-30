@@ -11,6 +11,7 @@ Turns on:
 Leaves this machine:
   - each session observed sends its full text, redacted, to the model through claude
   - each proposal sends the stored observations and your context files to the model through claude
+  - one short test prompt goes to the model through claude, to check it answers
   - not the store: it is the local directory ~/recall-store/
 
 Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,

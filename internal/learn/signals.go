@@ -117,6 +117,12 @@ func nameByte(b byte) bool {
 		b == '.' || b == '_' || b == '-' || b == '+' || b == '%' || b == '@' || b >= 0x80
 }
 
+// shellTools are the tools that run a shell command line, by harness.
+var shellTools = map[string]bool{"Bash": true}
+
+// shellTool reports whether tool runs a shell command line.
+func shellTool(tool string) bool { return shellTools[tool] }
+
 // signalsOf returns the first look-around actions of a session's own turns:
 // files read, by the Read tool or a shell command that prints them, and
 // globs, greps, and listing or searching shell commands run.
@@ -135,8 +141,10 @@ func signalsOf(evs []events.Event, home string) []Signal {
 		switch e.Tool {
 		case "Read", "Glob", "Grep":
 			found = []Signal{{Tool: e.Tool, Input: e.Input}}
-		case "Bash":
-			found = lookArounds(e.Input)
+		default:
+			if shellTool(e.Tool) {
+				found = lookArounds(e.Input)
+			}
 		}
 		for _, s := range found {
 			s.Input = placeless(s.Input, cwd, home)

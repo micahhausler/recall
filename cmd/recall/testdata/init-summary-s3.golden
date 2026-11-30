@@ -11,6 +11,7 @@ Turns on:
 Leaves this machine:
   - each session observed sends its full text, redacted, to the model through claude
   - each proposal sends the stored observations and your context files to the model through claude
+  - one short test prompt goes to the model through claude, to check it answers
   - archives and observations go to s3://chat-archive-123456789012-us-west-2-an/, with profile recall-run
   - proposals go up as pull requests to each repo's remote
 

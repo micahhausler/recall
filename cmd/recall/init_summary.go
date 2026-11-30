@@ -509,6 +509,7 @@ func (v *summaryView) leaves() {
 	if proposals {
 		fmt.Fprintf(w, "  - each proposal sends the stored observations and your context files to the model through %s\n", cli)
 	}
+	fmt.Fprintf(w, "  - one short test prompt goes to the model through %s, to check it answers\n", cli)
 	if s.Store.Kind == "s3" {
 		profile := "profile " + s.Store.S3.Profile
 		if s.Store.S3.Profile == "" {
@@ -590,7 +591,7 @@ func (v *summaryView) contextFiles() {
 		if c.root != "" {
 			fmt.Fprintf(w, "  - %s: in the git checkout %s\n", t(c.path), t(c.root))
 		} else {
-			fmt.Fprintf(w, "  - %s: not in a git checkout, and review needs one; fix: git init %s\n", t(c.path), t(filepath.Dir(c.path)))
+			fmt.Fprintf(w, "  - %s: not in a git checkout, and review needs one; fix: %s\n", t(c.path), gitInitFix(c.path, v.home))
 		}
 	}
 }
