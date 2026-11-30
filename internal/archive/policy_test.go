@@ -17,7 +17,7 @@ var updatePolicies = flag.Bool("update", false, "rewrite docs/policies from the 
 func policyFiles() map[string]policy.Policy {
 	return map[string]policy.Policy{
 		"setup.json":      SetupPolicy(bkt, "us-west-2"),
-		"run.json":        RunPolicy(bkt, "us-west-2", []string{"claude", "kiro"}),
+		"run.json":        RunPolicy(bkt, "us-west-2", []string{"claude", "codex", "kiro"}),
 		"https-only.json": HTTPSOnlyPolicy(bkt, "us-west-2"),
 	}
 }

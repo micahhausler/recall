@@ -1,0 +1,7 @@
+[owner] Use the demo skill.
+
+[skill: demo]
+[tool: exec_command]
+[tool: apply_patch]
+[assistant] Followed the demo skill.
+

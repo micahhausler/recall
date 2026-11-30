@@ -905,24 +905,43 @@ func TestInitSharedStoreStepJobsAskForTimer(t *testing.T) {
 	}
 }
 
-// With two agents enabled, plain init asks which runs recall's prompts, and
-// the loop's defaults follow the answer.
+// With more than one agent enabled, plain init asks which runs recall's
+// prompts, in table order, and the loop's defaults follow the answer.
 func TestInitAsksRunner(t *testing.T) {
-	h := newInitHome(t, vetSessions)
-	if err := os.MkdirAll(filepath.Join(h.home, ".kiro", "sessions"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	out := h.runInit(t, enters(3)+"2"+enter+noNow+enter)
-	for _, want := range []string{runnerQuestion + "\n", "  1. claude\n  2. kiro\nAnswer [1]: ",
-		"call kiro-cli, and claude sessions are only archived and observed"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output misses %q:\n%s", want, out)
+	for _, tc := range []struct {
+		agents         []string
+		options, call  string
+		runner, skills string
+		trailer        string
+	}{
+		{[]string{"kiro"}, "  1. claude\n  2. kiro\nAnswer [1]: ",
+			"call kiro-cli, and claude sessions are only archived and observed",
+			"kiro", ".kiro", "Co-Authored-By: Kiro"},
+		{[]string{"codex", "kiro"}, "  1. claude\n  2. codex\n  3. kiro\nAnswer [1]: ",
+			"call codex, and claude and kiro sessions are only archived and observed",
+			"codex", ".codex", "Co-Authored-By: Codex"},
+	} {
+		h := newInitHome(t, vetSessions)
+		for _, name := range tc.agents {
+			if err := os.MkdirAll(filepath.Join(h.home, "."+name, "sessions"), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	l := setKeys(t, h.home).Learn
-	if l.Runner != "kiro" || l.Skills != filepath.Join(h.home, ".kiro", "skills") ||
-		l.EvidenceTrailer != "Co-Authored-By: Kiro" || l.ObserveModel != "auto" {
-		t.Errorf("runner, skills, trailer, observe model = %q, %q, %q, %q", l.Runner, l.Skills, l.EvidenceTrailer, l.ObserveModel)
+		// A fake codex beside the fake gh, so init never finds a real one.
+		if err := os.WriteFile(filepath.Join(filepath.Dir(h.tab), "codex"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out := h.runInit(t, enters(3)+"2"+enter+noNow+enter)
+		for _, want := range []string{runnerQuestion + "\n", tc.options, tc.call} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v: output misses %q:\n%s", tc.agents, want, out)
+			}
+		}
+		l := setKeys(t, h.home).Learn
+		if l.Runner != tc.runner || l.Skills != filepath.Join(h.home, tc.skills, "skills") ||
+			l.EvidenceTrailer != tc.trailer || l.ObserveModel != "auto" {
+			t.Errorf("%v: runner, skills, trailer, observe model = %q, %q, %q, %q", tc.agents, l.Runner, l.Skills, l.EvidenceTrailer, l.ObserveModel)
+		}
 	}
 }
 

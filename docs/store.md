@@ -31,7 +31,7 @@ Init never prints credentials or tokens.
 | `learn/write-check/<host>` | `recall init` and `recall config doctor`, which delete it at once | nothing | an empty object that proves the run profile can write |
 
 On an S3 store, a host writes its observations, rule hits, memory notes, and evidence under `analysis/` to `~/.local/state/recall/pending/` first, under the same keys, and `recall sync` uploads the ones the bucket lacks; `analysis/reviews/` goes straight to the bucket.
-`<harness>` is `claude`, `kiro`, or the name of a `[harness.<name>]` table read through a `format`, such as an import's ([import.md](import.md)).
+`<harness>` is `claude`, `codex`, `kiro`, or the name of a `[harness.<name>]` table read through a `format`, such as an import's ([import.md](import.md)).
 Each is its own prefix, so the run policy needs `<name>/*` beside `claude/*`, and the policy `recall init` prints names every agent init turns on, including those `--advanced` keeps or turns on.
 A joining machine prints the run policy its own agents need, and the policy the run profile carries must include each of their prefixes.
 `learn/proposer` is the claim's new name, written beside `learn/reducer`, which holds the claim while both exist because older releases read and write only it; recall skips the write of `learn/proposer` an older run policy refuses.
@@ -82,7 +82,7 @@ A `store.s3.bucket` set before init names the bucket, and the profile, region, a
 ## The run profile needs one policy on every machine
 
 `recall init` prints this policy too, and every machine's `store.s3.profile` uses it: uploads, reads, the write check, and the claim and ledger writes any machine takes on after `recall init --claim`.
-This one is for a bucket with the harnesses `claude` and `kiro`; drop or add a `<harness>/*` entry in the read and write statements for each one enabled.
+This one is for a bucket with the harnesses `claude`, `codex`, and `kiro`; drop or add a `<harness>/*` entry in the read and write statements for each one enabled.
 Its `s3:ListBucket` has no prefix condition, so a missing key answers 404 rather than 403.
 
 ```json
@@ -99,6 +99,7 @@ Its `s3:ListBucket` has no prefix condition, so a missing key answers 404 rather
       "Effect": "Allow",
       "Resource": [
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/codex/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",
@@ -112,6 +113,7 @@ Its `s3:ListBucket` has no prefix condition, so a missing key answers 404 rather
       "Effect": "Allow",
       "Resource": [
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/claude/*",
+        "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/codex/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/kiro/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/analysis/*",
         "arn:aws:s3:::chat-archive-123456789012-us-west-2-an/ledger/*",

@@ -219,11 +219,12 @@ func TestSignalsOf(t *testing.T) {
 		call("Read", "/home/you/.config/tool/config.toml"),
 		call("Edit", "/home/you/src/project/.worktree/x/README.md"),
 		{Kind: events.ToolCall, Tool: "Read", Input: "/elsewhere", Sidechain: true},
+		call("exec_command", "cat /home/you/src/project/.worktree/x/Makefile"),
 	}
 	got := signalsOf(evs, "/home/you")
 	want := []Signal{
 		{"Read", "README.md"}, {"Bash", "ls internal"}, {"Read", "docs/design.md"}, {"Read", "go.mod"},
-		{"Grep", "func main in cmd"}, {"Read", "~/.config/tool/config.toml"},
+		{"Grep", "func main in cmd"}, {"Read", "~/.config/tool/config.toml"}, {"Read", "Makefile"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("signals = %+v", got)

@@ -12,6 +12,7 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/harness/claude"
+	"github.com/micahhausler/recall/internal/harness/codex"
 	"github.com/micahhausler/recall/internal/harness/kiro"
 	"github.com/micahhausler/recall/internal/harness/stored"
 )
@@ -19,6 +20,7 @@ import (
 var known = map[string]harness.Factory{
 	config.HarnessClaude: claude.New,
 	config.HarnessKiro:   kiro.New,
+	config.HarnessCodex:  codex.New,
 }
 
 // Open opens one named harness. A name recall doesn't know opens the

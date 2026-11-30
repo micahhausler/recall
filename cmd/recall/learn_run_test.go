@@ -383,3 +383,35 @@ func TestProposeStartsOnlyRunnerCLI(t *testing.T) {
 		t.Errorf("inventories = %v, want claude's only", calls)
 	}
 }
+
+// Codex's CLI starts only when it is the runner; otherwise its skills on
+// disk count as taken.
+func TestTakenNamesCodexRunnerOnly(t *testing.T) {
+	for _, tc := range []struct {
+		toml      string
+		wantCodex bool
+	}{
+		{"[harness.codex]\n", false},
+		{"[harness.codex]\n\n[learn]\nrunner = \"codex\"\n", true},
+	} {
+		f := newHookFixtureWith(t, tc.toml)
+		var calls []string
+		for i, h := range f.env.harnesses {
+			f.env.harnesses[i] = inventoryLog{h, &calls}
+		}
+		skill := filepath.Join(f.home, ".codex", "skills", "codex-only", "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(skill, []byte("---\nname: codex-only\n---\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		taken, err := takenList(context.Background(), f.env)
+		if got := slices.Contains(calls, "codex"); got != tc.wantCodex {
+			t.Errorf("%q: inventories = %v, codex started %v, want %v", tc.toml, calls, got, tc.wantCodex)
+		}
+		if !tc.wantCodex && (err != nil || !slices.Contains(taken, "codex-only")) {
+			t.Errorf("%q: taken = %v, %v; want codex's skill on disk", tc.toml, taken, err)
+		}
+	}
+}

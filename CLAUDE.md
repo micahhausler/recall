@@ -20,8 +20,8 @@ Each package's Go doc comment says what it holds; this map covers what code can'
   Nothing recall's binary is built from imports a `command` package, and nothing about where a token comes from, or about any host or provider, goes in `api/credentials/v1/command`.
 - A new harness is a constant and an entry in `internal/config/harness.go`, plus an adapter in `internal/harness/<name>` listed in `internal/harness/adapters` and a runner in `internal/model/<name>` listed in `internal/model/runners`, both under that constant.
 - `cmd/recall-github-app` and `internal/githubapp`: the optional GitHub App credential command; `recall` links none of `internal/githubapp` (see its `CLAUDE.md`).
-- `hooks/hooks.json`: the plugin's SessionStart hook, `recall hook session-start`, which only reads the repo note for the session's repo (`learn.repo_notes`) and never calls a model or the store.
-- `plugin.json` is the Agent Plugins manifest, which installs the same skills as a Kiro power; `.claude-plugin/plugin.json` is Claude Code's.
+- `hooks/hooks.json`: the plugin's SessionStart hook, for Claude Code and Codex, `recall hook session-start`, which only reads the repo note for the session's repo (`learn.repo_notes`) and never calls a model or the store.
+- `plugin.json` is the Agent Plugins manifest, which installs the same skills as a Kiro power; `.claude-plugin/plugin.json` is Claude Code's, and `.codex-plugin/plugin.json` is Codex's, which loads `skills/` and `hooks/hooks.json` from the plugin root.
 - `skills/<name>/SKILL.md`: a skill for each thing a person asks for from inside a session (`keep`, `recur`, `report-issue`), each ending in the "Owner additions" block that loads `recall extension <name>`; the timer runs the rest, so they get no skill.
   Kiro rejects a skill whose frontmatter isn't strict YAML, so a skill the power ships quotes any value that holds `: `.
 
@@ -54,8 +54,8 @@ Each package's Go doc comment says what it holds; this map covers what code can'
 ## Releasing
 
 A release is a tag `vX.Y.Z` on main; the release workflow runs GoReleaser and updates the Homebrew cask.
-The workflow refuses a tag that doesn't match `version` in `.claude-plugin/plugin.json` and `plugin.json`, so bump both in the same change and tag the commit that carries it.
-Order: bump both plugin manifests, push main, wait for test and gitleaks to pass, then tag that commit and push the tag.
+The workflow refuses a tag that doesn't match `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `plugin.json`, so bump all three in the same change and tag the commit that carries it.
+Order: bump the three plugin manifests, push main, wait for test and gitleaks to pass, then tag that commit and push the tag.
 
 ## Checks
 

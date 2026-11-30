@@ -83,9 +83,9 @@ const learnUsage = `Usage:
         list them; propose and apply do the same check first
 
 Observing, proposing, and applying call a model through the harness CLI
-(learn.runner, claude or kiro); --dry-run builds and prints what would be
-sent instead. Nothing is written to a live file: apply edits worktrees, and
-every change waits for your review.
+(learn.runner: claude, codex, or kiro); --dry-run builds and prints what
+would be sent instead. Nothing is written to a live file: apply edits
+worktrees, and every change waits for your review.
 `
 
 // mapWindowDays is the default map window: `recall observe --since`

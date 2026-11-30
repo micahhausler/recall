@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -74,6 +76,8 @@ func TestRepoNoteHarnesses(t *testing.T) {
 	}{
 		{map[string]HarnessSettings{HarnessClaude: on, HarnessKiro: on}, []string{HarnessClaude}},
 		{map[string]HarnessSettings{HarnessKiro: on}, nil},
+		{map[string]HarnessSettings{HarnessCodex: on, HarnessKiro: on}, []string{HarnessCodex}},
+		{map[string]HarnessSettings{HarnessCodex: on, HarnessClaude: on}, []string{HarnessClaude, HarnessCodex}},
 		{nil, nil},
 	} {
 		if got := RepoNoteHarnesses(tc.enabled); !slices.Equal(got, tc.want) {
@@ -199,5 +203,84 @@ func TestIsHarnessHome(t *testing.T) {
 		if got := IsHarnessHome(dir, home); got != want {
 			t.Errorf("IsHarnessHome(%q) = %v, want %v", dir, got, want)
 		}
+	}
+}
+
+// Codex's defaults: auto models, efforts without ultra, and AGENTS.md.
+func TestCodexDefaults(t *testing.T) {
+	const home = "/home/you"
+	if got := Efforts(HarnessCodex); !slices.Equal(got, []string{"low", "medium", "high", "xhigh", "max"}) {
+		t.Errorf("efforts = %v", got)
+	}
+	m, r, a := DefaultModels(HarnessCodex)
+	if m != "auto" || r != "auto" || a != "auto" {
+		t.Errorf("models = %q, %q, %q", m, r, a)
+	}
+	for what, got := range map[string]string{
+		"cli": DefaultCLI(HarnessCodex), "source": DefaultSource(HarnessCodex, home), "target": DefaultTarget(HarnessCodex, home),
+		"skills": DefaultSkills(HarnessCodex, home), "trailer": DefaultTrailer(HarnessCodex),
+	} {
+		want := map[string]string{"cli": "codex", "source": home + "/.codex/sessions", "target": home + "/.codex/AGENTS.md",
+			"skills": home + "/.codex/skills", "trailer": "Co-Authored-By: Codex"}[what]
+		if got != want {
+			t.Errorf("%s = %q, want %q", what, got, want)
+		}
+	}
+	if CLIPromptTokens(HarnessCodex) != 13000 {
+		t.Errorf("prompt tokens = %d", CLIPromptTokens(HarnessCodex))
+	}
+}
+
+// A machine with only Codex sessions: init enables codex and pins it as
+// the runner, and claude stays disabled.
+func TestCodexOnlyMachine(t *testing.T) {
+	const home = "/home/you"
+	old := sourceExists
+	sourceExists = func(p string) bool { return p == DefaultSource(HarnessCodex, home) }
+	t.Cleanup(func() { sourceExists = old })
+	a := DefaultAnswers()
+	a.Detected, a.Home = []string{HarnessCodex}, home
+	c := loadText(t, "")
+	plan, _ := Fresh(c, a, "")
+	if got := planKeys(plan); !strings.HasPrefix(got, `harness.codex.enabled=true learn.runner="codex" `) {
+		t.Errorf("plan = %s", got)
+	}
+	s, err := c.With(plan).Settings(home, "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, claude := s.Harnesses[HarnessClaude]
+	l := s.Learn
+	if claude || PrimaryHarness(s.Harnesses) != HarnessCodex || l.Runner != HarnessCodex ||
+		!slices.Equal(l.Targets, []string{home + "/.codex/AGENTS.md"}) || l.Skills != home+"/.codex/skills" ||
+		l.EvidenceTrailer != "Co-Authored-By: Codex" || l.ObserveModel != "auto" {
+		t.Errorf("claude enabled %v, learn %+v", claude, l)
+	}
+}
+
+// When Codex's override file exists, Codex loads only it, so it is the
+// target.
+func TestCodexOverrideTarget(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".codex")
+	if got := DefaultTarget(HarnessCodex, home); got != filepath.Join(dir, "AGENTS.md") {
+		t.Errorf("no override: %s", got)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	override := filepath.Join(dir, "AGENTS.override.md")
+	if err := os.WriteFile(override, []byte("# Rules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := DefaultTarget(HarnessCodex, home); got != override {
+		t.Errorf("override: %s", got)
+	}
+	s, err := loadText(t, "[harness.codex]\n").Settings(home, "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(s.Learn.Targets, override) || slices.Contains(s.Learn.Targets, filepath.Join(dir, "AGENTS.md")) {
+		t.Errorf("targets = %v", s.Learn.Targets)
 	}
 }

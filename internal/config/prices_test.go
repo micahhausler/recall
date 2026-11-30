@@ -54,6 +54,7 @@ func TestCheckPriceUpdate(t *testing.T) {
         "haiku"`, `"checked": "2026-12-01",
       "models": {
         "haiku"`)
+		text = strings.ReplaceAll(text, `"checked": "2026-11-30"`, `"checked": "2026-12-01"`)
 		for i := 0; i < len(pairs); i += 2 {
 			if !strings.Contains(text, pairs[i]) {
 				t.Fatalf("no %q to replace", pairs[i])

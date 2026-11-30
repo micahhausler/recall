@@ -211,7 +211,8 @@ Reads context files and the files they pull in through @imports and
 Markdown links, and reports paths, commands, and skill names they mention
 that don't exist on this machine. The default is every enabled harness's
 context files: ~/.claude/CLAUDE.md for claude, every Markdown file under
-~/.kiro/steering (AGENTS.md among them) for kiro. Exits 1 on findings.
+~/.kiro/steering (AGENTS.md among them) for kiro, and ~/.codex/AGENTS.md, or
+AGENTS.override.md in its place, for codex. Exits 1 on findings.
 
 --memory lints each harness's own memory notes instead, by the same rules,
 and also reports a note its index doesn't list, an index line that points
@@ -253,10 +254,10 @@ a date, or a window like 90d or 24h.
 Usage:
   recall hook session-start    print the repo note for the repo a session starts in
 
-The recall plugin installs this as Claude Code's SessionStart hook. It reads
-only local files: with learn.repo_notes set, it adds the owner's repo note for
-the repo the session starts in to the session's context, and prints nothing
-otherwise.
+The recall plugin installs this as Claude Code's and Codex's SessionStart
+hook. It reads only local files: with learn.repo_notes set, it adds the
+owner's repo note for the repo the session starts in to the session's
+context, and prints nothing otherwise.
 
 session-end, which an older plugin's SessionEnd hook runs, and work, which
 session-end used to start in the background, do nothing; the recall sync timer
@@ -332,9 +333,9 @@ Usage:
         list them; propose and apply do the same check first
 
 Observing, proposing, and applying call a model through the harness CLI
-(learn.runner, claude or kiro); --dry-run builds and prints what would be
-sent instead. Nothing is written to a live file: apply edits worktrees, and
-every change waits for your review.
+(learn.runner: claude, codex, or kiro); --dry-run builds and prints what
+would be sent instead. Nothing is written to a live file: apply edits
+worktrees, and every change waits for your review.
 ```
 
 ### recall archive-chats

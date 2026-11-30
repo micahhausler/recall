@@ -118,7 +118,7 @@ func nameByte(b byte) bool {
 }
 
 // shellTools are the tools that run a shell command line, by harness.
-var shellTools = map[string]bool{"Bash": true}
+var shellTools = map[string]bool{"Bash": true, "exec_command": true}
 
 // shellTool reports whether tool runs a shell command line.
 func shellTool(tool string) bool { return shellTools[tool] }

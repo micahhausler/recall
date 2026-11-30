@@ -6,7 +6,8 @@ Reads context files and the files they pull in through @imports and
 Markdown links, and reports paths, commands, and skill names they mention
 that don't exist on this machine. The default is every enabled harness's
 context files: ~/.claude/CLAUDE.md for claude, every Markdown file under
-~/.kiro/steering (AGENTS.md among them) for kiro. Exits 1 on findings.
+~/.kiro/steering (AGENTS.md among them) for kiro, and ~/.codex/AGENTS.md, or
+AGENTS.override.md in its place, for codex. Exits 1 on findings.
 
 --memory lints each harness's own memory notes instead, by the same rules,
 and also reports a note its index doesn't list, an index line that points

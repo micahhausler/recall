@@ -16,10 +16,10 @@ import (
 const hookUsage = `Usage:
   recall hook session-start    print the repo note for the repo a session starts in
 
-The recall plugin installs this as Claude Code's SessionStart hook. It reads
-only local files: with learn.repo_notes set, it adds the owner's repo note for
-the repo the session starts in to the session's context, and prints nothing
-otherwise.
+The recall plugin installs this as Claude Code's and Codex's SessionStart
+hook. It reads only local files: with learn.repo_notes set, it adds the
+owner's repo note for the repo the session starts in to the session's
+context, and prints nothing otherwise.
 
 session-end, which an older plugin's SessionEnd hook runs, and work, which
 session-end used to start in the background, do nothing; the recall sync timer

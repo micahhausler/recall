@@ -25,12 +25,13 @@ candidates + rules + ledger -> reduce (weekly) -> proposed edits + ledger update
 proposed edits -> apply (worktree per repo) -> a pull request or branch per repo -> owner review
 ```
 
-- **Model calls go through the harness's own CLI.** recall runs it headless with no tools, text in on stdin and text out on stdout, as `claude -p --disallowedTools '*'` or `kiro-cli chat --no-interactive --trust-tools=`. No API client lives in the binary, so existing auth, billing, and model selection work unchanged. The session Kiro saves for such a run is deleted.
+- **Model calls go through the harness's own CLI.** recall runs it headless with no tools, text in on stdin and text out on stdout, as `claude -p --disallowedTools '*'`, `kiro-cli chat --no-interactive --trust-tools=`, or `codex exec --json --ephemeral -s read-only`. No API client lives in the binary, so existing auth, billing, and model selection work unchanged. The session Kiro saves for such a run is deleted, and Codex saves none.
+  Codex has no flag that removes every tool, so its run keeps `apply_patch`, which the read-only sandbox refuses, and its collaboration tools ([harnesses.md](harnesses.md#codex-cli)).
 - **Each step's effort is pinned by config, or left to the harness.** `learn.*_effort` pins each step's effort, and replays run at observe's; unset leaves the harness default.
-  A level the runner's CLI doesn't take fails at config load; Kiro also takes `none`, and through claude a set level drops `CLAUDE_CODE_EFFORT_LEVEL`, which outranks `--effort`, from the run's environment.
+  A level the runner's CLI doesn't take fails at config load; Kiro also takes `none`, Codex takes `low` through `max` but not `ultra`, which delegates to subagents, and through claude a set level drops `CLAUDE_CODE_EFFORT_LEVEL`, which outranks `--effort`, from the run's environment.
   A model alias follows its family's newest release, and a full model ID pins one version; either way the records say which version answered.
 - **Only the apply step gets file tools.** It runs the same CLI with `Read Edit Write Glob Grep` and nothing else, confined to the apply step's worktrees.
-  Kiro can't confine write tools to directories, so through kiro the apply gets no tools either, and the binary writes the files the model returns (text mode, under [Apply](#apply-one-worktree-per-repo-and-no-live-file)).
+  Kiro and Codex can't confine write tools to directories, so through kiro or codex the apply gets no tools either, and the binary writes the files the model returns (text mode, under [Apply](#apply-one-worktree-per-repo-and-no-live-file)).
 - **Every change reaches the owner as a pull request or a branch.** `learn.review` picks which. `pr` pushes and opens a pull request with `gh`, and `branch` leaves the branch in place, which works with any git host or none. With `review.credentials.command` set, `pr` and the `github` evidence source act as the credential that command prints per repository, in place of the machine's own login ([pr-credentials.md](pr-credentials.md)). `review.assignees` lists the logins `pr` assigns each pull request to once it is open; a login the forge won't assign is a warning, and the pull request stays open.
 
 The loop borrows from muse (github.com/ellistarn/muse), which runs the same observe-then-fold shape over conversation history.
@@ -116,7 +117,7 @@ The reduce proposes and the apply edits, as two stages behind one command.
 - **The model that decides what to change never holds the pen.** The reduce runs with no tools, and the apply edits only staged git worktrees.
 - **Each repo gets a fresh worktree** on a `learn-<date>` branch.
 - **One model run with file tools makes the edits,** limited to the exact paths the binary named.
-- **A runner that can't confine file edits applies in text mode.** Kiro trusts a tool on any path, so it can't keep writes inside the worktrees, and it gets no tools at all.
+- **A runner that can't confine file edits applies in text mode.** Kiro trusts a tool on any path, and a writable Codex sandbox also hands the model a shell that reads the whole disk, so neither can keep writes inside the worktrees, and each gets no tools at all.
   The input carries the current contents of every file a proposal may change, plus each worktree's `AGENTS.md` or `CLAUDE.md`, and the model answers with each changed file whole between marker lines.
 - **In text mode `recall` itself makes the edits.** It writes a returned file only when its cleaned path is one the binary listed as editable for the run, inside that run's worktree, with no symlink at the file and no existing parent resolving outside the worktree.
   It refuses anything else, including a file returned twice, reports why, and doesn't apply a proposal whose outcome names a refused file.
@@ -221,7 +222,7 @@ A review comment or a failed check on an agent-authored change is a correction n
 With `learn.evidence = ["github"]`, recall reads them through the `gh` CLI on every observe pass, so on every `recall sync` and `recall observe`.
 The key is empty by default.
 
-- **Only the agent's pull requests count,** identified by the co-author trailer on their commits (`learn.evidence_trailer`). It defaults to the runner's: `Co-Authored-By: Claude`, or `Co-Authored-By: Kiro` with `learn.runner = "kiro"` or only Kiro enabled. Kiro writes no trailer of its own, so its owner adds a steering rule telling it to.
+- **Only the agent's pull requests count,** identified by the co-author trailer on their commits (`learn.evidence_trailer`). It defaults to the runner's: `Co-Authored-By: Claude`, `Co-Authored-By: Kiro`, or `Co-Authored-By: Codex`, which matches Codex's own `Co-authored-by: Codex` line, since the match ignores case. Kiro writes no trailer of its own, so its owner adds a steering rule telling it to.
 - **Other people's text is tool-derived.** It is always redacted and never counts as owner-typed, except a comment the owner wrote.
 
 ## Report: what recall noticed
@@ -295,6 +296,7 @@ The plugin carries one harness hook, on session start, which prints the notes fo
 The estimate counts the characters of each call's model input, prompt included, at four characters per token.
 Every call also carries what the runner's CLI loads on its own: the size of its global context file, such as `~/.claude/CLAUDE.md`, measured on this machine, plus about 3,000 tokens for the CLI's system prompt, an approximate figure.
 The estimate adds a fixed output allowance per call and prices it all at the observe model's rate in `internal/config/prices.json`; a Kiro call costs a fixed number of credits.
+A Codex call is priced per token at the USD usage-based rate of Codex's default model, and a ChatGPT plan draws its allowance or credits instead; reasoning tokens bill as output, so at `high` effort and above the estimate runs low.
 The estimate names the date the observe model's provider was checked, such as "prices as of 2026-11-27", and never compares it with the clock.
 An observe model the table doesn't price prints "no price for model <name> in prices.json" in place of a cost.
 The estimate reads no recorded usage, because that would mean a store read per stored observation.
@@ -309,8 +311,8 @@ Hosts that must stay separate use separate stores.
 ## Other harnesses
 
 An adapter emits the schema in `docs/events.md`, and the map and reduce never see raw transcripts.
-Claude Code reads `CLAUDE.md` and skills, and Kiro reads steering files under `~/.kiro/steering/`.
-Rules in both ride the same ledger, and the targets stay per harness so each file keeps its native conventions.
+Claude Code reads `CLAUDE.md` and skills, Kiro reads steering files under `~/.kiro/steering/`, and Codex reads `~/.codex/AGENTS.md` and skills.
+Rules in all of them ride the same ledger, and the targets stay per harness so each file keeps its native conventions.
 
 ## Tune the loop once it runs
 
