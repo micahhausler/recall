@@ -98,6 +98,7 @@ Redaction matches token shapes, so a secret in any other shape gets through, and
 
 `recall init` turns on paid model calls on a timer, so its summary prices them before you confirm.
 It shows the observe calls for the window you pick now, and a weekly figure at your last 30 days' pace, from the observe model's published price.
+Codex doesn't report a price, whether it bills through a ChatGPT plan or an API key, so its figures are input tokens only.
 The proposing machine adds one propose and one apply model call a week.
 On an S3 store, the summary also prices the storage.
 

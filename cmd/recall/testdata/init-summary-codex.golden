@@ -22,7 +22,7 @@ Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, crede
 
 Cost:
   - now: nothing from the last 30 days needs observing
-  - per week: one observe call per session you type into; no session in the last 30 days to price from
+  - per week: one observe call per session you type into; no session in the last 30 days to estimate from
   - per week, on this machine: one propose and one apply model call
 
 Context files:

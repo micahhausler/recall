@@ -3,6 +3,8 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,6 +161,113 @@ func TestDirectCalls(t *testing.T) {
 		{kind: events.ToolResult, tool: "view_image", input: image, ok: "true", text: "attached image", cwd: app},
 		{kind: events.AssistantText, text: "TestMain fails; the screenshot shows the clipped button.", model: m, cwd: app},
 	})
+}
+
+// A direct call with no record of its own, such as one declined before it
+// ran, still counts in a rollout whose records cover its tool, and doesn't
+// take the record of a retry of the same command. A record whose command
+// line differs from its call's still stands for it, and one that lands
+// after a still-running call's output stands for that call.
+func TestDirectCallWithoutRecord(t *testing.T) {
+	const m = "gpt-example-1"
+	call := func(in string) ev {
+		return ev{kind: events.ToolCall, tool: "exec_command", input: in, model: m, cwd: app}
+	}
+	result := func(in, text string) ev {
+		return ev{kind: events.ToolResult, tool: "exec_command", input: in, ok: "true", text: text, cwd: app}
+	}
+	check(t, "declined", read(t, "declined.jsonl"), []ev{
+		{kind: events.UserPrompt, text: "Clean the build, run the tests, and start the dev server.", cwd: app},
+		call("rm -rf build"),
+		result("rm -rf build", "rejected by user"),
+		call("rm -rf build"),
+		result("rm -rf build", ""),
+		call("go test ./..."),
+		result("go test ./...", "ok\n"),
+		call("ls"),
+		result("ls", "main.go\n"),
+		call("git status"),
+		result("git status", "clean\n"),
+		call("git log -1"),
+		result("git log -1", "abc123 Fix\n"),
+		{kind: events.ToolCall, tool: "view_image", input: app + "/shot.png", model: m, cwd: app},
+		{kind: events.ToolResult, tool: "view_image", input: app + "/shot.png", ok: "true", cwd: app},
+		{kind: events.AssistantText, text: "I cleaned the build once you approved it, the tests pass, and the dev server is up.", model: m, cwd: app},
+		call("npm run dev"),
+		result("npm run dev", "listening\n"),
+	})
+}
+
+// rollout parses JSONL lines as ReadSession does.
+func rollout(t *testing.T, jsonl ...string) ([]line, []payload) {
+	t.Helper()
+	var lines []line
+	var pays []payload
+	for _, s := range jsonl {
+		var l line
+		var p payload
+		if err := json.Unmarshal([]byte(s), &l); err != nil {
+			t.Fatal(err)
+		}
+		_ = json.Unmarshal(l.Payload, &p)
+		lines, pays = append(lines, l), append(pays, p)
+	}
+	return lines, pays
+}
+
+// Each direct call takes at most one record, and a record at most one
+// call: of the same command between the call and its first output, else of
+// any command there, else, for a call still running, of the same command
+// after.
+func TestRecordedCalls(t *testing.T) {
+	fn := func(id, tool, args string) string {
+		a, _ := json.Marshal(args)
+		return fmt.Sprintf(`{"type":"response_item","payload":{"type":"function_call","name":%q,"arguments":%s,"call_id":%q}}`, tool, a, id)
+	}
+	sh := func(id, cmd string) string { return fn(id, "exec_command", fmt.Sprintf(`{"cmd":%q}`, cmd)) }
+	script := func(id string) string {
+		return fmt.Sprintf(`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"","call_id":%q}}`, id)
+	}
+	out := func(id, text string) string {
+		return fmt.Sprintf(`{"type":"response_item","payload":{"type":"function_call_output","call_id":%q,"output":%q}}`, id, text)
+	}
+	rec := func(cmd string) string {
+		return fmt.Sprintf(`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/zsh","-lc",%q],"status":"completed","exit_code":0}}}`, cmd)
+	}
+	const img = `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"ImageView","path":"a.png"}}}`
+	const view = `{"path":"a.png"}`
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  []string
+	}{
+		{"own record", []string{sh("c1", "ls"), rec("ls"), out("c1", "")}, []string{"c1"}},
+		{"retry", []string{sh("c1", "ls"), out("c1", "rejected by user"), sh("c2", "ls"), rec("ls"), out("c2", "")}, []string{"c2"}},
+		{"script after a decline", []string{sh("c1", "ls"), out("c1", "rejected by user"), script("c2"), rec("ls"), out("c2", "")}, nil},
+		{"mismatch after a decline", []string{sh("c1", "ls "), out("c1", "rejected by user"), script("c2"), rec("ls"), out("c2", "")}, nil},
+		{"two calls, one record", []string{sh("c1", "ls"), sh("c2", "ls"), rec("ls"), out("c1", ""), out("c2", "")}, []string{"c1"}},
+		{"other tool before its output", []string{fn("c1", "view_image", view), out("c1", ""), fn("c2", "view_image", view), img, out("c2", "")}, []string{"c2"}},
+		{"shell", []string{fn("c1", "shell", `{"command":["bash","-lc","ls"]}`), rec("ls"), out("c1", "")}, []string{"c1"}},
+		{"shell_command", []string{fn("c1", "shell_command", `{"command":"ls"}`), rec("ls"), out("c1", "")}, []string{"c1"}},
+		{"first output", []string{sh("c1", "ls"), out("c1", "rejected by user"), script("c2"), rec("ls"), out("c2", ""), out("c1", "")}, nil},
+		{"mismatch", []string{sh("c1", "ls "), rec("ls"), out("c1", "")}, []string{"c1"}},
+		{"unparsable", []string{fn("c1", "exec_command", "ls"), rec("ls"), out("c1", "")}, []string{"c1"}},
+		{"same command first", []string{sh("c1", "ls "), sh("c2", "pwd"), rec("pwd"), out("c2", ""), rec("ls"), out("c1", "")}, []string{"c1", "c2"}},
+		{"no output", []string{sh("c1", "ls"), rec("ls")}, []string{"c1"}},
+		{"running", []string{sh("c1", "npm run dev"), out("c1", "Process running with session ID 3\nOutput:\n"), rec("npm run dev")}, []string{"c1"}},
+		{"running, other command after", []string{sh("c1", "npm run dev"), out("c1", "Process running with session ID 3\nOutput:\n"), rec("ls")}, nil},
+		{"decline while one runs", []string{sh("c1", "npm run dev"), out("c1", "Process running with session ID 3\nOutput:\n"), sh("c2", "rm -rf build"), rec("npm run dev"), out("c2", "rejected by user")}, []string{"c1"}},
+		{"mismatch while one runs", []string{sh("c1", "npm run dev"), out("c1", "Process running with session ID 3\nOutput:\n"), sh("c2", "ls "), rec("npm run dev"), rec("ls"), out("c2", "")}, []string{"c1", "c2"}},
+		{"parallel decline", []string{sh("c1", "rm -rf build"), sh("c2", "ls "), rec("ls"), out("c1", "rejected by user"), out("c2", "")}, []string{"c2"}},
+		{"decline during a script", []string{script("s"), sh("c1", "rm -rf build"), rec("ls"), out("c1", "rejected by user"), out("s", "")}, nil},
+		{"spaces inside", []string{sh("c1", "go  test\t./..."), rec("go test ./..."), out("c1", "")}, []string{"c1"}},
+		{"exited, same command after", []string{sh("c1", "npm run dev"), out("c1", "Process exited with code 0\nOutput:\n"), rec("npm run dev")}, nil},
+	} {
+		got := slices.Sorted(maps.Keys(recordedCalls(rollout(t, tc.lines...))))
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: recorded = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 // How a command ended comes from the JSON or the header of a string or
@@ -443,11 +552,17 @@ func TestParseSkills(t *testing.T) {
 	if !slices.Equal(got.Commands, []string{"demo", "recall:keep", "imagegen"}) {
 		t.Errorf("commands = %v", got.Commands)
 	}
-	if _, err := parseSkills(strings.NewReader(`{"id":2,"error":{"code":-32600,"message":"experimental api"}}`)); err == nil || err.Error() != "experimental api" {
+	if _, err := parseSkills(strings.NewReader(`{"id":2,"error":{"code":-32600,"message":"experimental api"}}`)); err == nil || err.Error() != "skills/list: experimental api" {
 		t.Errorf("error answer: %v", err)
 	}
-	if _, err := parseSkills(strings.NewReader(`{"id":1,"result":{}}` + "\n")); err == nil {
-		t.Error("a stream that ends early read as no skills")
+	if _, err := parseSkills(strings.NewReader(`{"id":1,"error":{"code":-32600,"message":"unsupported client"}}`)); err == nil || err.Error() != "initialize: unsupported client" {
+		t.Errorf("initialize error answer: %v", err)
+	}
+	if _, err := parseSkills(strings.NewReader(`{"id":1,"result":{}}` + "\n")); err == nil || err.Error() != "no skills/list answer" {
+		t.Errorf("a stream that ends after initialize: %v", err)
+	}
+	if _, err := parseSkills(strings.NewReader("")); err == nil || err.Error() != "no initialize answer" {
+		t.Errorf("an empty stream: %v", err)
 	}
 }
 
@@ -469,6 +584,45 @@ func TestInventoryMissingCLI(t *testing.T) {
 	}
 }
 
+// fakeCLI points cli at a script that stands in for codex.
+func fakeCLI(t *testing.T, script string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := cli
+	cli = p
+	t.Cleanup(func() { cli = old })
+}
+
+// An app server that stops answering times out, and names the request it
+// was waiting on.
+func TestInventoryTimeout(t *testing.T) {
+	old := inventoryWait
+	inventoryWait = 200 * time.Millisecond
+	t.Cleanup(func() { inventoryWait = old })
+	for script, want := range map[string]string{
+		"exec sleep 30": "initialize",
+		`echo '{"id":1,"result":{}}'; exec sleep 30`: "skills/list",
+	} {
+		fakeCLI(t, script)
+		_, err := (&adapter{}).Inventory(context.Background(), t.TempDir())
+		if err == nil || !strings.HasSuffix(err.Error(), "app-server: timed out after 200ms waiting for "+want) {
+			t.Errorf("%s: err = %v", script, err)
+		}
+	}
+}
+
+// An error answer names the request it answers.
+func TestInventoryInitializeError(t *testing.T) {
+	fakeCLI(t, `echo '{"id":1,"error":{"code":-32600,"message":"unsupported client"}}'; exec sleep 30`)
+	_, err := (&adapter{}).Inventory(context.Background(), t.TempDir())
+	if err == nil || !strings.HasSuffix(err.Error(), "app-server: initialize: unsupported client") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // A plugin's skill reads as <plugin>:<skill>, the name the inventory
 // reports, so the two count as one skill. Only a plain read of SKILL.md
 // counts.
@@ -482,6 +636,33 @@ func TestSkillRead(t *testing.T) {
 		{"cat skills/x/SKILL.md && make deploy", "x", "skills/x"},
 		{"cat $HOME/.codex/skills/demo/SKILL.md", "demo", "$HOME/.codex/skills/demo"},
 		{"/bin/cat '/home/you/.codex/skills/demo/SKILL.md'", "demo", "/home/you/.codex/skills/demo"},
+		{"sudo cat /home/you/.codex/skills/demo/SKILL.md", "demo", "/home/you/.codex/skills/demo"},
+		{"sudo -u you cat skills/x/SKILL.md", "x", "skills/x"},
+		{"(cat skills/x/SKILL.md)", "x", "skills/x"},
+		{"cd app && (cat skills/x/SKILL.md; ls)", "x", "skills/x"},
+		{"cat skills/x/SKILL.md 2> err.log", "x", "skills/x"},
+		{"cat skills/x/SKILL.md 2>&1 | head -20", "x", "skills/x"},
+		{"cat skills/x/SKILL.md >/dev/null", "x", "skills/x"},
+		{"LC_ALL=C cat skills/x/SKILL.md", "x", "skills/x"},
+		{"if test -f skills/x/SKILL.md; then cat skills/x/SKILL.md; fi", "x", "skills/x"},
+		{"echo 'a; b' && cat skills/x/SKILL.md", "x", "skills/x"},
+		{`cat "skills/my skill/SKILL.md"`, "my skill", "skills/my skill"},
+		{"sed -En '1,80p' skills/x/SKILL.md", "x", "skills/x"},
+		{"cat skills/x/SKILL.md # then cat skills/y/SKILL.md", "x", "skills/x"},
+		{"echo a#b; cat skills/x/SKILL.md", "x", "skills/x"},
+		{"cat skills/x/SKILL.md >&2", "x", "skills/x"},
+		{"cat skills/x/SKILL.md >&-", "x", "skills/x"},
+		{"cat \\\n  skills/x/SKILL.md", "x", "skills/x"},
+		{"STAMP=`date +%s` cat skills/x/SKILL.md", "x", "skills/x"},
+		{"if cat skills/x/SKILL.md; then :; fi", "x", "skills/x"},
+		{"if false; then :; elif cat skills/x/SKILL.md; then :; fi", "x", "skills/x"},
+		{"while cat skills/x/SKILL.md; do break; done", "x", "skills/x"},
+		{"until cat skills/x/SKILL.md; do :; done", "x", "skills/x"},
+		{"time cat skills/x/SKILL.md", "x", "skills/x"},
+		{"command cat skills/x/SKILL.md", "x", "skills/x"},
+		{"exec cat skills/x/SKILL.md", "x", "skills/x"},
+		{"cat <<< hi; cat skills/x/SKILL.md", "x", "skills/x"},
+		{"cat skills/x/SKILL.md <<< hi", "x", "skills/x"},
 	} {
 		name, dir, ok := skillRead(tc.command)
 		if !ok || name != tc.name || dir != tc.dir {
@@ -499,6 +680,24 @@ func TestSkillRead(t *testing.T) {
 		"sed -i 's/a/b/' skills/x/SKILL.md",
 		"rg name skills/x/SKILL.md",
 		"echo hi >> skills/x/SKILL.md",
+		`git commit -m "fix; cat /home/you/.codex/skills/demo/SKILL.md"`,
+		"git commit -m 'docs && cat skills/x/SKILL.md'",
+		`echo "cat skills/x/SKILL.md | head"`,
+		"sed -Ei 's/a/b/' skills/x/SKILL.md",
+		"sed -n -i.bak 's/a/b/p' skills/x/SKILL.md",
+		"sed --in-place=.bak 's/a/b/' skills/x/SKILL.md",
+		"sed 's/a/b/' -i skills/x/SKILL.md",
+		"cat <<'EOF'\ncat skills/x/SKILL.md\nEOF",
+		"cat skills/x/SKILL.md 1> copy.md",
+		"cat skills/x/SKILL.md &> copy.md",
+		"cat skills/x/SKILL.md >& copy.md",
+		"cat skills/x/SKILL.md 2>&1 >copy.md",
+		"# cat skills/x/SKILL.md",
+		"sudo tee skills/x/SKILL.md",
+		"echo hi # ; cat skills/x/SKILL.md",
+		"echo hi\\; cat skills/x/SKILL.md",
+		"sed -I '' 's/a/b/' skills/x/SKILL.md",
+		"sed -nI.bak 's/a/b/p' skills/x/SKILL.md",
 	} {
 		if name, _, ok := skillRead(command); ok {
 			t.Errorf("skillRead(%q) = %q", command, name)

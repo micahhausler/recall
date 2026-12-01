@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,10 +21,16 @@ import (
 var cli = config.DefaultCLI(config.HarnessCodex)
 
 // inventoryWait bounds one inventory.
-const inventoryWait = 30 * time.Second
+var inventoryWait = 30 * time.Second
 
-// skillsListID is the request id of skills/list.
-const skillsListID = 2
+// Request ids.
+const (
+	initializeID = 1
+	skillsListID = 2
+)
+
+// methods names each request id, for an error answer.
+var methods = map[int]string{initializeID: "initialize", skillsListID: "skills/list"}
 
 // Inventory asks Codex's app server, started in dir, for the skills a
 // session there gets, then stops it. It makes no model call and writes no
@@ -53,9 +60,14 @@ func (c *adapter) Inventory(ctx context.Context, dir string) (harness.Inventory,
 		}
 	}
 	inv, perr := parseSkills(stdout)
+	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	cancel()
 	_ = stdin.Close()
 	_ = cmd.Wait() // killed on purpose once the skills are read
+	var na noAnswer
+	if timedOut && errors.As(perr, &na) {
+		return harness.Inventory{}, fmt.Errorf("%s app-server: timed out after %s waiting for %s", cli, inventoryWait, na.method)
+	}
 	if perr != nil {
 		return harness.Inventory{}, fmt.Errorf("%s app-server: %w", cli, perr)
 	}
@@ -65,12 +77,12 @@ func (c *adapter) Inventory(ctx context.Context, dir string) (harness.Inventory,
 // requests are the JSON-RPC lines that ask for the skills in dir.
 func requests(dir string) [][]byte {
 	msgs := []any{
-		map[string]any{"id": 1, "method": "initialize", "params": map[string]any{
+		map[string]any{"id": initializeID, "method": methods[initializeID], "params": map[string]any{
 			"clientInfo":   map[string]string{"name": "recall", "version": "1"},
 			"capabilities": map[string]bool{"experimentalApi": true},
 		}},
 		map[string]any{"method": "initialized"},
-		map[string]any{"id": skillsListID, "method": "skills/list", "params": map[string]any{"cwds": []string{dir}}},
+		map[string]any{"id": skillsListID, "method": methods[skillsListID], "params": map[string]any{"cwds": []string{dir}}},
 	}
 	out := make([][]byte, len(msgs))
 	for i, m := range msgs {
@@ -83,6 +95,7 @@ func requests(dir string) [][]byte {
 // every enabled skill is a command, and each outside the system scope a
 // skill.
 func parseSkills(r io.Reader) (harness.Inventory, error) {
+	waiting := initializeID
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 1024*1024), 16*1024*1024)
 	for sc.Scan() {
@@ -105,7 +118,10 @@ func parseSkills(r io.Reader) (harness.Inventory, error) {
 			continue
 		}
 		if msg.Error != nil {
-			return harness.Inventory{}, errors.New(msg.Error.Message)
+			return harness.Inventory{}, fmt.Errorf("%s: %s", cmp.Or(methods[*msg.ID], fmt.Sprintf("request %d", *msg.ID)), msg.Error.Message)
+		}
+		if *msg.ID == initializeID {
+			waiting = skillsListID
 		}
 		if *msg.ID != skillsListID {
 			continue
@@ -127,5 +143,10 @@ func parseSkills(r io.Reader) (harness.Inventory, error) {
 	if err := sc.Err(); err != nil {
 		return harness.Inventory{}, err
 	}
-	return harness.Inventory{}, errors.New("no skills/list answer")
+	return harness.Inventory{}, noAnswer{methods[waiting]}
 }
+
+// noAnswer is a stream that ended before the answer to method.
+type noAnswer struct{ method string }
+
+func (e noAnswer) Error() string { return "no " + e.method + " answer" }

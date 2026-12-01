@@ -55,10 +55,9 @@ func TestRefreshWritesAValidAnswer(t *testing.T) {
 	}
 }
 
-// refreshed is the table as checked today: each sourced provider's date moves.
+// refreshed is the table as checked today: the sourced provider's date moves.
 func refreshed(table string) string {
-	table = strings.Replace(table, `"checked": "2026-11-27"`, `"checked": "2026-12-01"`, 1)
-	return strings.Replace(table, `"checked": "2026-11-30"`, `"checked": "2026-12-01"`, 1)
+	return strings.Replace(table, `"checked": "2026-11-27"`, `"checked": "2026-12-01"`, 1)
 }
 
 func TestRefreshRejectsABadAnswer(t *testing.T) {

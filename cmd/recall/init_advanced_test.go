@@ -114,14 +114,14 @@ func TestInitAdvancedAnswers(t *testing.T) {
 		"every day" + enter + "0 9 * * *" + enter + noNow + enter // timer: a bad schedule is refused
 	out := h.runInit(t, keys, "--advanced")
 	for _, want := range []string{`"none" is refused: the claude runner takes low, medium, high, xhigh, max`,
-		"observe with model sonnet-9; no price for model sonnet-9 in prices.json", "turn redaction off",
+		"observe with model sonnet-9; price unknown for model sonnet-9", "turn redaction off",
 		"Redaction: off (archive-chats.redact = false)",
 		`"every day" is refused: schedule wants 5 fields, got 2`, "run `recall sync` on the cron schedule `0 9 * * *`"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "no price for model haiku") {
+	if strings.Contains(out, "price unknown for model haiku") {
 		t.Errorf("haiku has a price:\n%s", out)
 	}
 	s := setKeys(t, h.home)

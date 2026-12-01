@@ -562,7 +562,11 @@ func (v *summaryView) cost() {
 	case !observes:
 		fmt.Fprintln(w, "  - per week: no observe calls")
 	case pace.err != nil || weekly == 0:
-		fmt.Fprintf(w, "  - per week: one observe call per session you type into; no session in the last %d days to price from\n", mapWindowDays)
+		basis := "price"
+		if config.Prices().NoPrice(s.Learn.Runner, s.Learn.ObserveModel) != "" {
+			basis = "estimate"
+		}
+		fmt.Fprintf(w, "  - per week: one observe call per session you type into; no session in the last %d days to %s from\n", mapWindowDays, basis)
 	default:
 		fmt.Fprintf(w, "  - per week: about %d session(s) at your last %d days' pace: %s\n", weekly, mapWindowDays,
 			mapEstimate(s, weekly, pace.ownedChars*weekly/pace.owned, sum.contextChars))

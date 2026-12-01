@@ -94,7 +94,7 @@ func (c *adapter) ReadSession(r io.Reader, session, host string) ([]events.Event
 	sc.Buffer(make([]byte, 0, 1024*1024), 32*1024*1024)
 	var lines []line
 	var pays []payload
-	covered := map[string]bool{}
+	codeMode := false
 	for sc.Scan() {
 		var l line
 		if json.Unmarshal(sc.Bytes(), &l) != nil {
@@ -102,22 +102,121 @@ func (c *adapter) ReadSession(r io.Reader, session, host string) ([]events.Event
 		}
 		var p payload
 		_ = json.Unmarshal(l.Payload, &p)
-		if l.Type == "event_msg" && p.Type == "item_completed" {
-			if tool := itemTool(p.Item); tool != "" {
-				covered[tool] = true
-			}
-		}
+		codeMode = codeMode || l.Type == "event_msg" && p.Type == "item_completed" && itemTool(p.Item) != ""
 		lines, pays = append(lines, l), append(pays, p)
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	m := &mapper{session: session, host: host, codeMode: len(covered) > 0, covered: covered,
+	m := &mapper{session: session, host: host, codeMode: codeMode, recorded: recordedCalls(lines, pays),
 		calls: map[string]call{}, skills: map[string]bool{}}
 	for i, l := range lines {
 		m.line(l, pays[i])
 	}
 	return m.out, nil
+}
+
+// recordedCalls are the direct calls an item_completed record stands for,
+// by call id. Records carry no call id, so calls take the first unclaimed
+// record of their tool in passes: of the same command between the call and
+// its output, then, for a shell call whose output says it is still running,
+// of the same command after, then, for a call whose command can't be read,
+// of any command between the call and its output.
+func recordedCalls(lines []line, pays []payload) map[string]bool {
+	type record struct {
+		at        int
+		tool, key string
+		claimed   bool
+	}
+	type direct struct {
+		id        string
+		at, until int
+		tool, key string
+		running   bool
+	}
+	var recs []*record
+	var calls []*direct
+	outputAt := map[string]int{}
+	for i, p := range pays {
+		switch {
+		case lines[i].Type == "event_msg" && p.Type == "item_completed":
+			if tool := itemTool(p.Item); tool != "" {
+				recs = append(recs, &record{at: i, tool: tool, key: spaced(itemKey(p.Item))})
+			}
+		case lines[i].Type != "response_item":
+		case p.Type == "function_call_output" || p.Type == "custom_tool_call_output":
+			if _, ok := outputAt[p.CallID]; !ok {
+				outputAt[p.CallID] = i
+			}
+		case (p.Type == "function_call" || p.Type == "custom_tool_call") && p.Name != codeTool:
+			c := &direct{id: p.CallID, at: i, tool: p.Name}
+			if shellTools[p.Name] {
+				c.tool = "exec_command"
+				k, _ := shellCommand(p.Name, p.Arguments)
+				c.key = spaced(k)
+			}
+			calls = append(calls, c)
+		}
+	}
+	for _, c := range calls {
+		c.until = len(pays)
+		if at, ok := outputAt[c.id]; ok && at > c.at {
+			c.until, c.running = at, stillRunning(pays[at].Output)
+		}
+	}
+	out := map[string]bool{}
+	claim := func(c *direct, match func(r *record) bool) {
+		if out[c.id] {
+			return
+		}
+		for _, r := range recs {
+			if !r.claimed && r.tool == c.tool && match(r) {
+				r.claimed, out[c.id] = true, true
+				return
+			}
+		}
+	}
+	for _, c := range calls {
+		claim(c, func(r *record) bool { return r.at > c.at && r.at < c.until && r.key == c.key })
+	}
+	for _, c := range calls {
+		if c.running {
+			claim(c, func(r *record) bool { return r.at > c.until && r.key == c.key })
+		}
+	}
+	for _, c := range calls {
+		if c.key == "" {
+			claim(c, func(r *record) bool { return r.at > c.at && r.at < c.until })
+		}
+	}
+	return out
+}
+
+// stillRunning reports whether a shell output's header says its process
+// is still running.
+func stillRunning(raw json.RawMessage) bool {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		s = joinItems(raw)
+	}
+	head, _, _ := strings.Cut(s, "\nOutput:")
+	for _, l := range strings.Split(head, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "Process running with session ID") {
+			return true
+		}
+	}
+	return false
+}
+
+// itemKey is what ties a record to its direct call: a command's line.
+// spaced collapses runs of whitespace, so command lines compare by words.
+func spaced(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func itemKey(it item) string {
+	if it.Type == "CommandExecution" {
+		return commandLine(it.Command)
+	}
+	return ""
 }
 
 // call is a response item's tool call, for its output to repeat.
@@ -126,7 +225,7 @@ type call struct{ tool, input string }
 type mapper struct {
 	session, host string
 	codeMode      bool
-	covered       map[string]bool // tools item_completed records
+	recorded      map[string]bool // direct calls item_completed records stand for
 	cwd, model    string
 	sidechain     bool
 	scripted      bool
@@ -203,14 +302,14 @@ func (m *mapper) responseItem(ts string, p payload) {
 		c := call{tool: p.Name, input: toolInput(raw)}
 		m.calls[p.CallID] = c
 		// In code mode exec's tools come from item_completed; a direct
-		// call counts unless those records cover its tool.
-		if m.codeMode && (p.Name == codeTool || m.covered[p.Name]) {
+		// call counts unless a record stands for it.
+		if m.codeMode && (p.Name == codeTool || m.recorded[p.CallID]) {
 			return
 		}
 		m.toolCall(ts, c, raw, p.Name != "apply_patch")
 	case "function_call_output", "custom_tool_call_output":
 		c := m.calls[p.CallID]
-		if m.codeMode && (c.tool == "" || m.covered[c.tool]) {
+		if m.codeMode && (c.tool == "" || m.recorded[p.CallID]) {
 			return
 		}
 		text, ok := outputText(p.Output, shellTools[c.tool])

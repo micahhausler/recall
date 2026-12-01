@@ -25,7 +25,9 @@ candidates + rules + ledger -> reduce (weekly) -> proposed edits + ledger update
 proposed edits -> apply (worktree per repo) -> a pull request or branch per repo -> owner review
 ```
 
-- **Model calls go through the harness's own CLI.** recall runs it headless with no tools, text in on stdin and text out on stdout, as `claude -p --disallowedTools '*'`, `kiro-cli chat --no-interactive --trust-tools=`, or `codex exec --json --ephemeral -s read-only`. No API client lives in the binary, so existing auth, billing, and model selection work unchanged. The session Kiro saves for such a run is deleted, and Codex saves none.
+- **Model calls go through the harness's own CLI.** recall runs it headless with no tools, text in on stdin and text out on stdout, as `claude -p --disallowedTools '*'`, `kiro-cli chat --no-interactive --trust-tools=`, or `codex exec --json --ephemeral -s read-only`.
+  No API client lives in the binary, so existing auth, billing, and model selection work unchanged.
+  The session Kiro saves for such a run is deleted, and Codex saves none.
   Codex has no flag that removes every tool, so its run keeps `apply_patch`, which the read-only sandbox refuses, and its collaboration tools ([harnesses.md](harnesses.md#codex-cli)).
 - **Each step's effort is pinned by config, or left to the harness.** `learn.*_effort` pins each step's effort, and replays run at observe's; unset leaves the harness default.
   A level the runner's CLI doesn't take fails at config load; Kiro also takes `none`, Codex takes `low` through `max` but not `ultra`, which delegates to subagents, and through claude a set level drops `CLAUDE_CODE_EFFORT_LEVEL`, which outranks `--effort`, from the run's environment.
@@ -222,7 +224,9 @@ A review comment or a failed check on an agent-authored change is a correction n
 With `learn.evidence = ["github"]`, recall reads them through the `gh` CLI on every observe pass, so on every `recall sync` and `recall observe`.
 The key is empty by default.
 
-- **Only the agent's pull requests count,** identified by the co-author trailer on their commits (`learn.evidence_trailer`). It defaults to the runner's: `Co-Authored-By: Claude`, `Co-Authored-By: Kiro`, or `Co-Authored-By: Codex`, which matches Codex's own `Co-authored-by: Codex` line, since the match ignores case. Kiro writes no trailer of its own, so its owner adds a steering rule telling it to.
+- **Only the agent's pull requests count,** identified by the co-author trailer on their commits (`learn.evidence_trailer`).
+  It defaults to the runner's: `Co-Authored-By: Claude`, `Co-Authored-By: Kiro`, or `Co-Authored-By: Codex`, which matches Codex's own `Co-authored-by: Codex` line, since the match ignores case.
+  Kiro writes no trailer of its own, so its owner adds a steering rule telling it to.
 - **Other people's text is tool-derived.** It is always redacted and never counts as owner-typed, except a comment the owner wrote.
 
 ## Report: what recall noticed
@@ -296,9 +300,11 @@ The plugin carries one harness hook, on session start, which prints the notes fo
 The estimate counts the characters of each call's model input, prompt included, at four characters per token.
 Every call also carries what the runner's CLI loads on its own: the size of its global context file, such as `~/.claude/CLAUDE.md`, measured on this machine, plus about 3,000 tokens for the CLI's system prompt, an approximate figure.
 The estimate adds a fixed output allowance per call and prices it all at the observe model's rate in `internal/config/prices.json`; a Kiro call costs a fixed number of credits.
-A Codex call is priced per token at the USD usage-based rate of Codex's default model, and a ChatGPT plan draws its allowance or credits instead; reasoning tokens bill as output, so at `high` effort and above the estimate runs low.
 The estimate names the date the observe model's provider was checked, such as "prices as of 2026-11-27", and never compares it with the clock.
-An observe model the table doesn't price prints "no price for model <name> in prices.json" in place of a cost.
+Codex responses don't include API pricing, either for ChatGPT subscriptions or with an API key.
+They also don't return the model name that could be looked up against a pricing page.
+A Codex estimate shows input tokens without a dollar amount, and says "codex doesn't report a price".
+An observe model the table doesn't price shows input tokens with "price unknown for model <name>".
 The estimate reads no recorded usage, because that would mean a store read per stored observation.
 
 ## Separation: each config keeps its own store and model

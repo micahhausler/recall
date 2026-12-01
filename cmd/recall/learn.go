@@ -1122,28 +1122,29 @@ func (p *mapPass) printTotals() {
 const mapCallSeconds = 10
 
 // mapEstimate says about what n map calls cost and how long they take at
-// learn.observe_workers at once, at the prices in internal/config/prices.json.
-// chars is the input the calls send in all; contextChars is the context
-// file the runner's CLI loads into each call, beside its own system prompt.
+// learn.observe_workers at once, at the prices in internal/config/prices.json,
+// or in input tokens alone where the table has no price. chars is the input the
+// calls send in all; contextChars is the context file the runner's CLI
+// loads into each call, beside its own system prompt.
 func mapEstimate(s *config.Settings, n, chars, contextChars int) string {
 	workers := max(s.Learn.ObserveWorkers, 1)
 	minutes := max((n+workers-1)/workers*mapCallSeconds/60, 1)
+	perCall := contextChars + config.CLIPromptTokens(s.Learn.Runner)*config.CharsPerToken
+	tokens := (chars + n*perCall) / config.CharsPerToken
 	price, ok := config.Prices().Lookup(s.Learn.Runner, s.Learn.ObserveModel)
 	if !ok {
-		return fmt.Sprintf("%d observe call(s), no price for model %s in prices.json; about %d minute(s) at %d at a time",
-			n, s.Learn.ObserveModel, minutes, workers)
+		return fmt.Sprintf("%d observe call(s), about %s input tokens on %s (%s) and %d minute(s) at %d at a time",
+			n, roundTokens(tokens), s.Learn.ObserveModel, config.Prices().NoPrice(s.Learn.Runner, s.Learn.ObserveModel), minutes, workers)
 	}
 	asOf := ""
 	if d := config.Prices().Checked(s.Learn.Runner, s.Learn.ObserveModel); d != "" {
 		asOf = ", prices as of " + d
 	}
-	perCall := contextChars + config.CLIPromptTokens(s.Learn.Runner)*config.CharsPerToken
 	cost, unit := price.Cost(n, chars+n*perCall)
 	if unit != "" {
 		return fmt.Sprintf("%d observe call(s), about %.1f %s (%.1f %s each on %s%s) and %d minute(s) at %d at a time",
 			n, cost, unit, price.CreditsPerCall, unit, s.Learn.ObserveModel, asOf, minutes, workers)
 	}
-	tokens := (chars + n*perCall) / config.CharsPerToken
 	return fmt.Sprintf("%d observe call(s), about $%.2f (about %s input tokens on %s at $%g in and $%g out per million%s) and %d minute(s) at %d at a time",
 		n, cost, roundTokens(tokens), s.Learn.ObserveModel, price.InputUSDPerMTok, price.OutputUSDPerMTok, asOf, minutes, workers)
 }
