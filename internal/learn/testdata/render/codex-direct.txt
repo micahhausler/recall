@@ -1,0 +1,8 @@
+[owner] Run the tests and look at the screenshot.
+
+[tool: exec_command]
+[tool exec_command FAILED on `go test ./...`: Exit code 1
+--- FAIL: TestMain]
+[tool: view_image]
+[assistant] TestMain fails; the screenshot shows the clipped button.
+

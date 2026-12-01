@@ -2,6 +2,16 @@
 
 [tool: shell]
 [tool: shell]
-[tool shell FAILED on `{"command": ["bash", "-lc", "go build ./..."], "workdir": "/home/you/src/app"}`: ./main.go:3:2: undefined: foo]
+[tool shell FAILED on `go build ./...`: Exit code 1
+./main.go:3:2: undefined: foo]
+[tool: exec_command]
+[tool exec_command FAILED on `cat NOTES.md`: Exit code 1
+cat: NOTES.md: No such file or directory]
+[tool: shell_command]
+[tool: shell_command]
+[tool shell_command FAILED on `go vet ./...`: Exit code 2
+vet: main.go:3:2: undefined: foo]
+[owner] <div> doesn't render in the preview.
+
 [assistant] The build fails in main.go.
 

@@ -49,11 +49,14 @@ type harnessDefaults struct {
 	source []string
 	// target is the context file it loads into every session.
 	target []string
-	// override, when it exists, is loaded in place of target, so it is
-	// the target.
+	// override, when OverrideLoaded, is loaded in place of target, so it
+	// is the target.
 	override []string
 	// skills is where it loads the owner's own skills from.
 	skills []string
+	// skillDirs are the directories of the owner's skills it loads, for
+	// the skill list when its CLI doesn't run; skills alone when empty.
+	skillDirs [][]string
 	// trailer is the commit trailer that marks its commits.
 	trailer string
 	// The models the loop asks its CLI for, by step.
@@ -95,10 +98,13 @@ var harnesses = []harnessDefaults{
 		cli:    "codex",
 		source: []string{".codex", "sessions"},
 		target: []string{".codex", "AGENTS.md"},
-		// Codex loads AGENTS.override.md alone when it exists.
+		// Codex loads AGENTS.override.md alone when it isn't blank.
 		override: []string{".codex", "AGENTS.override.md"},
 		skills:   []string{".codex", "skills"},
-		trailer:  "Co-Authored-By: Codex",
+		// Codex also loads ~/.agents/skills; its system skills in
+		// skills/.system aren't the owner's.
+		skillDirs: [][]string{{".codex", "skills"}, {".agents", "skills"}},
+		trailer:   "Co-Authored-By: Codex",
 		// Codex names its models differently; auto leaves the choice to it.
 		mapModel:    "auto",
 		reduceModel: "auto",
@@ -132,11 +138,16 @@ var harnesses = []harnessDefaults{
 // harnesses.
 func defaultHarness() string { return harnesses[0].name }
 
-// overrideExists reports whether a target's override file is on disk;
-// tests swap it.
-var overrideExists = func(path string) bool {
+// OverrideLoaded reports whether an override file is loaded in place of
+// its target: a regular file that isn't blank, since Codex loads the first
+// of the two with text in it.
+func OverrideLoaded(path string) bool {
 	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
+	if err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	return err == nil && strings.TrimSpace(string(data)) != ""
 }
 
 // sourceExists reports whether a transcripts directory is on disk; tests
@@ -256,6 +267,23 @@ func DefaultSkills(name, home string) string {
 	return under(home, h.skills)
 }
 
+// SkillDirs are the directories a known harness loads the owner's skills
+// from, which the skill list reads when its CLI doesn't run.
+func SkillDirs(name, home string) []string {
+	h, _ := defaultsFor(name)
+	if len(h.skillDirs) == 0 {
+		if dir := under(home, h.skills); dir != "" {
+			return []string{dir}
+		}
+		return nil
+	}
+	dirs := make([]string, len(h.skillDirs))
+	for i, rel := range h.skillDirs {
+		dirs[i] = under(home, rel)
+	}
+	return dirs
+}
+
 // DefaultTrailer is the commit trailer that marks a known harness's commits
 // as agent-authored.
 func DefaultTrailer(name string) string {
@@ -286,10 +314,10 @@ func IsHarnessHome(dir, home string) bool {
 // DefaultTarget is the context file a known harness loads in every session
 // and the owner edits: CLAUDE.md for Claude Code, the global AGENTS.md
 // steering file for Kiro, and ~/.codex/AGENTS.md for Codex, or the
-// AGENTS.override.md Codex loads in its place when that exists.
+// AGENTS.override.md Codex loads in its place when that isn't blank.
 func DefaultTarget(name, home string) string {
 	h, _ := defaultsFor(name)
-	if o := under(home, h.override); o != "" && overrideExists(o) {
+	if o := under(home, h.override); o != "" && OverrideLoaded(o) {
 		return o
 	}
 	return under(home, h.target)

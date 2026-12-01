@@ -111,13 +111,19 @@ The working directory comes from `session_meta` and each `turn_context`, which a
 
 The mapping:
 
-- A user message is a `user_prompt` when every content kind it carries is `user.text`; one with no content kinds, from an older Codex, is a prompt unless it opens with a `<...>` tag.
+- A user message's `user.text` content items are its `user_prompt`, without an attached image's `<image>` tags, and a message with none emits nothing.
+  In a message with no content kinds, from an older Codex, or whose kinds don't line up with its content items, every text item is the prompt except the ones Codex wrote: a wrapper such as `<environment_context>` or `<user_instructions>`, an `<image>` tag, and the `# AGENTS.md instructions` header.
   Developer messages emit nothing.
 - A rollout whose `session_meta` source is a subagent, or whose `thread_source` isn't `user`, such as a guardian review, is all `sidechain`; a `codex exec` rollout emits no `user_prompt`.
 - Each non-blank `output_text` of an assistant message is `assistant_text`, and a `refusal` content item is `refusal`.
   A `compacted` line is `compact`.
-- In code mode the model's one tool, `exec`, runs the real tools, so tool events come from `item_completed` records: a command is `exec_command`, failed on a nonzero exit code with `Exit code <n>` before its output; a file change is `apply_patch` with the changed paths as `input`; and image views and web searches keep their own names.
-  A rollout without those records takes its tool events from the `function_call` and `custom_tool_call` response items instead.
-- Codex has no skill tool, so the first command in a session that reads a skill's `SKILL.md` is `skill_invoked`.
+- In code mode the model's tool `exec` runs the real tools in a script, so their events come from `item_completed` records: a command is `exec_command`, failed on a nonzero exit code with `Exit code <n>` before its output; a file change is `apply_patch` with the changed paths as `input`; and image views and web searches keep their own names.
+  A call the model makes directly, such as `wait`, is a tool event of its own unless the rollout's `item_completed` records cover its tool.
+  An `exec` script that fails is a failed `exec` `tool_result` whose text drops the `Script failed` and wall-time header.
+- A rollout without those records takes its tool events from the `function_call` and `custom_tool_call` response items instead.
+  A shell call's `input` is its command line.
+- A response item's tool result fails on a nonzero exit code, a signal, or a timeout that its output reports in the JSON, text-header, or list form, with a line such as `Exit code <n>` before its output.
+  Only the header above `Output:` counts, or, for a shell tool's output with no `Output:` line, its first line.
+- Codex has no skill tool, so the first command in a session that plainly reads a skill's `SKILL.md`, such as `cat` or `sed -n`, is a `tool_call` followed by a `skill_invoked` carrying the same tool and input.
 
 Codex writes no slash-command record, so `slash_command` and `builtin_command` never come from Codex.

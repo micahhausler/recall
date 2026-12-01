@@ -118,7 +118,7 @@ func nameByte(b byte) bool {
 }
 
 // shellTools are the tools that run a shell command line, by harness.
-var shellTools = map[string]bool{"Bash": true, "exec_command": true}
+var shellTools = map[string]bool{"Bash": true, "exec_command": true, "shell": true, "shell_command": true}
 
 // shellTool reports whether tool runs a shell command line.
 func shellTool(tool string) bool { return shellTools[tool] }
@@ -130,11 +130,11 @@ func signalsOf(evs []events.Event, home string) []Signal {
 	cwd := dominantCWD(evs)
 	var out []Signal
 	seen := map[Signal]bool{}
-	for _, e := range evs {
+	for i, e := range evs {
 		if len(out) == openingActions {
 			break
 		}
-		if e.Kind != events.ToolCall || e.Sidechain || e.Input == "" {
+		if e.Kind != events.ToolCall || e.Sidechain || e.Input == "" || skillRead(evs, i) {
 			continue
 		}
 		var found []Signal
@@ -158,6 +158,16 @@ func signalsOf(evs []events.Event, home string) []Signal {
 		}
 	}
 	return out
+}
+
+// skillRead reports whether the call at i opens a skill, as Codex records
+// one: the call, then its skill_invoked.
+func skillRead(evs []events.Event, i int) bool {
+	if i+1 >= len(evs) {
+		return false
+	}
+	n := evs[i+1]
+	return n.Kind == events.SkillInvoked && n.Tool == evs[i].Tool && n.Input == evs[i].Input
 }
 
 // failureTextLen is how much of a failure's normalized error text keys it.

@@ -258,8 +258,8 @@ func TestCodexOnlyMachine(t *testing.T) {
 	}
 }
 
-// When Codex's override file exists, Codex loads only it, so it is the
-// target.
+// When Codex's override file has text, Codex loads only it, so it is the
+// target; a blank one Codex skips.
 func TestCodexOverrideTarget(t *testing.T) {
 	home := t.TempDir()
 	dir := filepath.Join(home, ".codex")
@@ -270,6 +270,14 @@ func TestCodexOverrideTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	override := filepath.Join(dir, "AGENTS.override.md")
+	for _, blank := range []string{"", " \n\t\n"} {
+		if err := os.WriteFile(override, []byte(blank), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := DefaultTarget(HarnessCodex, home); got != filepath.Join(dir, "AGENTS.md") {
+			t.Errorf("blank override %q: %s", blank, got)
+		}
+	}
 	if err := os.WriteFile(override, []byte("# Rules\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -282,5 +290,28 @@ func TestCodexOverrideTarget(t *testing.T) {
 	}
 	if !slices.Contains(s.Learn.Targets, override) || slices.Contains(s.Learn.Targets, filepath.Join(dir, "AGENTS.md")) {
 		t.Errorf("targets = %v", s.Learn.Targets)
+	}
+}
+
+// The skill list reads every directory a harness loads the owner's skills
+// from, which for Codex includes the shared ~/.agents/skills and not its
+// system skills.
+func TestSkillDirs(t *testing.T) {
+	const home = "/home/you"
+	for _, tc := range []struct {
+		name string
+		want []string
+	}{
+		{HarnessClaude, []string{home + "/.claude/skills"}},
+		{HarnessKiro, []string{home + "/.kiro/skills"}},
+		{HarnessCodex, []string{home + "/.codex/skills", home + "/.agents/skills"}},
+		{"other", nil},
+	} {
+		if got := SkillDirs(tc.name, home); !slices.Equal(got, tc.want) {
+			t.Errorf("SkillDirs(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if DefaultSkills(HarnessCodex, home) != home+"/.codex/skills" {
+		t.Errorf("graduated skills land in %s", DefaultSkills(HarnessCodex, home))
 	}
 }

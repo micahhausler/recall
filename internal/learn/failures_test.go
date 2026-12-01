@@ -40,6 +40,7 @@ func TestBenignFailure(t *testing.T) {
 		{"no exit code line, silent grep", "Bash", "grep TODO main.go", "", true},
 		{"Codex no-match grep", "exec_command", "grep -rn TODO internal/", "Exit code 1\n", true},
 		{"Codex real failure", "exec_command", "go vet ./...", "Exit code 1\n./main.go:3:2: undefined: foo\n", false},
+		{"older Codex no-match grep", "shell", "grep -rn TODO internal/", "Exit code 1\n", true},
 	} {
 		if got := benignFailure(tc.tool, tc.command, tc.output); got != tc.want {
 			t.Errorf("%s: benignFailure(%q, %q, %q) = %v, want %v", tc.name, tc.tool, tc.command, tc.output, got, tc.want)
@@ -48,7 +49,7 @@ func TestBenignFailure(t *testing.T) {
 }
 
 func TestShellTool(t *testing.T) {
-	for tool, want := range map[string]bool{"Bash": true, "exec_command": true, "Read": false, "Grep": false, "": false} {
+	for tool, want := range map[string]bool{"Bash": true, "exec_command": true, "shell": true, "shell_command": true, "Read": false, "Grep": false, "": false} {
 		if got := shellTool(tool); got != want {
 			t.Errorf("shellTool(%q) = %v, want %v", tool, got, want)
 		}
