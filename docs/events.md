@@ -118,12 +118,17 @@ The mapping:
 - Each non-blank `output_text` of an assistant message is `assistant_text`, and a `refusal` content item is `refusal`.
   A `compacted` line is `compact`.
 - In code mode the model's tool `exec` runs the real tools in a script, so their events come from `item_completed` records: a command is `exec_command`, failed on a nonzero exit code with `Exit code <n>` before its output; a file change is `apply_patch` with the changed paths as `input`; and image views and web searches keep their own names.
-  A call the model makes directly, such as `wait`, is a tool event of its own unless the rollout's `item_completed` records cover its tool.
+  A call the model makes directly, such as `wait`, is a tool event of its own unless an `item_completed` record stands for it.
+  Records carry no call id, so a direct call takes the first unclaimed record of its tool, in this order: one of the same command line between the call and its first output; for a shell call whose output says its process is still running, one of the same command line after that output; and for a call whose command can't be read, one of any command between the call and its output.
+  Command lines compare word by word, ignoring extra whitespace.
+  A `shell` or `shell_command` call takes an `exec_command` record.
   An `exec` script that fails is a failed `exec` `tool_result` whose text drops the `Script failed` and wall-time header.
 - A rollout without those records takes its tool events from the `function_call` and `custom_tool_call` response items instead.
   A shell call's `input` is its command line.
 - A response item's tool result fails on a nonzero exit code, a signal, or a timeout that its output reports in the JSON, text-header, or list form, with a line such as `Exit code <n>` before its output.
   Only the header above `Output:` counts, or, for a shell tool's output with no `Output:` line, its first line.
 - Codex has no skill tool, so the first command in a session that plainly reads a skill's `SKILL.md`, such as `cat` or `sed -n`, is a `tool_call` followed by a `skill_invoked` carrying the same tool and input.
+  A plain read is one simple command of the line, split on `;`, `&&`, `||`, and `|` outside quotes, after any `VAR=value`, `sudo`, `(`, keyword such as `if`, `then`, or `while`, or `time`, `command`, or `exec` before it.
+  A read whose stdout goes into a file, an in-place `sed` (`-i` or `-I`), and anything from a heredoc on don't count, while a here-string (`<<<`) is an ordinary redirection.
 
 Codex writes no slash-command record, so `slash_command` and `builtin_command` never come from Codex.

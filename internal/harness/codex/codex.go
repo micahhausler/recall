@@ -90,8 +90,8 @@ func (c *adapter) ContextFiles() []string {
 // Markdown layout isn't modeled.
 func (c *adapter) Memories() ([]harness.Memory, error) { return nil, nil }
 
-// skillRE finds a path ending /<name>/SKILL.md in a command.
-var skillRE = regexp.MustCompile(`([^\s'"=]*/([^/\s'"]+))/SKILL\.md(?:$|[\s'";|&)])`)
+// skillPathRE is a path ending /<name>/SKILL.md.
+var skillPathRE = regexp.MustCompile(`^(.*/([^/]+))/SKILL\.md$`)
 
 // pluginSkillRE is a plugin's skill directory in Codex's plugin cache,
 // plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>.
@@ -101,47 +101,46 @@ var pluginSkillRE = regexp.MustCompile(`/plugins/cache/[^/]+/([^/]+)/[^/]+/skill
 var readCommands = map[string]bool{"cat": true, "bat": true, "batcat": true, "head": true, "tail": true,
 	"less": true, "more": true, "nl": true, "sed": true}
 
-// quietRE is a redirection that writes no file: to /dev/null or another
-// descriptor.
-var quietRE = regexp.MustCompile(`\d*>>?\s*/dev/null|\d*>&\d+`)
-
-// segmentRE splits a command line into its simple commands.
-var segmentRE = regexp.MustCompile(`&&|\|\||[;|&\n]`)
-
 // skillRead is the skill a command reads, by its SKILL.md path, when one of
-// its simple commands is a plain read of that file: no write, no
-// redirection into a file, and a name with no glob or variable. A plugin's
-// skill is <plugin>:<skill>, as Codex names it.
+// its simple commands is a plain read of that file: no in-place edit, no
+// stdout into a file, and a name with no glob or variable. A plugin's skill
+// is <plugin>:<skill>, as Codex names it.
 func skillRead(command string) (name, dir string, ok bool) {
-	for _, seg := range segmentRE.Split(quietRE.ReplaceAllString(command, ""), -1) {
-		if name, dir, ok = skillReadIn(seg); ok {
+	for _, words := range simpleCommands(command) {
+		if name, dir, ok = skillReadIn(words); ok {
 			return name, dir, true
 		}
 	}
 	return "", "", false
 }
 
-func skillReadIn(seg string) (name, dir string, ok bool) {
-	fields := strings.Fields(seg)
-	if len(fields) == 0 || strings.ContainsAny(seg, "<>") || !readCommands[path.Base(fields[0])] {
+func skillReadIn(words []string) (name, dir string, ok bool) {
+	words = commandWords(words)
+	if len(words) == 0 || !readCommands[path.Base(words[0])] {
 		return "", "", false
 	}
-	if path.Base(fields[0]) == "sed" {
-		for _, f := range fields[1:] {
-			if strings.HasPrefix(f, "-i") || strings.HasPrefix(f, "--in-place") {
+	if path.Base(words[0]) == "sed" {
+		for _, w := range words[1:] {
+			if strings.HasPrefix(w, "--in-place") || !strings.HasPrefix(w, "--") && strings.HasPrefix(w, "-") && strings.ContainsAny(w, "iI") {
 				return "", "", false
 			}
 		}
 	}
-	m := skillRE.FindStringSubmatch(seg)
-	if m == nil || strings.ContainsAny(m[1], "*?[]{}") || strings.Contains(m[2], "$") {
-		return "", "", false
+	for _, w := range words[1:] {
+		m := skillPathRE.FindStringSubmatch(w)
+		if m == nil || strings.HasPrefix(w, "-") {
+			continue
+		}
+		if strings.ContainsAny(m[1], "*?[]{}") || strings.Contains(m[2], "$") {
+			return "", "", false
+		}
+		name, dir = m[2], m[1]
+		if p := pluginSkillRE.FindStringSubmatch(dir); p != nil {
+			name = p[1] + ":" + name
+		}
+		return name, dir, true
 	}
-	name, dir = m[2], m[1]
-	if p := pluginSkillRE.FindStringSubmatch(dir); p != nil {
-		name = p[1] + ":" + name
-	}
-	return name, dir, true
+	return "", "", false
 }
 
 // wrapperTags open the user messages Codex writes itself, in a rollout

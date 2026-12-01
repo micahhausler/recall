@@ -1,0 +1,12 @@
+[owner] Clean the build, run the tests, and start the dev server.
+
+[tool: exec_command]
+[tool: exec_command]
+[tool: exec_command]
+[tool: exec_command]
+[tool: exec_command]
+[tool: exec_command]
+[tool: view_image]
+[assistant] I cleaned the build once you approved it, the tests pass, and the dev server is up.
+
+[tool: exec_command]

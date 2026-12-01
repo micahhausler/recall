@@ -33,19 +33,6 @@
           "note": "Kiro credits per observe call, recall's own estimate"
         }
       }
-    },
-    {
-      "name": "openai",
-      "runner": "codex",
-      "source": "https://learn.chatgpt.com/docs/pricing",
-      "checked": "2026-11-30",
-      "models": {
-        "auto": {
-          "input_usd_per_mtok": 2,
-          "output_usd_per_mtok": 10,
-          "note": "Codex's default model at the USD usage-based rate; a ChatGPT plan draws its allowance or credits instead"
-        }
-      }
     }
   ]
 }

@@ -69,6 +69,9 @@ type harnessDefaults struct {
 	// loadsRepoNotes says its session-start hook adds the owner's notes for
 	// the repo a session starts in (learn.repo_notes).
 	loadsRepoNotes bool
+	// unpriced says the harness doesn't report a price, so recall prices
+	// none of its models.
+	unpriced bool
 }
 
 // harnesses is every harness recall knows, in the order init lists them
@@ -114,6 +117,9 @@ var harnesses = []harnessDefaults{
 		// Measured on the runner's own invocation.
 		promptTokens:   13000,
 		loadsRepoNotes: true,
+		// Billed through a ChatGPT plan or an API key, and auto is a model
+		// recall can't name, so any rate would be a guess.
+		unpriced: true,
 	},
 	{
 		name:   HarnessKiro,

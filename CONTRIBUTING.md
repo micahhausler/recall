@@ -51,7 +51,7 @@ go mod tidy -diff
   No pricing API returns prices, so the table names each provider's public pricing page and the date it was checked.
   When prices change, `go run ./hack/prices` sends that page and the current table through the configured runner, writes the file only when the answer passes the table's checks, and prints the diff.
   The checks keep each provider's source and every model, leave a provider with no source untouched, date the table today, and refuse a new model without `-new-models` or a price that moves more than tenfold either way.
-  `go test ./internal/config` fails while any harness's default model lacks a price.
+  `go test ./internal/config` fails while any harness's default model lacks a price, except Codex's, since Codex doesn't report a price.
 - `hack/diagrams.py`: redraws the learning-loop diagram in `docs/img/`; run `python3 hack/diagrams.py`.
   It needs `rsvg-convert` and the Inter and JetBrains Mono fonts: `brew install librsvg font-inter font-jetbrains-mono` on macOS, or `sudo apt-get install librsvg2-bin fonts-inter fonts-jetbrains-mono` on Debian and Ubuntu.
 

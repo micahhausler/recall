@@ -492,12 +492,21 @@ func TestMapEstimate(t *testing.T) {
 		t.Errorf("claude estimate = %q, want %q", got, want)
 	}
 	s.Learn.ObserveModel = "sonnet-9"
-	if got, want := mapEstimate(s, 1, 100, 0), "1 observe call(s), no price for model sonnet-9 in prices.json; about 1 minute(s) at 4 at a time"; got != want {
+	want = fmt.Sprintf("1 observe call(s), about %s input tokens on sonnet-9 (price unknown for model sonnet-9) and 1 minute(s) at 4 at a time",
+		roundTokens(25+config.CLIPromptTokens("claude")))
+	if got := mapEstimate(s, 1, 100, 0); got != want {
 		t.Errorf("unpriced model estimate = %q, want %q", got, want)
 	}
 	s.Learn.Runner = "unknown"
-	if got, want := mapEstimate(s, 1, 100, 0), "1 observe call(s), no price for model sonnet-9 in prices.json; about 1 minute(s) at 4 at a time"; got != want {
+	if got, want := mapEstimate(s, 1, 100, 0), "1 observe call(s), about 25 input tokens on sonnet-9 (price unknown for model sonnet-9) and 1 minute(s) at 4 at a time"; got != want {
 		t.Errorf("unknown runner estimate = %q, want %q", got, want)
+	}
+	// Codex doesn't report a price, so its estimate is tokens only.
+	s.Learn.Runner, s.Learn.ObserveModel = "codex", "auto"
+	in = 500_000 + 10*(1000+config.CLIPromptTokens("codex"))
+	want = fmt.Sprintf("10 observe call(s), about %s input tokens on auto (codex doesn't report a price) and 1 minute(s) at 4 at a time", roundTokens(in))
+	if got := mapEstimate(s, 10, 2_000_000, 4000); got != want {
+		t.Errorf("codex estimate = %q, want %q", got, want)
 	}
 }
 

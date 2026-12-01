@@ -32,6 +32,7 @@ recall has adapters for Claude Code, OpenAI's Codex CLI, and Kiro CLI, and reads
   Codex's `apply_patch` tool, which the sandbox refuses, stays listed.
 - A run is `--ephemeral` with `history.persistence = "none"`, so it writes no rollout and no prompt history, and with hooks off the owner's session hooks stay out of it.
 - Codex reports usage in tokens only, so recall records input and output tokens and no cost.
+  Codex doesn't report a price, whether it bills through a ChatGPT plan or an API key, so a cost estimate for `recall observe` calls through it shows input tokens without a dollar amount.
 - Codex's own memory isn't read: it is off by default, and its files aren't modeled.
 - A skill shows up as a command that reads its `SKILL.md`, since Codex has no skill tool; the first plain read of it in a session, such as `cat` or `sed -n`, counts as invoking the skill.
 - `recall skills` lists Codex's system skills, the ones in `~/.codex/skills/.system`, only when a session invoked one, and never flags one for retirement.

@@ -359,9 +359,8 @@ func notePrices(plan []config.KV, runner string) {
 		if !strings.HasPrefix(kv.Key, "learn.") || !strings.HasSuffix(kv.Key, "_model") {
 			continue
 		}
-		model := strings.Trim(kv.Value, `"`)
-		if _, ok := config.Prices().Lookup(runner, model); !ok {
-			plan[i].Why += "; no price for model " + model + " in prices.json"
+		if why := config.Prices().NoPrice(runner, strings.Trim(kv.Value, `"`)); why != "" {
+			plan[i].Why += "; " + why
 		}
 	}
 }

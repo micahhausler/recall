@@ -96,9 +96,22 @@ func (t *PriceTable) Checked(runner, model string) string {
 	return ""
 }
 
+// NoPrice is why an estimate for model through runner has no dollar amount, or
+// "" when the table prices it.
+func (t *PriceTable) NoPrice(runner, model string) string {
+	if _, ok := t.Lookup(runner, model); ok {
+		return ""
+	}
+	if h, ok := defaultsFor(runner); ok && h.unpriced {
+		return runner + " doesn't report a price"
+	}
+	return "price unknown for model " + model
+}
+
 // ParsePrices reads a price table and checks it: known runners, dated,
-// a source that is an https URL, a positive price for every model, and
-// every default model of every known harness priced.
+// a source that is an https URL, a positive price for every model, every
+// default model of every known harness priced, and no price for a harness
+// that doesn't report one.
 func ParsePrices(data []byte) (*PriceTable, error) {
 	if err := strictKeys(data); err != nil {
 		return nil, fmt.Errorf("prices: %w", err)
@@ -113,8 +126,12 @@ func ParsePrices(data []byte) (*PriceTable, error) {
 		return nil, fmt.Errorf("prices: trailing data")
 	}
 	for _, p := range t.Providers {
-		if _, ok := defaultsFor(p.Runner); !ok {
+		h, ok := defaultsFor(p.Runner)
+		if !ok {
 			return nil, fmt.Errorf("prices: provider %q: unknown runner %q", p.Name, p.Runner)
+		}
+		if h.unpriced {
+			return nil, fmt.Errorf("prices: provider %q: %s's cost is not estimated, on purpose", p.Name, p.Runner)
 		}
 		if _, err := time.Parse(time.DateOnly, p.Checked); err != nil {
 			return nil, fmt.Errorf("prices: provider %q: checked %q is not a date", p.Name, p.Checked)
@@ -142,6 +159,9 @@ func ParsePrices(data []byte) (*PriceTable, error) {
 		}
 	}
 	for _, h := range harnesses {
+		if h.unpriced {
+			continue
+		}
 		for _, m := range []string{h.mapModel, h.reduceModel, h.applyModel} {
 			if _, ok := t.Lookup(h.name, m); !ok {
 				return nil, fmt.Errorf("prices: no price for %s's default model %q", h.name, m)

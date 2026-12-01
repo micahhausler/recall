@@ -8,12 +8,14 @@
 // and line it came from, so errors and `config show` can name them.
 //
 // harness.go is the table of what recall knows about each harness before
-// any config: its CLI, paths, trailer, models, and whether its session-start
-// hook loads repo notes. prices.json is the only place a model price lives:
-// per provider, its pricing page and the date checked, and per model name
-// recall passes to the CLI, USD per million tokens or Kiro credits per call;
-// hack/prices refreshes it. examples_test.go holds config.reference.toml and
-// config.example.toml to the schema and to Fresh.
+// any config: its CLI, paths, trailer, models, whether its session-start
+// hook loads repo notes, and whether it has a price. prices.json is the only
+// place a model price lives: per provider, its pricing page and the date
+// checked, and per model name recall passes to the CLI, USD per million
+// tokens or Kiro credits per call, and nothing for Codex, which reports
+// no price. hack/prices refreshes prices.json. examples_test.go
+// holds config.reference.toml and config.example.toml to the schema and to
+// Fresh.
 package config
 
 import (

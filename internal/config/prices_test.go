@@ -7,13 +7,30 @@ import (
 	"time"
 )
 
-// Every default model of every known harness has a price under its runner.
+// Every default model of every known harness has a price under its runner,
+// except a harness with none on purpose.
 func TestEveryDefaultModelHasAPrice(t *testing.T) {
 	for _, h := range harnesses {
 		for _, m := range []string{h.mapModel, h.reduceModel, h.applyModel} {
-			if _, ok := Prices().Lookup(h.name, m); !ok {
-				t.Errorf("internal/config/prices.json has no price for %s's default model %q", h.name, m)
+			if _, ok := Prices().Lookup(h.name, m); ok == h.unpriced {
+				t.Errorf("internal/config/prices.json prices %s's default model %q: %v", h.name, m, ok)
 			}
+		}
+	}
+}
+
+// Codex doesn't report a price, on a ChatGPT plan or an API key.
+func TestNoPrice(t *testing.T) {
+	for _, tc := range []struct{ runner, model, want string }{
+		{HarnessClaude, "sonnet", ""},
+		{HarnessKiro, "auto", ""},
+		{HarnessCodex, "auto", "codex doesn't report a price"},
+		{HarnessCodex, "gpt-example-1", "codex doesn't report a price"},
+		{HarnessClaude, "sonnet-9", "price unknown for model sonnet-9"},
+		{"unknown", "sonnet", "price unknown for model sonnet"},
+	} {
+		if got := Prices().NoPrice(tc.runner, tc.model); got != tc.want {
+			t.Errorf("NoPrice(%q, %q) = %q, want %q", tc.runner, tc.model, got, tc.want)
 		}
 	}
 }
@@ -34,6 +51,7 @@ func TestParsePricesRejects(t *testing.T) {
 		{"duplicate key", strings.Replace(good, `"name": "kiro",`, `"name": "kiro", "name": "kiro2",`, 1), "twice"},
 		{"duplicate model", strings.Replace(good, `"models": {`, `"models": {"opus": {"input_usd_per_mtok": 1, "output_usd_per_mtok": 1},`, 1), "twice"},
 		{"long note", strings.Replace(good, `"note": "Opus 5.5"`, `"note": "`+strings.Repeat("x", 201)+`"`, 1), "note"},
+		{"price for codex", strings.Replace(good, `"providers": [`, `"providers": [{"name": "openai", "runner": "codex", "checked": "2026-11-27", "models": {"auto": {"credits_per_call": 1}}},`, 1), "on purpose"},
 	} {
 		if _, err := ParsePrices([]byte(tc.text)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one naming %q", tc.name, err, tc.want)
@@ -54,7 +72,6 @@ func TestCheckPriceUpdate(t *testing.T) {
         "haiku"`, `"checked": "2026-12-01",
       "models": {
         "haiku"`)
-		text = strings.ReplaceAll(text, `"checked": "2026-11-30"`, `"checked": "2026-12-01"`)
 		for i := 0; i < len(pairs); i += 2 {
 			if !strings.Contains(text, pairs[i]) {
 				t.Fatalf("no %q to replace", pairs[i])
