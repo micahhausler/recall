@@ -28,7 +28,8 @@ const skillsListID = 2
 // Inventory asks Codex's app server, started in dir, for the skills a
 // session there gets, then stops it. It makes no model call and writes no
 // session. A Codex skill is invoked by name, and Codex reports no built-in
-// slash commands, so Commands is the same list.
+// slash commands, so Commands is every skill; Skills leaves out Codex's
+// system skills, which aren't the owner's.
 func (c *adapter) Inventory(ctx context.Context, dir string) (harness.Inventory, error) {
 	runCtx, cancel := context.WithTimeout(ctx, inventoryWait)
 	defer cancel()
@@ -51,14 +52,14 @@ func (c *adapter) Inventory(ctx context.Context, dir string) (harness.Inventory,
 			break
 		}
 	}
-	skills, perr := parseSkills(stdout)
+	inv, perr := parseSkills(stdout)
 	cancel()
 	_ = stdin.Close()
 	_ = cmd.Wait() // killed on purpose once the skills are read
 	if perr != nil {
 		return harness.Inventory{}, fmt.Errorf("%s app-server: %w", cli, perr)
 	}
-	return harness.Inventory{Skills: skills, Commands: skills}, nil
+	return inv, nil
 }
 
 // requests are the JSON-RPC lines that ask for the skills in dir.
@@ -78,9 +79,10 @@ func requests(dir string) [][]byte {
 	return out
 }
 
-// parseSkills reads the app server's lines until the skills/list answer,
-// and returns the name of every enabled skill in it.
-func parseSkills(r io.Reader) ([]string, error) {
+// parseSkills reads the app server's lines until the skills/list answer:
+// every enabled skill is a command, and each outside the system scope a
+// skill.
+func parseSkills(r io.Reader) (harness.Inventory, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 1024*1024), 16*1024*1024)
 	for sc.Scan() {
@@ -91,6 +93,7 @@ func parseSkills(r io.Reader) ([]string, error) {
 					Skills []struct {
 						Name    string `json:"name"`
 						Enabled bool   `json:"enabled"`
+						Scope   string `json:"scope"`
 					} `json:"skills"`
 				} `json:"data"`
 			} `json:"result"`
@@ -102,23 +105,27 @@ func parseSkills(r io.Reader) ([]string, error) {
 			continue
 		}
 		if msg.Error != nil {
-			return nil, errors.New(msg.Error.Message)
+			return harness.Inventory{}, errors.New(msg.Error.Message)
 		}
 		if *msg.ID != skillsListID {
 			continue
 		}
-		var names []string
+		var inv harness.Inventory
 		for _, d := range msg.Result.Data {
 			for _, s := range d.Skills {
-				if s.Enabled {
-					names = append(names, s.Name)
+				if !s.Enabled {
+					continue
+				}
+				inv.Commands = append(inv.Commands, s.Name)
+				if s.Scope != "system" {
+					inv.Skills = append(inv.Skills, s.Name)
 				}
 			}
 		}
-		return names, nil
+		return inv, nil
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return harness.Inventory{}, err
 	}
-	return nil, errors.New("no skills/list answer")
+	return harness.Inventory{}, errors.New("no skills/list answer")
 }

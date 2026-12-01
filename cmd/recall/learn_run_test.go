@@ -399,19 +399,36 @@ func TestTakenNamesCodexRunnerOnly(t *testing.T) {
 		for i, h := range f.env.harnesses {
 			f.env.harnesses[i] = inventoryLog{h, &calls}
 		}
-		skill := filepath.Join(f.home, ".codex", "skills", "codex-only", "SKILL.md")
-		if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
-			t.Fatal(err)
+		// Codex loads its own dir and the shared ~/.agents/skills; its
+		// system skills aren't the owner's.
+		onDisk := []struct {
+			name, dir string
+			listed    bool
+		}{
+			{"codex-only", filepath.Join(f.home, ".codex", "skills"), true},
+			{"shared-one", filepath.Join(f.home, ".agents", "skills"), true},
+			{"system-one", filepath.Join(f.home, ".codex", "skills", ".system"), false},
 		}
-		if err := os.WriteFile(skill, []byte("---\nname: codex-only\n---\n"), 0o644); err != nil {
-			t.Fatal(err)
+		for _, s := range onDisk {
+			skill := filepath.Join(s.dir, s.name, "SKILL.md")
+			if err := os.MkdirAll(filepath.Dir(skill), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(skill, []byte("---\nname: "+s.name+"\n---\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 		taken, err := takenList(context.Background(), f.env)
 		if got := slices.Contains(calls, "codex"); got != tc.wantCodex {
 			t.Errorf("%q: inventories = %v, codex started %v, want %v", tc.toml, calls, got, tc.wantCodex)
 		}
-		if !tc.wantCodex && (err != nil || !slices.Contains(taken, "codex-only")) {
-			t.Errorf("%q: taken = %v, %v; want codex's skill on disk", tc.toml, taken, err)
+		if tc.wantCodex {
+			continue
+		}
+		for _, s := range onDisk {
+			if err != nil || slices.Contains(taken, s.name) != s.listed {
+				t.Errorf("%q: taken = %v, %v; want %s listed %v", tc.toml, taken, err, s.name, s.listed)
+			}
 		}
 	}
 }

@@ -246,6 +246,24 @@ func TestSignalsOf(t *testing.T) {
 	}
 }
 
+// A Codex skill read, a call its skill_invoked follows, isn't an opening
+// action, as a Claude Code or Kiro skill call isn't; a later plain read of
+// the same file is.
+func TestSignalsSkipSkillReads(t *testing.T) {
+	const read = "cat /home/you/.codex/skills/demo/SKILL.md"
+	call := events.Event{Kind: events.ToolCall, Tool: "exec_command", Input: read}
+	skill := call
+	skill.Kind, skill.Skill = events.SkillInvoked, "demo"
+	evs := []events.Event{call, skill, {Kind: events.ToolCall, Tool: "exec_command", Input: "cat README.md"}}
+	got := signalsOf(evs, "/home/you")
+	if len(got) != 1 || got[0] != (Signal{"Read", "README.md"}) {
+		t.Errorf("signals = %+v", got)
+	}
+	if got := signalsOf(append(evs, call), "/home/you"); len(got) != 2 || got[1] != (Signal{"Read", "~/.codex/skills/demo/SKILL.md"}) {
+		t.Errorf("signals with a later read = %+v", got)
+	}
+}
+
 // placeless strips a directory only on a path-separator boundary: cwd /a/b
 // must not rewrite /a/bc or /a/b.txt, nor home /data/u rewrite /data/u2.
 func TestPlacelessBoundary(t *testing.T) {

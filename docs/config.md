@@ -41,7 +41,7 @@ recall's config is layered TOML.
 ### Codex's keys follow its layout and its models
 
 - `harness.codex.source` holds Codex CLI's `YYYY/MM/DD/rollout-<time>-<uuid>.jsonl` rollouts.
-- `learn.targets` includes `~/.codex/AGENTS.override.md` when that file exists, since Codex then loads only it, and `~/.codex/AGENTS.md` otherwise.
+- `learn.targets` includes `~/.codex/AGENTS.override.md` when that file has text in it, since Codex then loads only it, and `~/.codex/AGENTS.md` otherwise.
 - `learn.observe_model`, `learn.propose_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "codex"`, which leaves the model to Codex's own config, and `codex debug models` lists the IDs Codex accepts.
 
 ### Learn and lint keys name files in git checkouts

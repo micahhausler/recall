@@ -77,19 +77,49 @@ func TestStreamFailures(t *testing.T) {
 // noServers is `codex mcp list --json` with no servers configured.
 const noServers = "[]"
 
-// fakeCodex writes a script standing in for codex: `mcp list` prints
-// servers, or fails when servers is empty; exec records its argv, stdin,
-// working directory, and RECALL_HOOK, then prints the live stream.
+// allFeatures is `codex features list` naming every feature a run turns
+// off, among others.
+const allFeatures = `apps                                     stable             true
+browser_use                              stable             true
+code_mode                                under development  false
+computer_use                             stable             true
+hooks                                    stable             true
+image_generation                         stable             true
+memories                                 stable             false
+multi_agent                              stable             true
+plugins                                  stable             true
+shell_tool                               stable             true
+`
+
+// fakeCodex is fakeCodexWith every feature listed.
 func fakeCodex(t *testing.T, servers string) (script, rec string) {
+	t.Helper()
+	return fakeCodexWith(t, allFeatures, servers)
+}
+
+// fakeCodexWith writes a script standing in for codex: `features list`
+// prints features, or fails when features is empty; `mcp list` records its
+// argv and prints servers, or fails when servers is empty; exec records its
+// argv, stdin, working directory, and RECALL_HOOK, then prints the live
+// stream.
+func fakeCodexWith(t *testing.T, features, servers string) (script, rec string) {
 	t.Helper()
 	bin := t.TempDir()
 	script, rec = filepath.Join(bin, "codex"), filepath.Join(bin, "rec")
+	feats := "echo 'unrecognized subcommand' >&2; exit 2"
+	if features != "" {
+		feats = "cat <<'FEATURES'\n" + features + "FEATURES\nexit 0"
+	}
 	list := "echo 'config.toml: invalid transport' >&2; exit 1"
 	if servers != "" {
 		list = "cat <<'LIST'\n" + servers + "\nLIST\nexit 0"
 	}
 	body := `#!/bin/sh
-if [ "$1 $2 $3" = "mcp list --json" ]; then
+if [ "$1 $2" = "features list" ]; then
+` + feats + `
+fi
+if [ "$1 $2" = "mcp list" ]; then
+for a in "$@"; do printf '%s\n' "$a"; done > ` + rec + `.list
 ` + list + `
 fi
 for a in "$@"; do printf '%s\n' "$a"; done > ` + rec + `.args
@@ -116,7 +146,9 @@ func read(t *testing.T, path string) string {
 
 func TestRunArgs(t *testing.T) {
 	base := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-rules", "--color", "never",
-		"-s", "read-only", "--disable", "shell_tool", "--disable", "hooks",
+		"-s", "read-only", "--disable", "shell_tool", "--disable", "hooks", "--disable", "apps", "--disable", "plugins",
+		"--disable", "multi_agent", "--disable", "browser_use", "--disable", "computer_use",
+		"--disable", "image_generation", "--disable", "memories",
 		"-c", `history.persistence="none"`}
 	for _, tc := range []struct {
 		call model.Call
@@ -134,6 +166,9 @@ func TestRunArgs(t *testing.T) {
 		}
 		if got := strings.Split(strings.TrimSuffix(read(t, rec+".args"), "\n"), "\n"); strings.Join(got, " ") != strings.Join(tc.want, " ") {
 			t.Errorf("%+v: args\n got %q\nwant %q", tc.call, got, tc.want)
+		}
+		if got := read(t, rec+".list"); got != "mcp\nlist\n--json\n--disable\nplugins\n" {
+			t.Errorf("mcp list args = %q", got)
 		}
 		if got := read(t, rec+".stdin"); got != "the prompt\n" {
 			t.Errorf("stdin = %q", got)
@@ -188,6 +223,92 @@ func TestRunFailsWithoutServerList(t *testing.T) {
 		}
 		if _, statErr := os.Stat(rec + ".args"); !os.IsNotExist(statErr) {
 			t.Errorf("servers %q: codex exec ran", servers)
+		}
+	}
+}
+
+// A plugin's MCP server isn't in config.toml, and naming it in -c makes
+// Codex refuse its config, so the list runs with plugins off, as exec does.
+func TestRunSkipsPluginServers(t *testing.T) {
+	bin := t.TempDir()
+	script, rec := filepath.Join(bin, "codex"), filepath.Join(bin, "rec")
+	body := `#!/bin/sh
+if [ "$1 $2" = "features list" ]; then
+cat <<'FEATURES'
+` + allFeatures + `FEATURES
+exit 0
+fi
+if [ "$1 $2" = "mcp list" ]; then
+case " $* " in
+*" --disable plugins "*) echo '[{"name":"demo","enabled":true}]' ;;
+*) echo '[{"name":"demo","enabled":true},{"name":"plugin-server","enabled":true}]' ;;
+esac
+exit 0
+fi
+for a in "$@"; do printf '%s\n' "$a"; done > ` + rec + `.args
+cat >/dev/null
+cat <<'OUT'
+` + liveStream + `OUT
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := (&Runner{Command: script}).Run(context.Background(), model.Call{}, "x"); err != nil {
+		t.Fatal(err)
+	}
+	args := read(t, rec+".args")
+	if !strings.Contains(args, `mcp_servers={"demo"={enabled=false}}`) || strings.Contains(args, "plugin-server") ||
+		!strings.Contains(args, "--disable\nplugins\n") {
+		t.Errorf("args:\n%s", args)
+	}
+}
+
+// Codex refuses a feature it doesn't know, so a run turns off only the
+// ones its features list names, in exec and in mcp list.
+func TestRunDisablesOnlyListedFeatures(t *testing.T) {
+	var features []string
+	for _, l := range strings.SplitAfter(allFeatures, "\n") {
+		if !strings.HasPrefix(l, "plugins ") && !strings.HasPrefix(l, "memories ") {
+			features = append(features, l)
+		}
+	}
+	script, rec := fakeCodexWith(t, strings.Join(features, ""), noServers)
+	if _, _, err := (&Runner{Command: script}).Run(context.Background(), model.Call{}, "x"); err != nil {
+		t.Fatal(err)
+	}
+	args := read(t, rec+".args")
+	for _, name := range []string{"plugins", "memories"} {
+		if strings.Contains(args, "--disable\n"+name+"\n") {
+			t.Errorf("args turn off unlisted %s:\n%s", name, args)
+		}
+	}
+	for _, name := range []string{"shell_tool", "hooks", "apps", "multi_agent", "browser_use", "computer_use", "image_generation"} {
+		if !strings.Contains(args, "--disable\n"+name+"\n") {
+			t.Errorf("args leave %s on:\n%s", name, args)
+		}
+	}
+	if got := read(t, rec+".list"); got != "mcp\nlist\n--json\n" {
+		t.Errorf("mcp list args = %q", got)
+	}
+}
+
+// A feature list that can't be read, or that has no shell_tool to turn
+// off, or lists it as removed, fails the run before codex exec runs.
+func TestRunFailsWithoutFeatureList(t *testing.T) {
+	noShell := strings.ReplaceAll(allFeatures, "shell_tool ", "shell_other ")
+	removed := strings.ReplaceAll(allFeatures, "shell_tool                               stable             true",
+		"shell_tool                               removed            false")
+	if removed == allFeatures {
+		t.Fatal("fixture has no shell_tool line to mark removed")
+	}
+	for _, features := range []string{"", noShell, removed} {
+		script, rec := fakeCodexWith(t, features, noServers)
+		_, _, err := (&Runner{Command: script}).Run(context.Background(), model.Call{}, "x")
+		if err == nil || !strings.Contains(err.Error(), "features list") {
+			t.Errorf("features %q: err = %v", features, err)
+		}
+		if _, statErr := os.Stat(rec + ".args"); !os.IsNotExist(statErr) {
+			t.Errorf("features %q: codex exec ran", features)
 		}
 	}
 }

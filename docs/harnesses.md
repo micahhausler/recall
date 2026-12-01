@@ -23,17 +23,19 @@ recall has adapters for Claude Code, OpenAI's Codex CLI, and Kiro CLI, and reads
 ### Codex CLI
 
 - `recall init` on a machine with `~/.codex/sessions` enables Codex, and `recall config set harness.codex.enabled true` enables it by hand.
-- Proposals target `~/.codex/AGENTS.override.md` when it exists, since Codex then loads only it, and `~/.codex/AGENTS.md` otherwise.
+- Proposals target `~/.codex/AGENTS.override.md` when it has text in it, since Codex then loads only it, and `~/.codex/AGENTS.md` otherwise.
 - The codex runner applies in [text mode](learning.md#apply-one-worktree-per-repo-and-no-live-file), as the kiro runner does.
 - The plugin carries the skills and the session-start hook for Codex: `codex plugin marketplace add micahhausler/recall && codex plugin add recall@recall` installs it, and `/hooks` in Codex trusts the hook, which Codex skips until it is trusted.
   recall never writes that trust into Codex's config.
-- Codex has no flag that removes every tool, so the runner confines a run three ways: the read-only sandbox (no writes, no network), `--disable shell_tool` (no command execution), and every MCP server `codex mcp list` names turned off with `-c`.
-  A run whose server list can't be read fails rather than run with the owner's servers on.
-  Codex's `apply_patch` tool, which the sandbox refuses, and its collaboration tools stay enabled.
-- A run is `--ephemeral` with `history.persistence = "none"`, so it writes no rollout and no prompt history, and `--disable hooks` keeps the owner's session hooks out of it.
+- Codex has no flag that removes every tool, so the runner confines a run three ways: the read-only sandbox (no writes, no network), each of the `shell_tool`, `hooks`, `apps`, `plugins`, `multi_agent`, `browser_use`, `computer_use`, `image_generation`, and `memories` features that `codex features list` names turned off with `--disable`, and every MCP server in the owner's config, as `codex mcp list --disable plugins` names them, turned off with `-c`.
+  A run whose feature or server list can't be read, or whose features don't include `shell_tool` at a stage other than `removed`, fails rather than run with them on.
+  Codex's `apply_patch` tool, which the sandbox refuses, stays listed.
+- A run is `--ephemeral` with `history.persistence = "none"`, so it writes no rollout and no prompt history, and with hooks off the owner's session hooks stay out of it.
 - Codex reports usage in tokens only, so recall records input and output tokens and no cost.
 - Codex's own memory isn't read: it is off by default, and its files aren't modeled.
-- A skill shows up as a command that reads its `SKILL.md`, since Codex has no skill tool; the first such read in a session counts as invoking the skill.
+- A skill shows up as a command that reads its `SKILL.md`, since Codex has no skill tool; the first plain read of it in a session, such as `cat` or `sed -n`, counts as invoking the skill.
+- `recall skills` lists Codex's system skills, the ones in `~/.codex/skills/.system`, only when a session invoked one, and never flags one for retirement.
+  With Codex as the runner it lists the skills Codex's app server reports outside the `system` scope and keeps the system skills' names taken; otherwise it lists the skills in `~/.codex/skills` and `~/.agents/skills`, and leaves out plugin skills.
 
 ## Claude Code is enabled when its transcripts directory exists
 

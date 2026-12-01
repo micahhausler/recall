@@ -2,11 +2,14 @@
 // exec --json`), as a Runner; it has no Editor.
 //
 // Codex has no flag that removes every tool, so a run is confined three
-// ways: the read-only sandbox (no writes, no network), --disable shell_tool
-// (no command execution), and each MCP server `codex mcp list` names turned
-// off for the run. A run whose server list can't be read fails rather than
-// run with the owner's servers on. Its apply_patch tool, which the sandbox
-// refuses, and its collaboration tools stay enabled.
+// ways: the read-only sandbox (no writes, no network), each feature in
+// offFeatures that `codex features list` names turned off (the shell tool,
+// hooks, apps, plugins, multi_agent, the browser, computer use, image
+// generation, and memories), and each MCP server `codex mcp list` names
+// turned off for the run. A run whose feature or server list can't be read,
+// or whose features don't include shell_tool at a stage other than removed,
+// fails rather than run with those on. Its apply_patch tool, which the
+// sandbox refuses, stays listed.
 //
 // Runner is a model.Runner but not an Editor: a writable sandbox also hands
 // the model a shell that reads the whole disk, which is wider than apply's
@@ -21,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/micahhausler/recall/internal/config"
@@ -33,8 +37,8 @@ func New() model.Runner { return &Runner{} }
 // Runner runs `codex exec --json --ephemeral` with the input on stdin, from
 // an empty scratch dir. --ephemeral writes no rollout file, and
 // history.persistence="none" keeps the prompt out of history.jsonl, so the
-// run never comes back as a transcript; --disable hooks keeps the owner's
-// session hooks from adding context.
+// run never comes back as a transcript; turning hooks off keeps the
+// owner's session hooks from adding context.
 type Runner struct {
 	// Command is the Codex CLI binary, default config.DefaultCLI's.
 	Command string
@@ -52,13 +56,31 @@ func (c *Runner) Check(call model.Call) error {
 	return model.ValidEffort(config.HarnessCodex, call.Effort)
 }
 
+// offFeatures are the Codex features a run turns off. Codex refuses an
+// unknown name, so a run passes only the ones its features list names.
+var offFeatures = []string{"shell_tool", "hooks", "apps", "plugins", "multi_agent",
+	"browser_use", "computer_use", "image_generation", "memories"}
+
+// requiredOff is the feature a run won't go without turning off.
+const requiredOff = "shell_tool"
+
+// disabled is --disable for each name.
+func disabled(names ...string) []string {
+	var a []string
+	for _, n := range names {
+		a = append(a, "--disable", n)
+	}
+	return a
+}
+
 // args are the flags one run passes, before the trailing "-" that reads
 // the prompt from stdin. The owner's config.toml still loads: it may name
 // the provider and auth their Codex needs.
-func args(call model.Call, servers []string) []string {
+func args(call model.Call, off, servers []string) []string {
 	a := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-rules", "--color", "never",
-		"-s", "read-only", "--disable", "shell_tool", "--disable", "hooks",
-		"-c", `history.persistence="none"`}
+		"-s", "read-only"}
+	a = append(a, disabled(off...)...)
+	a = append(a, "-c", `history.persistence="none"`)
 	if off := serversOff(servers); off != "" {
 		a = append(a, "-c", off)
 	}
@@ -83,32 +105,78 @@ func (c *Runner) Run(ctx context.Context, call model.Call, input string) (string
 	}
 	defer cleanup()
 	command := c.command()
-	servers, err := mcpServers(ctx, command, dir)
+	off, err := knownOff(ctx, command, dir)
+	if err != nil {
+		return "", model.Usage{}, fmt.Errorf("%s features list: %w", command, err)
+	}
+	servers, err := mcpServers(ctx, command, dir, off)
 	if err != nil {
 		return "", model.Usage{}, fmt.Errorf("%s mcp list: %w", command, err)
 	}
-	stdout, stderr, runErr := model.Cmd{Command: command, Args: args(call, servers), Dir: dir, Input: input}.Run(ctx)
+	stdout, stderr, runErr := model.Cmd{Command: command, Args: args(call, off, servers), Dir: dir, Input: input}.Run(ctx)
 	return parseStream(stdout).result(command, stderr, runErr)
 }
 
-// mcpServers names the MCP servers Codex would start in dir.
-func mcpServers(ctx context.Context, command, dir string) ([]string, error) {
-	out, stderr, err := model.Cmd{Command: command, Args: []string{"mcp", "list", "--json"}, Dir: dir}.Run(ctx)
+// list runs one of codex's listing commands in dir.
+func list(ctx context.Context, command, dir string, a ...string) ([]byte, error) {
+	out, stderr, err := model.Cmd{Command: command, Args: a, Dir: dir}.Run(ctx)
 	if err != nil {
 		if stderr != "" {
 			return nil, errors.New(stderr)
 		}
 		return nil, err
 	}
-	var list []struct {
+	return out, nil
+}
+
+// knownOff is offFeatures less the ones this codex's features list doesn't
+// name, as "<name> <stage> <state>" lines.
+func knownOff(ctx context.Context, command, dir string) ([]string, error) {
+	out, err := list(ctx, command, dir, "features", "list")
+	if err != nil {
+		return nil, err
+	}
+	known, removed := map[string]bool{}, map[string]bool{}
+	for _, l := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(l); len(f) > 0 {
+			known[f[0]] = true
+			removed[f[0]] = len(f) > 1 && f[1] == "removed"
+		}
+	}
+	// A removed flag no longer turns its tool off.
+	if !known[requiredOff] || removed[requiredOff] {
+		return nil, fmt.Errorf("no %s feature to turn off", requiredOff)
+	}
+	var off []string
+	for _, name := range offFeatures {
+		if known[name] {
+			off = append(off, name)
+		}
+	}
+	return off, nil
+}
+
+// mcpServers names the MCP servers Codex would start in dir with the run's
+// features off: a plugin's server isn't in config.toml, so naming it in -c
+// breaks the config.
+func mcpServers(ctx context.Context, command, dir string, off []string) ([]string, error) {
+	a := []string{"mcp", "list", "--json"}
+	if slices.Contains(off, "plugins") {
+		a = append(a, disabled("plugins")...)
+	}
+	out, err := list(ctx, command, dir, a...)
+	if err != nil {
+		return nil, err
+	}
+	var servers []struct {
 		Name    string `json:"name"`
 		Enabled bool   `json:"enabled"`
 	}
-	if err := json.Unmarshal(out, &list); err != nil {
+	if err := json.Unmarshal(out, &servers); err != nil {
 		return nil, fmt.Errorf("unreadable server list: %w", err)
 	}
 	var names []string
-	for _, s := range list {
+	for _, s := range servers {
 		if s.Enabled {
 			names = append(names, s.Name)
 		}

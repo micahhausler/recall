@@ -21,7 +21,7 @@ const skillsUsage = `Usage:
 Lists every skill it can find with how often sessions invoked it, by the
 model or by slash command, and flags retirement candidates. The skill list
 is the runner's own, as a session started in your home directory sees it
-(plugin skills as plugin:skill), plus the skills directory of each other
+(plugin skills as plugin:skill), plus the skill directories of each other
 enabled agent and any --skills-dir. A project skill counts as found when
 the transcript recorded where it loaded from.
 `
@@ -91,7 +91,7 @@ func cmdSkills(o skillsOpts) int {
 }
 
 // names is what's taken on this machine: the skills the runner's harness
-// reports for a session started in home, the skills directory of each
+// reports for a session started in home, the skill directories of each
 // other enabled harness, any extra skill directories, and every slash
 // command the runner's harness accepts. Commands are its startup list plus
 // the built-ins sessions actually ran, since a headless session doesn't
@@ -127,8 +127,8 @@ func takenNames(ctx context.Context, env *archiveEnv, extra []string, evs []even
 	for _, h := range env.harnesses {
 		if h.Name() != env.settings.Learn.Runner {
 			// Only the runner's CLI runs; another agent's skills come from disk.
-			if dir := config.DefaultSkills(h.Name(), env.home); dir != "" {
-				if found, err := skills.Discover([]string{dir}); err == nil {
+			if dirs := config.SkillDirs(h.Name(), env.home); len(dirs) > 0 {
+				if found, err := skills.Discover(dirs); err == nil {
 					n.skills = append(n.skills, found...)
 				}
 			}

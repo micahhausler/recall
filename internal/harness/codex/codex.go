@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,14 +73,15 @@ func (c *adapter) ReadSessionFile(p, host string) ([]events.Event, error) {
 	return c.ReadSession(f, session, host)
 }
 
-// ContextFiles is AGENTS.override.md when it exists, which Codex loads in
-// place of AGENTS.md, else AGENTS.md.
+// ContextFiles is AGENTS.override.md when it isn't blank, which Codex
+// loads in place of AGENTS.md, else AGENTS.md.
 func (c *adapter) ContextFiles() []string {
-	for _, name := range []string{"AGENTS.override.md", "AGENTS.md"} {
-		p := filepath.Join(c.root(), name)
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
-			return []string{p}
-		}
+	if p := filepath.Join(c.root(), "AGENTS.override.md"); config.OverrideLoaded(p) {
+		return []string{p}
+	}
+	p := filepath.Join(c.root(), "AGENTS.md")
+	if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+		return []string{p}
 	}
 	return nil
 }
@@ -95,11 +97,44 @@ var skillRE = regexp.MustCompile(`([^\s'"=]*/([^/\s'"]+))/SKILL\.md(?:$|[\s'";|&
 // plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>.
 var pluginSkillRE = regexp.MustCompile(`/plugins/cache/[^/]+/([^/]+)/[^/]+/skills/[^/]+$`)
 
-// skillRead is the skill a command reads, by its SKILL.md path. A plugin's
+// readCommands are the plain reads that open a skill.
+var readCommands = map[string]bool{"cat": true, "bat": true, "batcat": true, "head": true, "tail": true,
+	"less": true, "more": true, "nl": true, "sed": true}
+
+// quietRE is a redirection that writes no file: to /dev/null or another
+// descriptor.
+var quietRE = regexp.MustCompile(`\d*>>?\s*/dev/null|\d*>&\d+`)
+
+// segmentRE splits a command line into its simple commands.
+var segmentRE = regexp.MustCompile(`&&|\|\||[;|&\n]`)
+
+// skillRead is the skill a command reads, by its SKILL.md path, when one of
+// its simple commands is a plain read of that file: no write, no
+// redirection into a file, and a name with no glob or variable. A plugin's
 // skill is <plugin>:<skill>, as Codex names it.
 func skillRead(command string) (name, dir string, ok bool) {
-	m := skillRE.FindStringSubmatch(command)
-	if m == nil {
+	for _, seg := range segmentRE.Split(quietRE.ReplaceAllString(command, ""), -1) {
+		if name, dir, ok = skillReadIn(seg); ok {
+			return name, dir, true
+		}
+	}
+	return "", "", false
+}
+
+func skillReadIn(seg string) (name, dir string, ok bool) {
+	fields := strings.Fields(seg)
+	if len(fields) == 0 || strings.ContainsAny(seg, "<>") || !readCommands[path.Base(fields[0])] {
+		return "", "", false
+	}
+	if path.Base(fields[0]) == "sed" {
+		for _, f := range fields[1:] {
+			if strings.HasPrefix(f, "-i") || strings.HasPrefix(f, "--in-place") {
+				return "", "", false
+			}
+		}
+	}
+	m := skillRE.FindStringSubmatch(seg)
+	if m == nil || strings.ContainsAny(m[1], "*?[]{}") || strings.Contains(m[2], "$") {
 		return "", "", false
 	}
 	name, dir = m[2], m[1]
@@ -109,24 +144,59 @@ func skillRead(command string) (name, dir string, ok bool) {
 	return name, dir, true
 }
 
-// typedPrompt is the text of a user message a person typed, or "" for one
-// Codex wrote: every content kind is user.text, or, in a rollout from
-// before content kinds, the text doesn't open with a tag.
-func typedPrompt(text string, kinds []string) string {
+// wrapperTags open the user messages Codex writes itself, in a rollout
+// from before content kinds.
+var wrapperTags = []string{"environment_context", "user_instructions", "user_shell_command", "turn_aborted",
+	"subagent_notification", "skill", "INSTRUCTIONS", "user_action", "hook_prompt", "ide_context", "system-reminder"}
+
+// opensTag reports whether text starts with <tag>, <tag/>, or <tag ...>.
+func opensTag(text, tag string) bool {
+	rest, ok := strings.CutPrefix(text, "<"+tag)
+	return ok && (rest == "" || strings.ContainsRune(">/ \n", rune(rest[0])))
+}
+
+// imageTag reports whether a text item is the tag Codex puts around an
+// attached image, which carries the user.text kind.
+func imageTag(text string) bool {
 	text = strings.TrimSpace(text)
-	if text == "" {
-		return ""
+	return text == "</image>" || opensTag(text, "image") && strings.HasSuffix(text, ">") && !strings.Contains(text, "\n")
+}
+
+// wrapped reports whether a text item is one Codex wrote: a wrapper tag,
+// AGENTS.md's header, or an image tag.
+func wrapped(text string) bool {
+	text = strings.TrimSpace(text)
+	if imageTag(text) || strings.HasPrefix(text, "# AGENTS.md instructions for ") {
+		return true
 	}
-	if len(kinds) > 0 {
-		for _, k := range kinds {
-			if k != "user.text" {
-				return ""
-			}
+	for _, tag := range wrapperTags {
+		if opensTag(text, tag) {
+			return true
 		}
-		return text
 	}
-	if strings.HasPrefix(text, "<") {
+	return false
+}
+
+// typedPrompt is the text a person typed in a user message, or "" for a
+// message Codex wrote: its user.text items, or, in a rollout from before
+// content kinds or whose kinds don't line up with its items, its text
+// items that aren't Codex's own wrappers. Attachments drop out.
+func typedPrompt(content []contentItem, kinds []string) string {
+	byKind := len(kinds) > 0 && len(kinds) == len(content)
+	if len(kinds) > 0 && !slices.Contains(kinds, "user.text") {
 		return ""
 	}
-	return text
+	var parts []string
+	for i, ci := range content {
+		if ci.Type != "input_text" {
+			continue
+		}
+		if byKind && (kinds[i] != "user.text" || imageTag(ci.Text)) || !byKind && wrapped(ci.Text) {
+			continue
+		}
+		if t := strings.TrimSpace(ci.Text); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
