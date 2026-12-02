@@ -152,7 +152,7 @@ func TestInitReconfigure(t *testing.T) {
 			t.Errorf("--reconfigure didn't ask %q:\n%s", q, out)
 		}
 	}
-	for _, want := range []string{"your crontab: removes the line for the timer", "then recall config doctor, which puts back the timer when you say yes"} {
+	for _, want := range []string{"your crontab: removes the line for the timer", "then `recall config doctor`, which puts back the timer when you say yes"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("a no on --reconfigure doesn't say %q:\n%s", want, out)
 		}
@@ -291,7 +291,7 @@ func TestInitReconfigureReplacesStepJob(t *testing.T) {
 	out := h.runInit(t, enter+enter+enter+"5"+enter+enter, "--reconfigure")
 	for _, want := range []string{"turns off recall-map, which it replaces", "turn off the recur job recall-map",
 		"your crontab: removes the line for the recur job recall-map", "your crontab: adds the line for the timer",
-		"then recall config doctor, which removes the timer and puts back recall-map when you say yes"} {
+		"then `recall config doctor`, which removes the timer and puts back recall-map when you say yes"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q:\n%s", want, out)
 		}

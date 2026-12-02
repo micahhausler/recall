@@ -34,6 +34,12 @@ var commandAudience = map[string]bool{
 	"completion":    false,
 }
 
+// TestMain pins stdoutWidth so a run in a terminal matches one in CI.
+func TestMain(m *testing.M) {
+	stdoutWidth = func() int { return 0 }
+	os.Exit(m.Run())
+}
+
 // capture runs recall with args and returns its exit code, stdout, and
 // stderr.
 func capture(t *testing.T, args ...string) (int, string, string) {

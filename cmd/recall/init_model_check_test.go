@@ -41,7 +41,7 @@ func TestInitModelCheckFails(t *testing.T) {
 	h := newInitHome(t, vetSessions)
 	h.runner.pingErr = errors.New("not signed in: " + h.home + "/.claude\nsecond line")
 	out := h.runInit(t, freshDefaults)
-	want := "warning: claude didn't answer a test prompt (not signed in: ~/.claude); check that claude is signed in and takes learn.observe_model, then run recall observe"
+	want := "warning: claude didn't answer a test prompt (not signed in: ~/.claude); check that claude is signed in and takes learn.observe_model, then run `recall observe`"
 	if !strings.Contains(out, want) || strings.Contains(out, "second line") {
 		t.Errorf("want %q in:\n%s", want, out)
 	}

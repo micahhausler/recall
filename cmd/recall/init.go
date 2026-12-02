@@ -136,7 +136,7 @@ func checkInitFlags(c *cobra.Command, f *initFlags, join string) error {
 			return exitCode(2)
 		}
 		if f.claim {
-			fmt.Fprintln(os.Stderr, "recall: --join never takes the claim; join, then run recall init --claim")
+			fmt.Fprintln(os.Stderr, "recall: --join never takes the claim; join, then run `recall init --claim`")
 			return exitCode(2)
 		}
 		f.joinBucket = b
@@ -151,6 +151,7 @@ func initPrompter(f initFlags) (ask *prompt.Prompter, code int, ok bool) {
 	if interactive {
 		ask = prompt.New(initStdin, os.Stdout, initRaw)
 		ask.Asked = initAsked
+		ask.Width = stdoutWidth
 	}
 	if f.claim && !interactive && !f.dryRun {
 		fmt.Fprintln(os.Stderr, "recall: run `recall init --claim` in a terminal; it asks before it moves the claim")
@@ -286,6 +287,7 @@ func (r *initRun) summarize() error {
 	notePrices(plan, after.Learn.Runner)
 	sum := gatherInitSummary(r.ctx, r.env, after, plan, notes, r.base, r.storeClaim, r.ch, r.sv)
 	sum.storeLater = storeLater(r.env) || (r.ch.s3 != nil && !r.ch.s3.join)
+	sum.width = stdoutWidth()
 	if r.ch.s3 != nil {
 		sum.s3, sum.join, sum.awsCalls = true, r.ch.s3.join, r.ch.s3.calls(after.Host, r.ch.proposes, r.ch.proposes && r.ch.proposeNow && r.ch.window != "")
 		sum.s3Weekly = s3Weekly(r.env)
@@ -294,8 +296,9 @@ func (r *initRun) summarize() error {
 	_, sum.runnerSet = r.c.Get("learn.runner")
 	r.installTimer = sum.schedStale && sum.schedErr == nil
 	r.schedErr = sum.schedErr
-	writeInitSummary(os.Stdout, sum)
-	return nil
+	out := wrapOut(os.Stdout)
+	writeInitSummary(out, sum)
+	return out.Flush()
 }
 
 // initConfirmQuestion closes every init; proposeNowQuestion follows
@@ -335,7 +338,7 @@ func (r *initRun) s3Confirmed() (code int, done bool) {
 		return 0, false
 	case p.join:
 		if err := p.readStore(r.ctx); err != nil {
-			fmt.Printf("init: %s; nothing changed.\n", errText(err))
+			say("init: %s; nothing changed.\n", errText(err))
 			return 1, true
 		}
 		return 0, false
@@ -347,7 +350,7 @@ func (r *initRun) s3Confirmed() (code int, done bool) {
 	r.ch.answers.S3 = p.answer()
 	if holder := p.claim; holder != "" && holder != r.after.Host {
 		r.ch.proposes, r.ch.answers.Proposes = false, false
-		fmt.Printf("claim: %s is this store's proposing machine, so this machine archives and observes only, and init writes no review or repo keys; "+
+		say("claim: %s is this store's proposing machine, so this machine archives and observes only, and init writes no review or repo keys; "+
 			"if %s is gone, `recall init --claim` moves the claim here\n", holder, holder)
 	}
 	plan, _ := config.Fresh(r.c, r.ch.answers, os.Getenv("PATH"))
@@ -366,7 +369,7 @@ func (r *initRun) writeConfig() error {
 		}
 	}
 	if len(r.plan) > 0 {
-		fmt.Printf("config: set %d key(s) in %s\n", len(r.plan), tilde(filepath.Join(filepath.Dir(r.base), "config.d", config.SetFile), r.env.home))
+		say("config: set %d key(s) in %s\n", len(r.plan), tilde(filepath.Join(filepath.Dir(r.base), "config.d", config.SetFile), r.env.home))
 	}
 	return nil
 }
@@ -382,7 +385,7 @@ func (r *initRun) setUp() int {
 	r.env = env
 	if r.ch.s3 != nil {
 		if msg := s3Overridden(r.base, env.settings.Store.S3, r.ch.s3, env.home); msg != "" {
-			fmt.Println(msg)
+			say("%s\n", msg)
 			r.ch.proposes, r.ch.proposeNow = false, false
 		}
 	}
@@ -398,11 +401,13 @@ func (r *initRun) setUp() int {
 	case r.installTimer:
 		timerErr = installTimer(r.env)
 	case declared:
-		fmt.Printf("timer: %s is installed and current; nothing changed\n", config.SyncJob)
+		say("timer: %s is installed and current; nothing changed\n", config.SyncJob)
 	}
 	claude := r.warn()
 	answered := r.checkModel()
-	initKiroPower(r.ctx, os.Stdout, r.env.settings)
+	out := wrapOut(os.Stdout)
+	initKiroPower(r.ctx, out, r.env.settings)
+	_ = out.Flush()
 	if code := learnRulesSync(r.ctx, r.env); code != 0 {
 		return code
 	}
@@ -425,12 +430,12 @@ func (r *initRun) checkModel() bool {
 	}
 	sent, err := initModelCheck(r.ctx, r.env)
 	if err != nil {
-		fmt.Printf("warning: %s didn't answer a test prompt (%s); check that %s is signed in and takes learn.observe_model, then run recall observe\n",
+		say("warning: %s didn't answer a test prompt (%s); check that %s is signed in and takes learn.observe_model, then run `recall observe`\n",
 			cli, scrubOut(firstLine(err)), cli)
 		return false
 	}
 	if sent {
-		fmt.Printf("model: %s answered a test prompt\n", cli)
+		say("model: %s answered a test prompt\n", cli)
 	}
 	return true
 }

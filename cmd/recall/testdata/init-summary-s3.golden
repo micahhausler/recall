@@ -18,7 +18,7 @@ Leaves this machine:
 Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
   and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,
   stored observations, and the session text sent to the model; a secret in any other shape gets
-  through. Turn it off: recall config set archive-chats.redact false
+  through. Turn it off: `recall config set archive-chats.redact false`
 
 Cost:
   - now: 10 session(s) from the last 30 days to observe and 2 to judge against your rules: 12 observe call(s), about $0.25 (about 36k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time; init runs them once you confirm
@@ -37,7 +37,7 @@ Writes:
   - observations in s3://chat-archive-123456789012-us-west-2-an/, and state in ~/.local/state/recall/
 
 Undo:
-  - rm ~/.config/recall/config.d/90-set.local.toml
-  - rm -r ~/.local/state/recall
+  - `rm ~/.config/recall/config.d/90-set.local.toml`
+  - `rm -r ~/.local/state/recall`
   - delete s3://chat-archive-123456789012-us-west-2-an/learn/reducer and s3://chat-archive-123456789012-us-west-2-an/learn/proposer
-  - then recall config doctor, which removes the timer when you say yes
+  - then `recall config doctor`, which removes the timer when you say yes

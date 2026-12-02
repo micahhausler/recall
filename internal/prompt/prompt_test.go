@@ -261,3 +261,105 @@ func TestAskedHearsEachQuestion(t *testing.T) {
 		t.Errorf("asked = %q, want %q", got, want)
 	}
 }
+
+func TestWidthWrapsQuestionsAndOptions(t *testing.T) {
+	long := []Option{
+		{Label: "the last 7 days: 3 observe call(s), about $0.06 (about 9.0k input tokens on sonnet)"},
+		{Label: "opus", Unavailable: "claude isn't on PATH, so it can't run here"},
+	}
+	for _, width := range []int{40, 80} {
+		p, _, out := newFake("\r")
+		p.Width = func() int { return width }
+		if _, err := p.Choose("See results now? Init observes your sessions after you confirm.", "", long, 0); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range strings.Split(out.String(), "\r\n") {
+			if len(l) > width {
+				t.Errorf("width %d: line %q is %d long", width, l, len(l))
+			}
+		}
+		if !strings.Contains(out.String(), "\r\n     ") {
+			t.Errorf("width %d: no continuation under the label:\n%q", width, out.String())
+		}
+	}
+
+	p, _, out := newFake("\r")
+	p.Width = func() int { return 40 }
+	if _, err := p.Choose("Q", "", long, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := "  1. the last 7 days: 3 observe call(s),\r\n     about $0.06 (about 9.0k input\r\n     tokens on sonnet)\r\n" +
+		"  2. opus (unavailable: claude isn't on\r\n     PATH, so it can't run here)\r\n"
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("Choose at 40 =\n%q\nwant it to hold\n%q", out.String(), want)
+	}
+
+	p, _, out = newFake("x\r")
+	p.Width = func() int { return 40 }
+	if _, err := p.Ask("Which bucket should recall store archives in?", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "\r\nWhich bucket should recall store\r\narchives in?\r\n") {
+		t.Errorf("Ask at 40 = %q", out.String())
+	}
+
+	p, _, out = newFake("\r")
+	p.Width = func() int { return 40 }
+	if _, err := p.Confirm("Move the claim from laptop-a to this machine now?", true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "Move the claim from laptop-a to this\r\nmachine now? [Y/n] ") {
+		t.Errorf("Confirm at 40 = %q", out.String())
+	}
+}
+
+// A row wider than the terminal would wrap and throw off the redraw.
+func TestPickClipsRowsToWidth(t *testing.T) {
+	items := []Item{{Label: "~/src/example.com/you/notes", Note: "a note long enough to wrap"}, {Label: "b"}}
+	for _, tc := range []struct {
+		name, keys string
+		want       []string
+	}{
+		{"label too wide", "\x1b[B\r", []string{"> [ ] ...example.com/you/notes\r\n"}},
+		{"long filter", "~/src/example.com/you/notes\r", []string{"filter: ...ample.com/you/notes\r\n", "> [ ] ...example.com/you/notes\r\n"}},
+	} {
+		p, _, out := newFake(tc.keys)
+		p.Width = func() int { return 30 }
+		if _, err := p.Pick("Which repos may get proposals to their own context files?", "", items); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range strings.Split(out.String(), "\r\n") {
+			if i := strings.LastIndex(l, "\x1b[J"); i >= 0 {
+				l = l[i+3:]
+			}
+			if len(l) > 30 {
+				t.Errorf("%s: line %q is %d long", tc.name, l, len(l))
+			}
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%s: no %q in\n%q", tc.name, want, out.String())
+			}
+		}
+	}
+}
+
+// A row cuts its note before its label, and the label's head before its tail.
+func TestPickRow(t *testing.T) {
+	const label, note = "~/src/example.com/you/notes", "a note long enough to wrap"
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{0, "> [ ] " + label + "  " + note},
+		{80, "> [ ] " + label + "  " + note},
+		{45, "> [ ] " + label + "  a note..."},
+		{35, "> [ ] " + label},
+		{33, "> [ ] " + label},
+		{30, "> [ ] ...example.com/you/notes"},
+	} {
+		if got := pickRow("> [ ] ", label, note, tc.width); got != tc.want {
+			t.Errorf("pickRow at %d = %q, want %q", tc.width, got, tc.want)
+		}
+	}
+}

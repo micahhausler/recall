@@ -278,8 +278,8 @@ func TestInitS3FirstMachine(t *testing.T) {
 		"bucket: the run profile recall-run wrote and deleted learn/write-check/laptop-a",
 		"apply: 1 change(s) for review",
 		"On each other machine, run this and choose the run profile recall-run when init asks:\n       recall init --join s3://" + testBucket + "\n",
-		"if init creates s3://" + testBucket + ", it stays until you delete it: aws s3api delete-bucket --bucket " + testBucket + " --region us-west-2, once it is empty",
-		"bucket: created s3://" + testBucket + " in us-west-2, with the HTTPS-only policy; aws s3api delete-bucket --bucket " + testBucket + " --region us-west-2 deletes it once it is empty",
+		"if init creates s3://" + testBucket + ", it stays until you delete it: `aws s3api delete-bucket --bucket " + testBucket + " --region us-west-2`, once it is empty",
+		"bucket: created s3://" + testBucket + " in us-west-2, with the HTTPS-only policy; `aws s3api delete-bucket --bucket " + testBucket + " --region us-west-2` deletes it once it is empty",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q", want)
@@ -464,8 +464,8 @@ func TestInitS3WriteDenied(t *testing.T) {
 		"observations wait in ~/.local/state/recall/pending",
 		"backfill: observing 6 session(s)",
 		"recall report shows this again any time.",
-		"run recall init again",
-		"The first recall sync after that uploads what waits here and proposes",
+		"run `recall init` again",
+		"The first `recall sync` after that uploads what waits here and proposes",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q", want)
@@ -537,7 +537,7 @@ func TestInitS3PolicyDeniedThenRerun(t *testing.T) {
 			"  aws s3api put-bucket-policy --bucket " + testBucket + " --region us-west-2 --policy '{",
 		`"aws:SecureTransport":"false"`,
 		"No config was written and no claim was taken.",
-		"Then run recall init again to finish: it finds the bucket and only prints the HTTPS-only statement, and never puts a policy.",
+		"Then run `recall init` again to finish: it finds the bucket and only prints the HTTPS-only statement, and never puts a policy.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q:\n%s", want, out)
@@ -619,7 +619,7 @@ func TestInitS3UndoDeletesOnlyItsBucket(t *testing.T) {
 	h.admin.exists = true
 	writeConfig(t, h.home, "[store.s3]\nbucket = \""+testBucket+"\"\n")
 	out := h.runInit(t, s3FirstKeys)
-	if !strings.Contains(out, "if init creates s3://"+testBucket+", it stays until you delete it: aws s3api delete-bucket --bucket "+testBucket+" --region us-west-2") ||
+	if !strings.Contains(out, "if init creates s3://"+testBucket+", it stays until you delete it: `aws s3api delete-bucket --bucket "+testBucket+" --region us-west-2`") ||
 		strings.Contains(out, "deletes it once it is empty") {
 		t.Errorf("an existing configured bucket:\n%s", out)
 	}

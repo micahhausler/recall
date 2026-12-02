@@ -18,11 +18,14 @@ import (
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/wrap"
 )
 
 // initSummary is what init will do, gathered before it writes anything.
 type initSummary struct {
 	home string
+	// width is stdoutWidth when the summary was gathered.
+	width int
 	// s is the settings once the plan is written.
 	s     *config.Settings
 	plan  []config.KV
@@ -528,15 +531,19 @@ func (v *summaryView) leaves() {
 // redaction prints the redaction paragraph.
 func (v *summaryView) redaction() {
 	w, s := v.w, v.s
+	text := "Redaction: off (archive-chats.redact = false); weekly archives, stored observations, and the\n" +
+		"  session text sent to the model keep secret-shaped text as it is."
 	if s.Archive.Redact {
-		fmt.Fprintln(w, "\nRedaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,")
-		fmt.Fprintln(w, "  and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,")
-		fmt.Fprintln(w, "  stored observations, and the session text sent to the model; a secret in any other shape gets")
-		fmt.Fprintln(w, "  through. Turn it off: recall config set archive-chats.redact false")
-	} else {
-		fmt.Fprintln(w, "\nRedaction: off (archive-chats.redact = false); weekly archives, stored observations, and the")
-		fmt.Fprintln(w, "  session text sent to the model keep secret-shaped text as it is.")
+		text = "Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,\n" +
+			"  and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,\n" +
+			"  stored observations, and the session text sent to the model; a secret in any other shape gets\n" +
+			"  through. Turn it off: `recall config set archive-chats.redact false`"
 	}
+	// narrower than the hand wrap
+	if v.sum.width > 0 && v.sum.width < 100 {
+		text = wrap.Hang(strings.ReplaceAll(text, "\n  ", " "), 2, v.sum.width)
+	}
+	fmt.Fprintf(w, "\n%s\n", text)
 }
 
 // cost prints the cost now and per week.
@@ -595,7 +602,7 @@ func (v *summaryView) contextFiles() {
 		if c.root != "" {
 			fmt.Fprintf(w, "  - %s: in the git checkout %s\n", t(c.path), t(c.root))
 		} else {
-			fmt.Fprintf(w, "  - %s: not in a git checkout, and review needs one; fix: %s\n", t(c.path), gitInitFix(c.path, v.home))
+			fmt.Fprintf(w, "  - %s: not in a git checkout, and review needs one; fix: %s\n", t(c.path), gitInitFix(c.path, v.home, "`"))
 		}
 	}
 }
@@ -661,7 +668,7 @@ func (v *summaryView) writes() {
 		}
 	}
 	if sum.kiroSkills != "" {
-		fmt.Fprintf(w, "  - Kiro CLI's powers: the %s, through %s powers install\n", sum.kiroSkills, kiroPowerCLI)
+		fmt.Fprintf(w, "  - Kiro CLI's powers: the %s, through `%s powers install`\n", sum.kiroSkills, kiroPowerCLI)
 	}
 	switch {
 	case observesNow:
@@ -684,7 +691,7 @@ func (v *summaryView) undo() {
 		if sum.setFileExists {
 			fmt.Fprintf(w, "  - remove the keys above from %s\n", t(sum.setFile))
 		} else {
-			fmt.Fprintf(w, "  - rm %s\n", t(sum.setFile))
+			fmt.Fprintf(w, "  - `rm %s`\n", t(sum.setFile))
 		}
 	}
 	var dirs []string
@@ -694,10 +701,10 @@ func (v *summaryView) undo() {
 	if !sum.stateExists {
 		dirs = append(dirs, strings.TrimSuffix(state, "/"))
 	} else if !sum.ledgerExists {
-		fmt.Fprintf(w, "  - rm %s\n", t(config.LedgerPath(home)))
+		fmt.Fprintf(w, "  - `rm %s`\n", t(config.LedgerPath(home)))
 	}
 	if len(dirs) > 0 {
-		fmt.Fprintf(w, "  - rm -r %s\n", strings.Join(dirs, " "))
+		fmt.Fprintf(w, "  - `rm -r %s`\n", strings.Join(dirs, " "))
 	}
 	if sum.newClaim && !(s.Store.Kind == "fs" && sum.storeNew) {
 		fmt.Fprintf(w, "  - delete %s\n", claimKey)
@@ -726,15 +733,15 @@ func (v *summaryView) undo() {
 			does = append(does, "puts back "+strings.Join(removed, ", "))
 		}
 		if len(does) > 0 {
-			fmt.Fprintf(w, "  - then recall config doctor, which %s when you say yes\n", strings.Join(does, " and "))
+			fmt.Fprintf(w, "  - then `recall config doctor`, which %s when you say yes\n", strings.Join(does, " and "))
 		}
 	}
 	if sum.kiroSkills != "" {
-		fmt.Fprintf(w, "  - %s powers uninstall recall\n", kiroPowerCLI)
+		fmt.Fprintf(w, "  - `%s powers uninstall recall`\n", kiroPowerCLI)
 	}
 	if sum.mayCreate {
 		b := s.Store.S3.Bucket
-		fmt.Fprintf(w, "  - if init creates s3://%s, it stays until you delete it: aws s3api delete-bucket --bucket %s --region %s, once it is empty\n", b, b, s.Store.S3.Region)
+		fmt.Fprintf(w, "  - if init creates s3://%s, it stays until you delete it: `aws s3api delete-bucket --bucket %s --region %s`, once it is empty\n", b, b, s.Store.S3.Region)
 	}
 	if len(sum.awsCalls) > 0 {
 		fmt.Fprintln(w, "\nAWS calls, after you confirm:")

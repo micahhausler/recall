@@ -88,9 +88,9 @@ func TestInitAdvancedNoAppNoLogin(t *testing.T) {
 	h.setGHLogin(t, "")
 	setGitHubApp(t, false)
 	out := h.runInit(t, plainPR+enter+"1"+enter+enters(11)+noNow+enter, "--advanced")
-	for _, want := range []string{"recall-github-app-fake isn't on PATH; brew install --cask recall-github-app",
+	for _, want := range []string{"recall-github-app-fake isn't on PATH; `brew install --cask recall-github-app` installs it, then `recall init --advanced --reconfigure` asks again",
 		"is unavailable: recall-github-app-fake isn't on PATH", "Answer [2]: ",
-		"No default: gh api user didn't print your login"} {
+		"No default: `gh api user` didn't print your login"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output misses %q:\n%s", want, out)
 		}

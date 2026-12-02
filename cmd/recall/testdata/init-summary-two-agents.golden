@@ -18,7 +18,7 @@ Leaves this machine:
 Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
   and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,
   stored observations, and the session text sent to the model; a secret in any other shape gets
-  through. Turn it off: recall config set archive-chats.redact false
+  through. Turn it off: `recall config set archive-chats.redact false`
 
 Cost:
   - now: 6 session(s) from the last 30 days to observe and 0 to judge against your rules: 6 observe call(s), about $0.13 (about 22k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time; init runs them once you confirm
@@ -27,7 +27,7 @@ Cost:
 
 Context files:
   - ~/.claude/CLAUDE.md: in the git checkout ~/.claude
-  - ~/.kiro/steering/AGENTS.md: not in a git checkout, and review needs one; fix: git init ~/.kiro/steering
+  - ~/.kiro/steering/AGENTS.md: not in a git checkout, and review needs one; fix: `git init ~/.kiro/steering`
 
 Writes:
   - ~/.config/recall/config.d/90-set.local.toml: harness.kiro.enabled, learn.runner, store.kind, store.path, learn.review, recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command, recur.env
@@ -35,12 +35,12 @@ Writes:
   - ~/recall-store/learn/reducer and ~/recall-store/learn/proposer: name this machine as the store's proposing machine
   - ~/.local/state/recall/ledger.json: the rules in your context files
   - your crontab: adds the line for the timer, which runs `recall recur run recall-sync`
-  - Kiro CLI's powers: the keep skill, through kiro-cli powers install
+  - Kiro CLI's powers: the keep skill, through `kiro-cli powers install`
   - observations in ~/recall-store/, and state in ~/.local/state/recall/
   - ~/.claude/.git/: a review branch with the proposals
 
 Undo:
-  - rm ~/.config/recall/config.d/90-set.local.toml
-  - rm -r ~/recall-store ~/.local/state/recall
-  - then recall config doctor, which removes the timer when you say yes
-  - kiro-cli powers uninstall recall
+  - `rm ~/.config/recall/config.d/90-set.local.toml`
+  - `rm -r ~/recall-store ~/.local/state/recall`
+  - then `recall config doctor`, which removes the timer when you say yes
+  - `kiro-cli powers uninstall recall`

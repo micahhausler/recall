@@ -133,7 +133,7 @@ func (q *initQuestions) askStore() error {
 func (q *initQuestions) s3Answer(p *s3Setup, err error) error {
 	var stop errStop
 	if errors.As(err, &stop) {
-		fmt.Printf("\ninit: %s; nothing changed.\n", stop.msg)
+		say("\ninit: %s; nothing changed.\n", stop.msg)
 		q.ch.stop = true
 		return nil
 	}
@@ -286,7 +286,7 @@ func askWindow(ask *prompt.Prompter, env *archiveEnv, sv sessionSurvey, ch *init
 		return ask.Choose(question, help, opts, def)
 	}
 	if why := cantObserve(env, sv); why != "" {
-		fmt.Printf("\nSee results now? Not offered: %s\n", why)
+		say("\nSee results now? Not offered: %s\n", why)
 		return nil
 	}
 	opts := make([]prompt.Option, 0, len(initWindows)+1)
@@ -344,7 +344,7 @@ func ghSignedIn(ctx context.Context) error {
 		return fmt.Errorf("%s isn't installed", initGH)
 	}
 	if err := exec.CommandContext(ctx, initGH, "auth", "status").Run(); err != nil {
-		return fmt.Errorf("%s isn't signed in; run gh auth login, then recall init --reconfigure", initGH)
+		return fmt.Errorf("%s isn't signed in; run `gh auth login`, then `recall init --reconfigure`", initGH)
 	}
 	return nil
 }

@@ -386,9 +386,12 @@ func TestGitInitFix(t *testing.T) {
 		"/home/you/.kiro/steering/AGENTS.md":   "git init ~/.kiro/steering",
 		"/home/you/src/notes/context/RULES.md": "git init ~/src/notes/context",
 	} {
-		if got := gitInitFix(target, home); got != want {
+		if got := gitInitFix(target, home, ""); got != want {
 			t.Errorf("gitInitFix(%q) = %q, want %q", target, got, want)
 		}
+	}
+	if got, want := gitInitFix("/home/you/.claude/CLAUDE.md", home, "`"), "`git init ~/.claude`, with a .gitignore that ignores everything there but CLAUDE.md"; got != want {
+		t.Errorf("gitInitFix in backticks = %q, want %q", got, want)
 	}
 }
 

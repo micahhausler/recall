@@ -157,7 +157,7 @@ func TestPrintPolicies(t *testing.T) {
 		t.Errorf("setup actions = %v", SetupActions)
 	}
 	var out bytes.Buffer
-	if err := PrintPolicies(&out, bkt, "us-west-2", []string{"claude"}); err != nil {
+	if err := PrintPolicies(&out, bkt, "us-west-2", []string{"claude"}, 0); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"The setup profile needs at least this IAM policy", "The run profile needs this one", `"s3:CreateBucket"`, "learn/write-check/*"} {
@@ -171,7 +171,7 @@ func TestPrintPolicies(t *testing.T) {
 func TestPartitionARNs(t *testing.T) {
 	for region, want := range map[string]string{"cn-north-1": "arn:aws-cn:s3:::b", "us-gov-west-1": "arn:aws-us-gov:s3:::b", "us-west-2": "arn:aws:s3:::b"} {
 		var out bytes.Buffer
-		if err := PrintPolicies(&out, "b", region, []string{"claude"}); err != nil {
+		if err := PrintPolicies(&out, "b", region, []string{"claude"}, 0); err != nil {
 			t.Fatal(err)
 		}
 		doc, _ := json.Marshal(HTTPSOnlyPolicy("b", region))

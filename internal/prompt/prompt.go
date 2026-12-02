@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/micahhausler/recall/internal/wrap"
 	"golang.org/x/term"
 )
 
@@ -121,6 +122,8 @@ type Prompter struct {
 	raw Raw
 	// Asked, when set, hears each question as it is asked.
 	Asked func(k Kind, question string)
+	// Width, when set, is the width to wrap and clip text at; 0 leaves it.
+	Width func() int
 	// afterCR: the last key was \r, so a \n right after it is the same Enter.
 	afterCR bool
 }
@@ -265,6 +268,18 @@ func (p *Prompter) readLine() (string, error) {
 	}
 }
 
+// say prints text wrapped to Width.
+func (p *Prompter) say(text string) {
+	p.printf("%s", wrap.Text(text, p.width()))
+}
+
+func (p *Prompter) width() int {
+	if p.Width == nil {
+		return 0
+	}
+	return p.Width()
+}
+
 func (p *Prompter) asked(k Kind, question string) {
 	if p.Asked != nil {
 		p.Asked(k, question)
@@ -277,16 +292,16 @@ func (p *Prompter) Choose(question, help string, opts []Option, def int) (int, e
 	p.asked(Choice, question)
 	pick := def
 	err := p.withRaw(func() error {
-		p.printf("\n%s\n", question)
+		p.say("\n" + question + "\n")
 		if help != "" {
-			p.printf("%s\n", help)
+			p.say(help + "\n")
 		}
 		for i, o := range opts {
 			line := fmt.Sprintf("  %d. %s", i+1, o.Label)
 			if o.Unavailable != "" {
 				line += " (unavailable: " + o.Unavailable + ")"
 			}
-			p.printf("%s\n", line)
+			p.say(line + "\n")
 		}
 		for {
 			p.printf("Answer [%d]: ", def+1)
@@ -304,7 +319,7 @@ func (p *Prompter) Choose(question, help string, opts []Option, def int) (int, e
 				continue
 			}
 			if why := opts[n-1].Unavailable; why != "" {
-				p.printf("%s is unavailable: %s\n", opts[n-1].Label, why)
+				p.say(fmt.Sprintf("%s is unavailable: %s\n", opts[n-1].Label, why))
 				continue
 			}
 			pick = n - 1
@@ -324,7 +339,8 @@ func (p *Prompter) Confirm(question string, def bool) (bool, error) {
 		if def {
 			hint = "[Y/n]"
 		}
-		p.printf("%s %s ", question, hint)
+		p.say(question + " " + hint)
+		p.printf(" ")
 		line, err := p.readLine()
 		if err != nil {
 			return err
@@ -347,9 +363,9 @@ func (p *Prompter) Ask(question, help, def string, check func(string) error) (st
 	p.asked(Text, question)
 	answer := def
 	err := p.withRaw(func() error {
-		p.printf("\n%s\n", question)
+		p.say("\n" + question + "\n")
 		if help != "" {
-			p.printf("%s\n", help)
+			p.say(help + "\n")
 		}
 		for {
 			if def != "" {
@@ -367,7 +383,7 @@ func (p *Prompter) Ask(question, help, def string, check func(string) error) (st
 			}
 			if check != nil {
 				if err := check(line); err != nil {
-					p.printf("%q is refused: %v\n", line, err)
+					p.say(fmt.Sprintf("%q is refused: %v\n", line, err))
 					continue
 				}
 			}
@@ -390,9 +406,9 @@ func (p *Prompter) Pick(question, help string, items []Item) ([]int, error) {
 		k.checked[i] = it.Checked
 	}
 	err := p.withRaw(func() error {
-		p.printf("\n%s\n", question)
+		p.say("\n" + question + "\n")
 		if help != "" {
-			p.printf("%s\n", help)
+			p.say(help + "\n")
 		}
 		k.shown = k.match()
 		k.draw()
@@ -487,7 +503,7 @@ func (k *picker) draw() {
 		p.printf(format+"\n", args...)
 		k.drawn++
 	}
-	line("filter: %s", string(k.filter))
+	line("filter: %s", clipHead(string(k.filter), p.width()-len("filter: ")))
 	if len(k.shown) == 0 {
 		line("  (no match)")
 	}
@@ -504,13 +520,47 @@ func (k *picker) draw() {
 		if k.checked[i] {
 			box = "[x]"
 		}
-		s := fmt.Sprintf("%s %s %s", mark, box, k.items[i].Label)
-		if k.items[i].Note != "" {
-			s += "  " + k.items[i].Note
-		}
-		line("%s", s)
+		line("%s", pickRow(mark+" "+box+" ", k.items[i].Label, k.items[i].Note, p.width()))
 	}
 	if rest := len(k.shown) - (start + pickRows); rest > 0 {
 		line("  ... %d more; type to filter", rest)
 	}
+}
+
+// pickRow fits a row to width so it is one terminal line: it cuts the
+// note first, and the label's head only when the label alone is too wide,
+// since the label's tail tells repos apart.
+func pickRow(prefix, label, note string, width int) string {
+	row := prefix + label
+	if note != "" {
+		row += "  " + note
+	}
+	n := utf8.RuneCountInString(prefix + label)
+	switch {
+	case width <= 0 || utf8.RuneCountInString(row) <= width:
+		return row
+	case n+len("  ")+len("x...") <= width:
+		return prefix + label + "  " + clip(note, width-n-len("  "))
+	case n <= width:
+		return prefix + label
+	}
+	return prefix + clipHead(label, width-utf8.RuneCountInString(prefix))
+}
+
+// clip cuts s to width, ending it in "...".
+func clip(s string, width int) string {
+	rs := []rune(s)
+	if width <= 3 || len(rs) <= width {
+		return s
+	}
+	return strings.TrimRight(string(rs[:width-3]), " ") + "..."
+}
+
+// clipHead cuts s to width, starting it with "..." and keeping its tail.
+func clipHead(s string, width int) string {
+	rs := []rune(s)
+	if width <= 3 || len(rs) <= width {
+		return s
+	}
+	return "..." + string(rs[len(rs)-(width-3):])
 }

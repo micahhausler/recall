@@ -243,7 +243,7 @@ func resolveRegion(c *config.Config, cfg aws.Config, profile, bucket string) (st
 	}
 	if r := namespaceRegion(bucket); r != "" {
 		if other != "" && other != r {
-			fmt.Printf("\nThe bucket %s is in %s by its name, so init uses %s, not %s.\n", bucket, r, r, other)
+			say("\nThe bucket %s is in %s by its name, so init uses %s, not %s.\n", bucket, r, r, other)
 		}
 		return r, nil
 	}
@@ -251,13 +251,13 @@ func resolveRegion(c *config.Config, cfg aws.Config, profile, bucket string) (st
 		return other, nil
 	}
 	return "", stopf("the AWS profile %s names no region; set one with `aws configure set region <region> --profile %s`, "+
-		"or `recall config set store.s3.region <region>`, then run recall init again", profileName(profile), profileName(profile))
+		"or `recall config set store.s3.region <region>`, then run `recall init` again", profileName(profile), profileName(profile))
 }
 
 // accountFix is the message when no source names the account.
 func accountFix(profile, region string) string {
 	return fmt.Sprintf("init can't tell the AWS account of the profile %s; name the bucket with `recall config set store.s3.bucket <name>`, "+
-		"such as chat-archive-<account id>-%s-an, then run recall init again", profileName(profile), region)
+		"such as chat-archive-<account id>-%s-an, then run `recall init` again", profileName(profile), region)
 }
 
 // askS3First asks the first machine's two profiles, names the bucket, and
@@ -270,9 +270,9 @@ func askS3First(ctx context.Context, ask *prompt.Prompter, c *config.Config, env
 		return nil, err
 	}
 	if p.endpoint == "" {
-		fmt.Println("\nSetting up and running need different permissions, so init asks for two AWS profiles from ~/.aws/config.")
+		say("\nSetting up and running need different permissions, so init asks for two AWS profiles from ~/.aws/config.\n")
 		if len(profiles) == 0 {
-			fmt.Println("~/.aws/config names no profile, so both use the default credential chain.")
+			say("~/.aws/config names no profile, so both use the default credential chain.\n")
 		}
 	}
 	if p.run, err = chooseProfile(ask, "Which AWS profile runs recall on every machine?",
@@ -296,9 +296,9 @@ func askS3First(ctx context.Context, ask *prompt.Prompter, c *config.Config, env
 	}
 	if p.endpoint != "" {
 		if p.bucket == "" {
-			return nil, stopf("store.s3.endpoint is set, so init creates no bucket; name yours with `recall config set store.s3.bucket <name>`, then run recall init again")
+			return nil, stopf("store.s3.endpoint is set, so init creates no bucket; name yours with `recall config set store.s3.bucket <name>`, then run `recall init` again")
 		}
-		fmt.Printf("\nThe store is the bucket %s at %s. store.s3.endpoint is set, so init creates no bucket and sets no policy: "+
+		say("\nThe store is the bucket %s at %s. store.s3.endpoint is set, so init creates no bucket and sets no policy: "+
 			"blocking public access, encryption, and an HTTPS-only policy are yours to apply there (docs/store.md).\n", p.bucket, p.endpoint)
 	} else {
 		if p.bucket == "" {
@@ -309,15 +309,15 @@ func askS3First(ctx context.Context, ask *prompt.Prompter, c *config.Config, env
 			}
 		}
 		p.admin = &archive.Bucket{API: safeAdmin{initS3Admin(p.cfg, p.region), p.setup}, Name: p.name(), Region: p.region, Namespaced: store.InNamespace(p.bucket, p.region) || p.bucket == ""}
-		fmt.Printf("\nThe store is the bucket %s in %s; `recall config set store.s3.bucket <name>` before init names another.\n", p.name(), p.region)
+		say("\nThe store is the bucket %s in %s; `recall config set store.s3.bucket <name>` before init names another.\n", p.name(), p.region)
 		if p.bucket == "" {
-			fmt.Printf("The profile %s's config doesn't name its account, so init reads it from its credentials after you confirm.\n", profileName(p.setup))
+			say("The profile %s's config doesn't name its account, so init reads it from its credentials after you confirm.\n", profileName(p.setup))
 		}
 	}
 	if p.endpoint == "" {
-		fmt.Println("Init prints the IAM policy each profile needs once it knows which agents it turns on.")
+		say("Init prints the IAM policy each profile needs once it knows which agents it turns on.\n")
 	} else {
-		fmt.Println("Init prints the IAM policy the run profile needs once it knows which agents it turns on.")
+		say("Init prints the IAM policy the run profile needs once it knows which agents it turns on.\n")
 	}
 	return p, nil
 }
@@ -339,8 +339,9 @@ func (p *s3Setup) printPolicies(after *config.Settings) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("The run profile %s needs this policy for the agents on here (%s); the one the first machine attached must include each of their prefixes:\n%s\n",
-			profileName(p.run), strings.Join(p.harnesses, ", "), data)
+		say("The run profile %s needs this policy for the agents on here (%s); the one the first machine attached must include each of their prefixes:\n",
+			profileName(p.run), strings.Join(p.harnesses, ", "))
+		fmt.Printf("%s\n", data)
 		return nil
 	}
 	if p.admin == nil {
@@ -351,10 +352,10 @@ func (p *s3Setup) printPolicies(after *config.Settings) error {
 		fmt.Printf("The run profile needs this one, on every machine:\n%s\n", data)
 		return nil
 	}
-	if err := archive.PrintPolicies(os.Stdout, p.name(), p.region, p.harnesses); err != nil {
+	if err := archive.PrintPolicies(os.Stdout, p.name(), p.region, p.harnesses, stdoutWidth()); err != nil {
 		return err
 	}
-	fmt.Println("docs/store.md has both, for whoever approves them.")
+	say("docs/store.md has both, for whoever approves them.\n")
 	return nil
 }
 
@@ -374,7 +375,7 @@ func (p *s3Setup) resolveAccount(ctx context.Context) error {
 	}
 	p.bucket = store.NamespacedBucket(account, p.region)
 	p.admin.Name, p.admin.Namespaced = p.bucket, true
-	fmt.Printf("bucket: the account is in the name: s3://%s\n", p.bucket)
+	say("bucket: the account is in the name: s3://%s\n", p.bucket)
 	return nil
 }
 
@@ -409,7 +410,7 @@ func askJoin(ctx context.Context, ask *prompt.Prompter, c *config.Config, env *a
 	if p.bucket = bucket; p.bucket == "" {
 		account, ok := archive.ConfigAccount(cfg, p.run)
 		if !ok {
-			return nil, stopf("%s; or pass the bucket the first machine printed: recall init --join s3://<bucket>", accountFix(p.run, p.region))
+			return nil, stopf("%s; or pass the bucket the first machine printed: `recall init --join s3://<bucket>`", accountFix(p.run, p.region))
 		}
 		p.bucket = store.NamespacedBucket(account, p.region)
 	}
@@ -419,7 +420,7 @@ func askJoin(ctx context.Context, ask *prompt.Prompter, c *config.Config, env *a
 // readStore reads, after the confirmation, which machines archive to the
 // bucket a machine joins and which proposes.
 func (p *s3Setup) readStore(ctx context.Context) error {
-	fmt.Printf("Reading s3://%s with the profile %s: which machines archive there, and which proposes.\n", p.bucket, profileName(p.run))
+	say("Reading s3://%s with the profile %s: which machines archive there, and which proposes.\n", p.bucket, profileName(p.run))
 	st, err := storeOpen(ctx, p.storeSettings())
 	if store.CredsFailure(err) {
 		return err
@@ -455,7 +456,7 @@ func (p *s3Setup) readStore(ctx context.Context) error {
 		return fmt.Errorf("the bucket %s didn't read with the profile %s: %s", p.bucket, profileName(p.run), sdkErr(err, p.home))
 	}
 	p.claimed = true
-	fmt.Println(foundStore(p.hosts, p.claim))
+	say("%s\n", foundStore(p.hosts, p.claim))
 	return nil
 }
 
@@ -536,7 +537,8 @@ func (p *s3Setup) setUp(ctx context.Context, host string) error {
 		if exists {
 			p.existed = true
 			doc, _ := json.MarshalIndent(archive.HTTPSOnlyPolicy(p.bucket, p.region), "", "  ")
-			fmt.Printf("bucket: s3://%s exists, so init leaves its policy as it is; to deny requests not made over HTTPS, merge this into it:\n%s\n", p.bucket, doc)
+			say("bucket: s3://%s exists, so init leaves its policy as it is; to deny requests not made over HTTPS, merge this into it:\n", p.bucket)
+			fmt.Printf("%s\n", doc)
 		} else {
 			if err := p.admin.Create(ctx); err != nil {
 				if errors.Is(err, archive.ErrNoPolicy) {
@@ -545,7 +547,7 @@ func (p *s3Setup) setUp(ctx context.Context, host string) error {
 				return err
 			}
 			p.created = true
-			fmt.Printf("bucket: created s3://%s in %s, with the HTTPS-only policy; aws s3api delete-bucket --bucket %s --region %s deletes it once it is empty\n", p.bucket, p.region, p.bucket, p.region)
+			say("bucket: created s3://%s in %s, with the HTTPS-only policy; `aws s3api delete-bucket --bucket %s --region %s` deletes it once it is empty\n", p.bucket, p.region, p.bucket, p.region)
 		}
 	}
 	st, err := storeOpen(ctx, p.storeSettings())
@@ -561,7 +563,7 @@ func (p *s3Setup) setUp(ctx context.Context, host string) error {
 	if err := archive.WriteCheck(ctx, st, p.bucket, p.region, host); err != nil {
 		return err
 	}
-	fmt.Printf("bucket: the run profile %s wrote and deleted %s\n", profileName(p.run), archive.WriteCheckKey(host))
+	say("bucket: the run profile %s wrote and deleted %s\n", profileName(p.run), archive.WriteCheckKey(host))
 	if p.claim, err = storeReducer(ctx, st); store.CredsFailure(err) {
 		return err
 	} else if err != nil {
@@ -576,22 +578,22 @@ func (p *s3Setup) setUp(ctx context.Context, host string) error {
 // report on this machine, and proposes nothing.
 func initSetupFailed(ctx context.Context, env *archiveEnv, after *config.Settings, ch initChoice, err error) int {
 	p := ch.s3
-	fmt.Printf("init: %s.\n", errText(err))
+	say("init: %s.\n", errText(err))
 	switch {
 	case p.noPolicy:
 		doc, _ := json.Marshal(archive.HTTPSOnlyPolicy(p.bucket, p.region))
-		fmt.Printf("The bucket s3://%s exists, and its HTTPS-only policy wasn't applied. Apply it with a profile that has s3:PutBucketPolicy:\n  aws s3api put-bucket-policy --bucket %s --region %s --policy '%s'\n",
-			p.bucket, p.bucket, p.region, doc)
+		say("The bucket s3://%s exists, and its HTTPS-only policy wasn't applied. Apply it with a profile that has s3:PutBucketPolicy:\n", p.bucket)
+		fmt.Printf("  aws s3api put-bucket-policy --bucket %s --region %s --policy '%s'\n", p.bucket, p.region, doc)
 	case p.created:
-		fmt.Printf("The bucket s3://%s stays as init created it, with its HTTPS-only policy.\n", p.bucket)
+		say("The bucket s3://%s stays as init created it, with its HTTPS-only policy.\n", p.bucket)
 	case p.existed:
-		fmt.Printf("The bucket s3://%s stays as it was.\n", p.bucket)
+		say("The bucket s3://%s stays as it was.\n", p.bucket)
 	case p.admin != nil:
 		fmt.Println("No bucket was created.")
 	}
-	fmt.Println("No config was written and no claim was taken.")
+	say("No config was written and no claim was taken.\n")
 	if ch.window != "" {
-		fmt.Println("\nThe backfill observes and reports on this machine only; it makes no further call to the bucket.")
+		say("\nThe backfill observes and reports on this machine only; it makes no further call to the bucket.\n")
 		planned := *env
 		planned.settings = after
 		planned.offline = true
@@ -601,19 +603,19 @@ func initSetupFailed(ctx context.Context, env *archiveEnv, after *config.Setting
 	}
 	n, _ := store.Waiting(config.PendingDir(env.home), config.UploadedDir(env.home))
 	if n > 0 {
-		fmt.Printf("\nThis machine's %d %s wait in %s, and its rule ledger is %s; nothing reached the bucket.\n",
+		say("\nThis machine's %d %s wait in %s, and its rule ledger is %s; nothing reached the bucket.\n",
 			n, plural(n, "observation", "observations"), tilde(config.PendingDir(env.home), env.home), tilde(config.LedgerPath(env.home), env.home))
 	}
 	switch {
 	case store.CredsFailure(err):
-		fmt.Println("Once those credentials work, run recall init again.")
+		say("Once those credentials work, run `recall init` again.\n")
 	case p.noPolicy:
-		fmt.Println("Then run recall init again to finish: it finds the bucket and only prints the HTTPS-only statement, and never puts a policy.")
+		say("Then run `recall init` again to finish: it finds the bucket and only prints the HTTPS-only statement, and never puts a policy.\n")
 	default:
-		fmt.Println("Once the profile has that grant, run recall init again.")
+		say("Once the profile has that grant, run `recall init` again.\n")
 	}
 	if n > 0 {
-		fmt.Println("The first recall sync after that uploads what waits here and proposes; init proposed nothing.")
+		say("The first `recall sync` after that uploads what waits here and proposes; init proposed nothing.\n")
 	}
 	return 1
 }
@@ -664,7 +666,7 @@ func s3LaterFiles(c *config.Config, p *s3Setup, home string) []string {
 		if !ok || got == k.want || filepath.Base(filepath.Dir(o.File)) != "config.d" || filepath.Base(o.File) <= config.SetFile {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("%s sets %s = %q, over the %q init uses, so this machine takes no claim and proposes nothing, and init writes no review or repo keys; fix that file, then run recall init again",
+		lines = append(lines, fmt.Sprintf("%s sets %s = %q, over the %q init uses, so this machine takes no claim and proposes nothing, and init writes no review or repo keys; fix that file, then run `recall init` again",
 			tilde(o.String(), home), k.key, got, k.want))
 	}
 	return lines
@@ -696,5 +698,5 @@ func s3Overridden(base string, got config.S3Settings, p *s3Setup, home string) s
 		return ""
 	}
 	return "warning: a config file loaded after " + config.SetFile + " overrides what init checked, so init takes no claim and proposes nothing:\n" +
-		strings.Join(lines, "\n") + "\n  fix that file, then run recall init again"
+		strings.Join(lines, "\n") + "\n  fix that file, then run `recall init` again"
 }

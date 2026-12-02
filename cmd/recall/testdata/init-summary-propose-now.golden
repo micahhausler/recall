@@ -17,7 +17,7 @@ Leaves this machine:
 Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
   and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,
   stored observations, and the session text sent to the model; a secret in any other shape gets
-  through. Turn it off: recall config set archive-chats.redact false
+  through. Turn it off: `recall config set archive-chats.redact false`
 
 Cost:
   - now: 6 session(s) from the last 30 days to observe and 0 to judge against your rules: 6 observe call(s), about $0.13 (about 22k input tokens on sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time; init runs them once you confirm
@@ -37,6 +37,6 @@ Writes:
   - ~/.claude/.git/: a review branch with the proposals
 
 Undo:
-  - rm ~/.config/recall/config.d/90-set.local.toml
-  - rm -r ~/recall-store ~/.local/state/recall
-  - then recall config doctor, which removes the timer when you say yes
+  - `rm ~/.config/recall/config.d/90-set.local.toml`
+  - `rm -r ~/recall-store ~/.local/state/recall`
+  - then `recall config doctor`, which removes the timer when you say yes

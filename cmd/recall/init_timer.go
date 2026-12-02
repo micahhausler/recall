@@ -104,7 +104,7 @@ func recurPlanned(plan []config.KV) bool {
 // scheduler, and reports whether it did.
 func installTimer(env *archiveEnv) error {
 	warn := func(err error) {
-		fmt.Printf("warning: couldn't install the timer: %v\n", err)
+		say("warning: couldn't install the timer: %v\n", err)
 	}
 	self, err := os.Executable()
 	if err != nil {

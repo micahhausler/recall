@@ -209,7 +209,7 @@ func TestShowDefaultsBold(t *testing.T) {
 		t.Fatal(err)
 	}
 	var b strings.Builder
-	if err := showDefaults(&b, c, home, "laptop-a", true); err != nil {
+	if err := showDefaults(&b, c, home, "laptop-a", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	out := b.String()

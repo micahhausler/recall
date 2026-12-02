@@ -25,13 +25,13 @@ func (r *initRun) warn() (claude bool) {
 	s := r.env.settings
 	if bin := config.DefaultCLI(s.Learn.Runner); bin != "" && r.env.runner == nil {
 		if _, err := exec.LookPath(bin); err != nil {
-			fmt.Printf("warning: %s isn't on PATH; observe, propose, and apply run through it\n", bin)
+			say("warning: %s isn't on PATH; observe, propose, and apply run through it\n", bin)
 		}
 	}
 	_, claude = s.Harnesses[config.HarnessClaude]
 	if exe, err := os.Executable(); err == nil && claude {
 		if msg := offGUIPath(exe, guiPaths(runtime.GOOS)); msg != "" {
-			fmt.Println(msg)
+			say("%s\n", msg)
 		}
 	}
 	return claude
@@ -45,7 +45,7 @@ func printInitNext(env *archiveEnv, ch initChoice, claude, observed bool, timerE
 	n := 0
 	step := func(format string, args ...any) {
 		n++
-		fmt.Printf("  %d. "+format+"\n", append([]any{n}, args...)...)
+		say("  %d. "+format+"\n", append([]any{n}, args...)...)
 	}
 	if claude {
 		step("Install the plugin, which carries the keep skill and the session-start hook:")
@@ -94,9 +94,9 @@ func printInitNext(env *archiveEnv, ch initChoice, claude, observed bool, timerE
 		step("`recall config doctor` checks the run profile can write to the bucket.")
 	}
 	if ch.proposes {
-		step("Review what it proposes: learn.review is %q (recall proposals).", s.Learn.Review)
+		step("Review what it proposes: learn.review is %q (`recall proposals`).", s.Learn.Review)
 		if _, err := runners.OpenEditor(s.Learn.Runner); errors.Is(err, model.ErrNoEditor) {
-			fmt.Printf("     learn.runner %q %v, so it applies with no tools and recall writes the files it returns.\n", s.Learn.Runner, model.ErrNoEditor)
+			say("     learn.runner %q %v, so it applies with no tools and recall writes the files it returns.\n", s.Learn.Runner, model.ErrNoEditor)
 		}
 	}
 }
@@ -119,7 +119,7 @@ func initKiroPower(ctx context.Context, w io.Writer, s *config.Settings) bool {
 	}
 	skills := skillNames(names)
 	if _, err := exec.LookPath(kiroPowerCLI); err != nil {
-		fmt.Fprintf(w, "warning: %s isn't on PATH, so Kiro doesn't have the %s; rerun recall init once it is\n", kiroPowerCLI, skills)
+		fmt.Fprintf(w, "warning: %s isn't on PATH, so Kiro doesn't have the %s; rerun `recall init` once it is\n", kiroPowerCLI, skills)
 		return false
 	}
 	line, err := kiro.InstallPower(ctx, kiroPowerCLI, power)

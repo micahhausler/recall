@@ -18,7 +18,7 @@ Leaves this machine:
 Redaction: on. Secret-shaped text (cloud and API keys, private key blocks, credential headers, JWTs,
   and passwords in URLs, flags, and assignments) becomes [REDACTED:<kind>] in weekly archives,
   stored observations, and the session text sent to the model; a secret in any other shape gets
-  through. Turn it off: recall config set archive-chats.redact false
+  through. Turn it off: `recall config set archive-chats.redact false`
 
 Cost:
   - now: nothing from the last 30 days needs observing
@@ -26,7 +26,7 @@ Cost:
   - per week, on this machine: one propose and one apply model call
 
 Context files:
-  - ~/.codex/AGENTS.md: not in a git checkout, and review needs one; fix: git init ~/.codex, with a .gitignore that ignores everything there but AGENTS.md
+  - ~/.codex/AGENTS.md: not in a git checkout, and review needs one; fix: `git init ~/.codex`, with a .gitignore that ignores everything there but AGENTS.md
 
 Writes:
   - ~/.config/recall/config.d/90-set.local.toml: harness.codex.enabled, learn.runner, store.kind, store.path, learn.review, recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command, recur.env
@@ -37,6 +37,6 @@ Writes:
   - state in ~/.local/state/recall/
 
 Undo:
-  - rm ~/.config/recall/config.d/90-set.local.toml
-  - rm -r ~/recall-store ~/.local/state/recall
-  - then recall config doctor, which removes the timer when you say yes
+  - `rm ~/.config/recall/config.d/90-set.local.toml`
+  - `rm -r ~/recall-store ~/.local/state/recall`
+  - then `recall config doctor`, which removes the timer when you say yes
