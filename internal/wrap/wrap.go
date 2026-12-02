@@ -113,7 +113,7 @@ func breakpoints(rs []rune, indent int) []int {
 
 // Writer wraps each complete line written through it with Line, holding a
 // partial line until its newline or Flush; Width 0 passes writes through.
-// After a write error, Write and Flush return it and keep what is held.
+// After a write error, Write and Flush return it.
 type Writer struct {
 	W     io.Writer
 	Width int
@@ -131,14 +131,13 @@ func (w *Writer) Write(p []byte) (int, error) {
 		w.err = err
 		return n, err
 	}
-	held := len(w.buf)
 	w.buf = append(w.buf, p...)
 	i := bytes.LastIndexByte(w.buf, '\n')
 	if i < 0 {
 		return len(p), nil
 	}
 	if _, err := io.WriteString(w.W, Text(string(w.buf[:i]), w.Width)+"\n"); err != nil {
-		w.buf, w.err = w.buf[:held], err
+		w.err = err
 		return 0, err
 	}
 	w.buf = append(w.buf[:0], w.buf[i+1:]...)

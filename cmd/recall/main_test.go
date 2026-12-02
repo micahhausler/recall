@@ -34,9 +34,10 @@ var commandAudience = map[string]bool{
 	"completion":    false,
 }
 
-// TestMain pins stdoutWidth so a run in a terminal matches one in CI.
+// TestMain pins stdoutWidth and stderrWidth so a run in a terminal matches one in CI.
 func TestMain(m *testing.M) {
 	stdoutWidth = func() int { return 0 }
+	stderrWidth = func() int { return 0 }
 	os.Exit(m.Run())
 }
 

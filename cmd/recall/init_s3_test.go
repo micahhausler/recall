@@ -463,7 +463,7 @@ func TestInitS3WriteDenied(t *testing.T) {
 		"No config was written and no claim was taken.",
 		"observations wait in ~/.local/state/recall/pending",
 		"backfill: observing 6 session(s)",
-		"recall report shows this again any time.",
+		"`recall report` shows this again any time.",
 		"run `recall init` again",
 		"The first `recall sync` after that uploads what waits here and proposes",
 	} {
@@ -855,7 +855,7 @@ func TestInitS3RefusedThenLocalOnly(t *testing.T) {
 			t.Errorf("deferred %v: calls after the refused write: %v", deferred, h.log[i+1:])
 		}
 		for _, want := range []string{"observes and reports on this machine only; it makes no further call to the bucket",
-			"backfill: observing 6 session(s)", "recall report shows this again any time."} {
+			"backfill: observing 6 session(s)", "`recall report` shows this again any time."} {
 			if !strings.Contains(out, want) {
 				t.Errorf("deferred %v: output misses %q:\n%s", deferred, want, out)
 			}

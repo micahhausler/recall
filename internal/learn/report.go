@@ -270,7 +270,7 @@ func (r Report) WriteFindings(w io.Writer, limit int) {
 		}
 	}
 	if n := len(r.Findings) - len(shown); n > 0 {
-		fmt.Fprintf(w, "  %d more repeated lesson(s); recall report lists them all\n", n)
+		fmt.Fprintf(w, "  %d more repeated lesson(s); `recall report` lists them all\n", n)
 	}
 	if r.Once > 0 {
 		fmt.Fprintf(w, "  %d more lesson(s) showed up in one session each\n", r.Once)
@@ -288,7 +288,7 @@ func (r Report) Write(w io.Writer, limit int) {
 // WriteRules prints the rule report card, one group per standing.
 func (r Report) WriteRules(w io.Writer) {
 	if len(r.Rules) == 0 {
-		fmt.Fprintln(w, "Your rules: none on the ledger yet; recall learn rules sync reads them from learn.targets")
+		fmt.Fprintln(w, "Your rules: none on the ledger yet; `recall learn rules sync` reads them from learn.targets")
 		return
 	}
 	fmt.Fprintf(w, "Your rules, by what the same sessions show (%d):\n", len(r.Rules))
@@ -323,7 +323,7 @@ func (r Report) WriteRules(w io.Writer) {
 		}
 	}
 	if n := countStanding(r.Rules, "never relevant"); n > 0 {
-		fmt.Fprintf(w, "  A rule never relevant for learn.retire_days is proposed for retirement; recall learn age lists them.\n")
+		fmt.Fprintf(w, "  A rule never relevant for learn.retire_days is proposed for retirement; `recall learn age` lists them.\n")
 	}
 }
 

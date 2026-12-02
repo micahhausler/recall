@@ -144,7 +144,7 @@ func (m *claimMove) confirmAndWrite(ask *prompt.Prompter, base string, pinHost b
 			return fail(err)
 		}
 		if m.claim == host {
-			fmt.Printf("claim: %s (this machine) is already this store's proposing machine\n", host)
+			say("claim: %s (this machine) is already this store's proposing machine\n", host)
 			return 0
 		}
 	}
@@ -152,7 +152,7 @@ func (m *claimMove) confirmAndWrite(ask *prompt.Prompter, base string, pinHost b
 		return fail(err)
 	}
 	if m.claim == "" {
-		fmt.Printf("claim: %s proposes for this store now\n", host)
+		say("claim: %s proposes for this store now\n", host)
 	} else {
 		say("claim: moved from %s to %s; %s proposes for this store now\n", m.claim, host, host)
 	}

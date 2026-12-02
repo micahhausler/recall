@@ -18,6 +18,7 @@ import (
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/wrap"
 	"github.com/spf13/cobra"
 )
 
@@ -78,8 +79,10 @@ func cmdStatus() int {
 // writeStatus prints the report; every failure is a line, never a stop.
 func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps) {
 	s := env.settings
+	width := stdoutWidth()
 	line := func(label, format string, a ...any) {
-		fmt.Fprintf(w, "%-10s %s\n", label, fmt.Sprintf(format, a...))
+		row := fmt.Sprintf("%-10s %s", label, fmt.Sprintf(format, a...))
+		fmt.Fprintln(w, wrap.Hang(row, max(len(label), 10)+1, width))
 	}
 	more := func(format string, a ...any) { line("", format, a...) }
 	clean := func(err error) string {
@@ -123,13 +126,13 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 			case err != nil:
 				more("aws config: %s", scrubStatus(archive.SDKLine(err), env.home))
 			case cfg.Region == "" && s.Store.S3.Region == "":
-				more("region: none; recall config set store.s3.region <region>")
+				more("region: none; `recall config set store.s3.region <region>`")
 			}
 			if err == nil {
 				if account, ok := archive.ConfigAccount(cfg, s.Store.S3.Profile); ok {
-					more("account: %s, from the config; recall config doctor checks the credentials can write", account)
+					more("account: %s, from the config; `recall config doctor` checks the credentials can write", account)
 				} else {
-					more("account: not named in the config or environment; recall config doctor checks the credentials can write")
+					more("account: not named in the config or environment; `recall config doctor` checks the credentials can write")
 				}
 			}
 		}
@@ -143,7 +146,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		if len(names) == 1 {
 			name = names[0]
 		}
-		more("off: recall config set harness.%s.enabled false", name)
+		more("off: `recall config set harness.%s.enabled false`", name)
 	}
 
 	if st != nil && storeDown == "" {
@@ -173,7 +176,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 	case storeDown != "":
 		line("proposing:", "unknown; the store is %s", storeDown)
 	case reducer == "":
-		line("proposing:", "none yet; recall init --claim makes this machine the proposing one")
+		line("proposing:", "none yet; `recall init --claim` makes this machine the proposing one")
 	case reducer == s.Host:
 		line("proposing:", "this machine")
 	default:
@@ -193,7 +196,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		line("timer:", "%s, unreadable: %s", d.scheduler, clean(err))
 	} else if len(plan) > 0 {
 		does, _ := timerFix(plan)
-		line("timer:", "%s, out of date; recall recur sync %s", d.scheduler, does)
+		line("timer:", "%s, out of date; `recall recur sync` %s", d.scheduler, does)
 	} else if len(jobs) == 0 {
 		line("timer:", "none")
 	} else {
@@ -212,7 +215,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		label := step + ":"
 		if step == "propose" && storeDown == "" && reducer != s.Host {
 			if reducer == "" {
-				line(label, "no machine proposes for this store yet; recall init --claim makes this one the proposing machine")
+				line(label, "no machine proposes for this store yet; `recall init --claim` makes this one the proposing machine")
 			} else {
 				line(label, "not this machine; %s proposes", reducer)
 			}
@@ -222,9 +225,9 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		if len(names) == 0 {
 			switch {
 			case timerOff:
-				line(label, "off; recall init --reconfigure turns the timer back on")
+				line(label, "off; `recall init --reconfigure` turns the timer back on")
 			default:
-				line(label, "off; recall init offers the timer")
+				line(label, "off; `recall init` offers the timer")
 			}
 			continue
 		}
@@ -235,9 +238,9 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		line(label, "timer job %s (%s), %s", names[0], jobs[names[0]].Schedule, last)
 		var off []string
 		for _, n := range names {
-			off = append(off, "recall config set recur.jobs."+n+".enabled false")
+			off = append(off, "`recall config set recur.jobs."+n+".enabled false`")
 		}
-		more("off: %s && recall recur sync", strings.Join(off, " && "))
+		more("off: %s, then `recall recur sync`", strings.Join(off, ", "))
 		for _, n := range names {
 			var also []string
 			for _, other := range steps {
@@ -257,23 +260,23 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 	if when, note, ran := lastRun(env, runSource{syncStep: syncAll}); ran {
 		line("sync:", "last run %s%s", when.In(d.loc).Format("2006-01-02 15:04"), note)
 	} else {
-		line("sync:", "never run; recall sync runs each step that's due")
+		line("sync:", "never run; `recall sync` runs each step that's due")
 	}
 	if names := importNames(env); len(names) > 0 {
-		line("imports:", "run by recall sync on the proposing machine")
+		line("imports:", "run by `recall sync` on the proposing machine")
 		for _, name := range names {
 			switch {
 			case storeDown != "":
 				more("%s: unknown; the store is %s", name, storeDown)
 			case reducer == "":
-				more("%s: skipped here; no machine proposes for this store yet, and recall init --claim makes this one the proposing machine", name)
+				more("%s: skipped here; no machine proposes for this store yet, and `recall init --claim` makes this one the proposing machine", name)
 			case reducer != s.Host:
 				more("%s: run by %s, skipped here", name, reducer)
 			default:
 				if when, note, ran := lastRun(env, runSource{syncStep: "import " + name}); ran {
 					more("%s: last run %s%s", name, when.In(d.loc).Format("2006-01-02 15:04"), note)
 				} else {
-					more("%s: never run by recall sync", name)
+					more("%s: never run by `recall sync`", name)
 				}
 			}
 		}
@@ -290,7 +293,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 	case n == 0:
 		line("proposals:", "none pending")
 	default:
-		line("proposals:", "%d pending; recall proposals lists them", n)
+		line("proposals:", "%d pending; `recall proposals` lists them", n)
 	}
 	if err := waitingGate(env); err != nil {
 		line("waiting:", "%s", clean(err))

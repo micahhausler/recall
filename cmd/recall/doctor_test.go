@@ -236,7 +236,7 @@ func TestDoctorNoTerminalChangesNothing(t *testing.T) {
 	if code != 1 {
 		t.Errorf("code = %d", code)
 	}
-	wantIn(t, out, "fix: doctor installs the timer in a terminal, or with --yes", "run recall config doctor in a terminal")
+	wantIn(t, out, "fix: doctor installs the timer in a terminal, or with --yes", "run `recall config doctor` in a terminal")
 	if _, err := os.Stat(f.tab); err == nil {
 		t.Error("doctor without a terminal wrote the crontab")
 	}
@@ -261,7 +261,7 @@ func TestDoctorContextNotInGit(t *testing.T) {
 	f := newDoctorFixture(t, "[learn]\ntargets = [\"~/notes/AGENTS.md\"]\n")
 	f.write(t, filepath.Join(f.home, "notes", "AGENTS.md"), "# Notes\n")
 	_, out := f.run(t, doctorOpts{})
-	wantIn(t, out, "- ~/notes/AGENTS.md: not in a git checkout, and review needs one", "fix: git init ~/notes")
+	wantIn(t, out, "- ~/notes/AGENTS.md: not in a git checkout, and review needs one", "fix: `git init ~/notes`")
 }
 
 func TestDoctorHostUnsetOnMacOS(t *testing.T) {
@@ -271,7 +271,7 @@ func TestDoctorHostUnsetOnMacOS(t *testing.T) {
 	if code != 0 {
 		t.Errorf("--yes = %d:\n%s", code, out)
 	}
-	wantIn(t, out, `host: unset, so it follows the macOS hostname, now "laptop-a"`, "fix: recall config set host laptop-a")
+	wantIn(t, out, `host: unset, so it follows the macOS hostname, now "laptop-a"`, "fix: `recall config set host laptop-a`")
 	c, err := config.Load(f.base)
 	if err != nil {
 		t.Fatal(err)
@@ -303,8 +303,8 @@ func TestDoctorHostDrift(t *testing.T) {
 		t.Errorf("drift = %d", code)
 	}
 	wantIn(t, out, `the store holds no archive under "laptop-a"`, "the store holds archives from laptop-b, laptop-c",
-		"fix: if one of those is this machine, recall config set host <that name>",
-		"fix: recall config set host <this machine's name in the store, or laptop-a if it has none there>")
+		"fix: if one of those is this machine, `recall config set host <that name>`",
+		"fix: `recall config set host <name>`, with this machine's name in the store, or laptop-a if it has none there")
 	if c, _ := config.Load(f.base); c != nil {
 		if _, ok := c.Get("host"); ok {
 			t.Error("doctor wrote a host the store holds")
@@ -336,7 +336,7 @@ func TestDoctorWaitingObservations(t *testing.T) {
 	if code != 1 {
 		t.Errorf("9 days = %d", code)
 	}
-	wantIn(t, out, "observations: 1 has waited since 2026-11-10 to upload", "fix: recall sync uploads them")
+	wantIn(t, out, "observations: 1 has waited since 2026-11-10 to upload", "fix: `recall sync` uploads them")
 }
 
 func TestDoctorGH(t *testing.T) {
@@ -350,7 +350,7 @@ func TestDoctorGH(t *testing.T) {
 	if code != 1 {
 		t.Errorf("signed out = %d", code)
 	}
-	wantIn(t, out, "proposals: learn.review is pr, and gh isn't signed in", "fix: gh auth login")
+	wantIn(t, out, "proposals: learn.review is pr, and gh isn't signed in", "fix: `gh auth login`")
 	if strings.Contains(out, token) || strings.Contains(out, "ghp_") {
 		t.Errorf("doctor printed gh's token:\n%s", out)
 	}
@@ -555,11 +555,11 @@ func TestConfigDoctorHelp(t *testing.T) {
 func TestDoctorNoTerminalHint(t *testing.T) {
 	f := newDoctorFixture(t, doctorTimerTOML)
 	_, out := f.run(t, doctorOpts{})
-	wantIn(t, out, "run recall config doctor in a terminal to apply the fixes it can, or pass --yes\n")
+	wantIn(t, out, "run `recall config doctor` in a terminal to apply the fixes it can, or pass --yes\n")
 
 	f = newDoctorFixture(t, "[learn]\nfrom_a_newer_recall = true\n")
 	_, out = f.run(t, doctorOpts{})
-	wantIn(t, out, "run recall config doctor in a terminal to apply the fixes it can\n")
+	wantIn(t, out, "run `recall config doctor` in a terminal to apply the fixes it can\n")
 	if strings.Contains(out, "--yes") {
 		t.Errorf("--yes hinted for a key it leaves:\n%s", out)
 	}
@@ -607,7 +607,7 @@ func TestDoctorNoHostPinWithoutTheStore(t *testing.T) {
 	if code != 1 {
 		t.Errorf("code = %d", code)
 	}
-	wantIn(t, out, "store: unreachable: no credentials", "host: unset", "fix: recall config set host laptop-a")
+	wantIn(t, out, "store: unreachable: no credentials", "host: unset", "fix: `recall config set host laptop-a`")
 	if strings.Contains(out, "fixed") {
 		t.Errorf("doctor pinned host:\n%s", out)
 	}
@@ -947,7 +947,7 @@ func TestDoctorUpload(t *testing.T) {
 	sync := "[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n"
 	_, out := newDoctorFixture(t, s3+steps).run(t, doctorOpts{dryRun: true})
 	wantIn(t, out, "upload: the recur jobs archive-chats and learn run loop steps, and no recur job runs `recall sync`",
-		"fix: recall init offers the timer")
+		"fix: `recall init` offers the timer")
 	for name, toml := range map[string]string{"fs": steps, "sync job": s3 + sync} {
 		if _, out := newDoctorFixture(t, toml).run(t, doctorOpts{dryRun: true}); strings.Contains(out, "upload:") {
 			t.Errorf("%s: doctor reports the upload:\n%s", name, out)

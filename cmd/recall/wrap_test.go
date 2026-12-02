@@ -2,20 +2,50 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/wrap"
 )
 
 // setWidth makes stdoutWidth n for the test.
-func setWidth(t *testing.T, n int) {
+func setWidth(t *testing.T, n int) { pinWidth(t, &stdoutWidth, n) }
+
+// setErrWidth makes stderrWidth n for the test.
+func setErrWidth(t *testing.T, n int) { pinWidth(t, &stderrWidth, n) }
+
+func pinWidth(t *testing.T, f *func() int, n int) {
 	t.Helper()
-	old := stdoutWidth
-	stdoutWidth = func() int { return n }
-	t.Cleanup(func() { stdoutWidth = old })
+	old := *f
+	*f = func() int { return n }
+	t.Cleanup(func() { *f = old })
+}
+
+// sameWords: a and b differ only in whitespace.
+func sameWords(a, b string) bool {
+	return strings.Join(strings.Fields(a), " ") == strings.Join(strings.Fields(b), " ")
+}
+
+// checkFits fails each breakable line of s past width; skip sees every line.
+func checkFits(t *testing.T, name, s string, width int, skip func(string) bool) {
+	t.Helper()
+	for _, l := range strings.Split(s, "\n") {
+		if skip != nil && skip(l) {
+			continue
+		}
+		if len(l) > width && breakable(l) {
+			t.Errorf("%s at %d: line %q is %d long", name, width, l, len(l))
+		}
+	}
 }
 
 // longFixture is a temp home with a short row and two rows too long to
@@ -168,7 +198,7 @@ func TestInitSummaryS3AtWidth(t *testing.T) {
 	sum := &initSummary{home: home, s: s, plan: plan, notes: notes, window: "30d", sched: []schedChange{{"add", config.SyncJob}}, scheduler: "cron",
 		setFile: filepath.Join(home, ".config", "recall", "config.d", config.SetFile), newClaim: true, proposes: true, storeLater: true, mayCreate: true,
 		contexts: []initContext{{path: filepath.Join(home, ".claude", "CLAUDE.md"), root: filepath.Join(home, ".claude")}},
-		sessions: sessionEstimate{observe: 10, judge: 2}, pace: sessionEstimate{owned: 12, observe: 10, judge: 2}, width: stdoutWidth()}
+		sessions: sessionEstimate{observe: 10, judge: 2}, pace: sessionEstimate{owned: 12, observe: 10, judge: 2}}
 	var b bytes.Buffer
 	out := wrapOut(&b)
 	writeInitSummary(out, sum)
@@ -176,11 +206,9 @@ func TestInitSummaryS3AtWidth(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkGolden(t, "init-summary-s3.80.golden", b.String())
-	for _, l := range strings.Split(b.String(), "\n") {
-		if len(l) > 79 && !strings.Contains(l, "s3://") && !strings.Contains(l, "`") {
-			t.Errorf("line %q is %d long", l, len(l))
-		}
-	}
+	checkFits(t, "summary", b.String(), 79, func(l string) bool {
+		return strings.Contains(l, "s3://") || strings.Contains(l, "`")
+	})
 }
 
 // Init's prose, questions, and next steps wrap; its JSON and commands don't.
@@ -208,18 +236,15 @@ func TestInitS3AtWidth(t *testing.T) {
 	// Init's own text: up to the confirmation, and the next steps.
 	own := out[:strings.Index(out, initConfirmQuestion)] + out[strings.Index(out, "\nNext:"):]
 	inJSON := false
-	for _, l := range strings.Split(own, "\n") {
-		switch {
-		case l == "{":
+	checkFits(t, "init", own, 79, func(l string) bool {
+		switch l {
+		case "{":
 			inJSON = true
-		case l == "}":
+		case "}":
 			inJSON = false
 		}
-		if len(l) <= 79 || inJSON || strings.HasPrefix(l, "       ") || strings.Contains(l, "`") || strings.Contains(l, "s3://") || strings.Contains(l, "/home/") || strings.Contains(l, "/var/") {
-			continue
-		}
-		t.Errorf("line %q is %d long", l, len(l))
-	}
+		return inJSON || strings.HasPrefix(l, "       ") || strings.Contains(l, "`") || strings.Contains(l, "s3://") || strings.Contains(l, "/home/") || strings.Contains(l, "/var/")
+	})
 }
 
 // The Kiro power's line wraps with init's prose.
@@ -243,4 +268,172 @@ func TestInitS3JoinNoAccountNamesCommand(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "or pass the bucket the first machine printed: `recall init --join s3://<bucket>`") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
+}
+
+func TestHelpAtWidth(t *testing.T) {
+	tempHome(t, "")
+	for _, tc := range []struct {
+		width  int
+		args   []string
+		golden string
+	}{
+		{59, []string{"--help"}, "help.60.txt"},
+		{59, []string{"--help", "--all"}, "help-all.60.txt"},
+		{59, []string{"config", "-h"}, "config.usage.60.txt"},
+		{59, []string{"status", "-h"}, "status.usage.60.txt"},
+		{79, []string{"--help"}, "help.80.txt"},
+	} {
+		setWidth(t, tc.width)
+		_, out, _ := capture(t, tc.args...)
+		checkGolden(t, tc.golden, out)
+	}
+}
+
+// Wrapped help moves only whitespace, and only an unbreakable word or
+// span runs past the width.
+func TestHelpWrapsEveryCommand(t *testing.T) {
+	tempHome(t, "")
+	var cmds [][]string
+	for name := range commandAudience {
+		cmds = append(cmds, []string{name, "-h"})
+	}
+	cmds = append(cmds, []string{"--help", "--all"}, []string{"config", "doctor", "-h"})
+	for _, args := range cmds {
+		setWidth(t, 0)
+		_, raw, _ := capture(t, args...)
+		for _, w := range []int{39, 59, 79} {
+			setWidth(t, w)
+			_, out, _ := capture(t, args...)
+			name := "recall " + strings.Join(args, " ")
+			if !sameWords(out, raw) {
+				t.Errorf("%s at %d changed more than whitespace:\n%s", name, w, out)
+			}
+			checkFits(t, name, out, w, nil)
+		}
+	}
+}
+
+// breakable: l has a space past its indent outside backticks.
+func breakable(l string) bool {
+	in := false
+	for _, r := range strings.TrimSpace(l) {
+		switch {
+		case r == '`':
+			in = !in
+		case r == ' ' && !in:
+			return true
+		}
+	}
+	return false
+}
+
+func TestUsageErrorAtWidth(t *testing.T) {
+	tempHome(t, "")
+	setErrWidth(t, 59)
+	code, out, errText := capture(t, "status", "extra")
+	if want := wrap.Help(statusUsage, 59); code != 2 || out != "" || errText != want || errText == statusUsage {
+		t.Errorf("recall status extra = %d, %q, stderr\n%s\nwant\n%s", code, out, errText, want)
+	}
+	_, _, errText = capture(t, "bogus")
+	if want := "recall: unknown command \"bogus\"\n\n" + wrap.Help(usage(newRoot(), false), 59); errText != want {
+		t.Errorf("recall bogus stderr =\n%s\nwant\n%s", errText, want)
+	}
+}
+
+func TestCommandsDocIgnoresWidth(t *testing.T) {
+	setWidth(t, 59)
+	setErrWidth(t, 59)
+	TestCommandsDoc(t)
+}
+
+func TestStatusAtWidth(t *testing.T) {
+	check := func(f *statusFixture, want ...string) {
+		t.Helper()
+		plain := f.run(t)
+		setWidth(t, 59)
+		out := f.run(t)
+		setWidth(t, 0)
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("status at 59 lacks\n%s\nin\n%s", w, out)
+			}
+		}
+		if !sameWords(out, plain) {
+			t.Errorf("status at 59 changed more than whitespace:\n%s", out)
+		}
+		for _, l := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+			if l[0] == ' ' && !strings.HasPrefix(l, strings.Repeat(" ", 11)) {
+				t.Errorf("line %q doesn't hang under the value", l)
+			}
+		}
+	}
+
+	f := newStatusFixture(t, "[store]\nkind = \"s3\"\n\n[store.s3]\nbucket = \"example-bucket\"\nregion = \"us-west-2\"\nprofile = \"recall-run\"\n")
+	f.deps.loadAWS = func(context.Context, config.S3Settings) (aws.Config, error) {
+		return aws.Config{Region: "us-west-2"}, nil
+	}
+	check(f,
+		"proposing: none yet; `recall init --claim` makes this\n           machine the proposing one\n",
+		"           account: not named in the config or environment;\n           `recall config doctor` checks the credentials\n           can write\n")
+
+	f = newStatusFixture(t, "[recur.jobs.weekly]\nschedule = \"0 12 * * 1\"\ncommand = \"recall archive && recall observe\"\n")
+	f.installJobs(t)
+	check(f, "           off:\n           `recall config set recur.jobs.weekly.enabled false`,\n           then `recall recur sync`\n")
+}
+
+func TestDoctorAtWidth(t *testing.T) {
+	f := newDoctorFixture(t, "[store]\nkind = \"s3\"\n[store.s3]\nbucket = \"chat-archive-example\"\n")
+	f.deps.goos = "darwin"
+	f.deps.openStore = func(context.Context, *archiveEnv) (store.Store, error) { return nil, errors.New("no credentials") }
+	_, plain := f.run(t, doctorOpts{dryRun: true})
+	setWidth(t, 59)
+	_, out := f.run(t, doctorOpts{dryRun: true})
+	if !sameWords(out, plain) || out == plain {
+		t.Errorf("doctor at 59 =\n%s\nunwrapped\n%s", out, plain)
+	}
+	wantIn(t, out, "- bucket write: not checked; --dry-run writes nothing, and\n  the check writes and deletes\n  s3://chat-archive-example/learn/write-check/laptop-a\n")
+	findings := strings.TrimSuffix(out[:strings.Index(out, "recall config doctor:")], "\n")
+	checkFits(t, "doctor", findings, 59, nil)
+	for _, l := range strings.Split(findings, "\n") {
+		if !strings.HasPrefix(l, "- ") && !strings.HasPrefix(l, "  ") {
+			t.Errorf("line %q doesn't hang", l)
+		}
+	}
+
+	f = newDoctorFixture(t, "")
+	f.write(t, filepath.Join(filepath.Dir(f.base), "config.d", "50-mine.toml"), doctorKeysTOML)
+	var b bytes.Buffer
+	f.answer(&b, "\r\r")
+	f.deps.ask.Width = stdoutWidth
+	runDoctor(context.Background(), &b, f.deps, doctorOpts{})
+	wantIn(t, b.String(), "  fix: delete \"learn.ledger\" from\n  ~/.config/recall/config.d/50-mine.toml\n"+
+		"  Remove learn.ledger from\r\n  ~/.config/recall/config.d/50-mine.toml? [Y/n] ")
+}
+
+func TestReportAtWidth(t *testing.T) {
+	setWidth(t, 59)
+	r := learn.Report{Cutoff: "2026-11-01", Sessions: 6, Findings: []learn.Finding{{
+		Category: "correction", Sessions: 5, First: "2026-11-02", Last: "2026-11-18",
+		Text:  "Run go vet before saying a change is done, and say which packages it covered.",
+		Quote: "please run go vet before you say it's done, every time, and tell me which packages",
+	}}}
+	var b bytes.Buffer
+	out := wrapOut(&b)
+	r.WriteFindings(out, 0)
+	if err := out.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	want := "    you said: \"please run go vet before you say it's done,\n    every time, and tell me which packages\"\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("report at 59 lacks\n%s\nin\n%s", want, b.String())
+	}
+}
+
+// Init's status lines wrap with its prose.
+func TestInitStatusLinesAtWidth(t *testing.T) {
+	h := newInitHome(t, vetSessions)
+	setWidth(t, 40)
+	out := h.runInit(t, freshDefaults)
+	wantIn(t, out, "\ntimer: recall-sync runs `recall sync` on\n\"0 12 * * 1\" (cron)\n",
+		"\nbackfill: observing 6 session(s) from\nthe last 30 days\n")
 }

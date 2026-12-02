@@ -287,7 +287,6 @@ func (r *initRun) summarize() error {
 	notePrices(plan, after.Learn.Runner)
 	sum := gatherInitSummary(r.ctx, r.env, after, plan, notes, r.base, r.storeClaim, r.ch, r.sv)
 	sum.storeLater = storeLater(r.env) || (r.ch.s3 != nil && !r.ch.s3.join)
-	sum.width = stdoutWidth()
 	if r.ch.s3 != nil {
 		sum.s3, sum.join, sum.awsCalls = true, r.ch.s3.join, r.ch.s3.calls(after.Host, r.ch.proposes, r.ch.proposes && r.ch.proposeNow && r.ch.window != "")
 		sum.s3Weekly = s3Weekly(r.env)
@@ -296,9 +295,7 @@ func (r *initRun) summarize() error {
 	_, sum.runnerSet = r.c.Get("learn.runner")
 	r.installTimer = sum.schedStale && sum.schedErr == nil
 	r.schedErr = sum.schedErr
-	out := wrapOut(os.Stdout)
-	writeInitSummary(out, sum)
-	return out.Flush()
+	return wrapped(os.Stdout, func(w io.Writer) { writeInitSummary(w, sum) })
 }
 
 // initConfirmQuestion closes every init; proposeNowQuestion follows
@@ -405,9 +402,7 @@ func (r *initRun) setUp() int {
 	}
 	claude := r.warn()
 	answered := r.checkModel()
-	out := wrapOut(os.Stdout)
-	initKiroPower(r.ctx, out, r.env.settings)
-	_ = out.Flush()
+	_ = wrapped(os.Stdout, func(w io.Writer) { initKiroPower(r.ctx, w, r.env.settings) })
 	if code := learnRulesSync(r.ctx, r.env); code != 0 {
 		return code
 	}
@@ -446,16 +441,16 @@ func (r *initRun) openStore() error {
 	switch s.Store.Kind {
 	case "fs":
 	case "s3":
-		fmt.Printf("store: s3://%s\n", s.Store.S3.Bucket)
+		say("store: s3://%s\n", s.Store.S3.Bucket)
 		return nil
 	default:
-		fmt.Printf("store: %s, as configured\n", s.Store.Kind)
+		say("store: %s, as configured\n", s.Store.Kind)
 		return nil
 	}
 	if _, _, err := openStore(r.ctx, r.env); err != nil {
 		return err
 	}
-	fmt.Printf("store: %s\n", tilde(s.Store.Path, r.env.home))
+	say("store: %s\n", tilde(s.Store.Path, r.env.home))
 	return nil
 }
 

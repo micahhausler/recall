@@ -22,6 +22,7 @@ import (
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/wrap"
 	"github.com/spf13/cobra"
 )
 
@@ -110,6 +111,7 @@ func cmdConfigDoctor(o doctorOpts) int {
 	}
 	if initTerminal() {
 		d.ask = prompt.New(initStdin, os.Stdout, initRaw)
+		d.ask.Width = stdoutWidth
 	}
 	return runDoctor(context.Background(), os.Stdout, d, o)
 }
@@ -118,15 +120,17 @@ func cmdConfigDoctor(o doctorOpts) int {
 // a stop, except a config that doesn't load and an interrupted question.
 func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int {
 	t := func(p string) string { return tilde(p, d.home) }
-	r := &doctorRun{w: w, d: d, o: o}
+	out := wrapOut(w)
+	defer out.Flush()
+	r := &doctorRun{w: out, d: d, o: o}
 	c, err := config.Load(d.base)
 	if err != nil {
-		f := finding{problem: "the config doesn't load: " + scrubStatus(errText(err), d.home), fix: "fix the file and line it names, then run recall config doctor again"}
+		f := finding{problem: "the config doesn't load: " + scrubStatus(errText(err), d.home), fix: "fix the file and line it names, then run `recall config doctor` again"}
 		var enc *config.RemovedEncryptError
 		if errors.As(err, &enc) {
 			f.problem = fmt.Sprintf("%s: %q asks for client-side encryption, which recall removed, so nothing loads or uploads", t(enc.Origin.String()), enc.Key)
 			f.detail = []string{"the bucket's own encryption and access policy protect the store"}
-			f.fix = fmt.Sprintf("delete every store.encrypt key from %s, then run recall config doctor again", t(enc.Origin.File))
+			f.fix = fmt.Sprintf("delete every store.encrypt key from %s, then run `recall config doctor` again", t(enc.Origin.File))
 		}
 		return r.report([]finding{f})
 	}
@@ -144,12 +148,12 @@ func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int
 	}
 	settings, err := c.Settings(d.home, d.hostname)
 	if err != nil {
-		f := finding{problem: "a setting is wrong: " + scrubStatus(errText(err), d.home), fix: "fix the file and line it names, then run recall config doctor again"}
+		f := finding{problem: "a setting is wrong: " + scrubStatus(errText(err), d.home), fix: "fix the file and line it names, then run `recall config doctor` again"}
 		return r.report([]finding{f})
 	}
 	env, err := d.newEnv(settings)
 	if err != nil {
-		f := finding{problem: "an agent doesn't open: " + scrubStatus(errText(err), d.home), fix: "fix its harness.* settings, then run recall config doctor again"}
+		f := finding{problem: "an agent doesn't open: " + scrubStatus(errText(err), d.home), fix: "fix its harness.* settings, then run `recall config doctor` again"}
 		return r.report([]finding{f})
 	}
 	var fs []finding
@@ -169,7 +173,7 @@ func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int
 
 // doctorRun is one run's counts and whether a question stopped it.
 type doctorRun struct {
-	w io.Writer
+	w *wrap.Writer
 	d doctorDeps
 	o doctorOpts
 	// fixed and left count findings; askable are left ones a terminal could
@@ -229,6 +233,7 @@ func (r *doctorRun) tryFix(f finding) bool {
 	case r.d.ask == nil:
 		return false
 	default:
+		_ = r.w.Flush()
 		yes, err := r.d.ask.Confirm("  "+f.ask, f.def)
 		if err != nil {
 			r.stop = err
@@ -275,7 +280,7 @@ func (r *doctorRun) summary() int {
 	case r.o.dryRun:
 		fmt.Fprint(w, "; --dry-run changed nothing")
 	case !r.o.yes && r.d.ask == nil && r.askable > 0:
-		fmt.Fprint(w, "; run recall config doctor in a terminal to apply the fixes it can")
+		fmt.Fprint(w, "; run `recall config doctor` in a terminal to apply the fixes it can")
 		if r.byYes > 0 {
 			fmt.Fprint(w, ", or pass --yes")
 		}
@@ -462,6 +467,7 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 		fmt.Fprintf(r.w, "- bucket write: not checked; in a terminal, or with --yes, doctor writes and deletes %s\n", where)
 		return nil
 	case !r.o.yes:
+		_ = r.w.Flush()
 		yes, err := r.d.ask.Confirm(fmt.Sprintf("Write and delete %s to check the run profile can write?", where), true)
 		if err != nil {
 			r.stop = err
@@ -484,8 +490,8 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 	if store.CredsFailure(err) {
 		return []finding{{
 			problem: "bucket write: " + err.Error(),
-			detail:  []string{"observations wait in ~/.local/state/recall/pending/ until the run profile's credentials work, and each archive run checks only the last 4 weeks, so a longer wait needs recall archive --lookback N"},
-			fix:     "fix the run profile's credentials, then run recall config doctor again",
+			detail:  []string{"observations wait in ~/.local/state/recall/pending/ until the run profile's credentials work, and each archive run checks only the last 4 weeks, so a longer wait needs `recall archive --lookback N`"},
+			fix:     "fix the run profile's credentials, then run `recall config doctor` again",
 		}}
 	}
 	msg := firstLine(err)
@@ -494,8 +500,8 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 	}
 	return []finding{{
 		problem: "bucket write: " + msg,
-		detail:  []string{"observations wait in ~/.local/state/recall/pending/ until the run profile can write, and each archive run checks only the last 4 weeks, so a longer wait needs recall archive --lookback N"},
-		fix:     "grant it to the run profile (docs/store.md has the run policy), then run recall config doctor again",
+		detail:  []string{"observations wait in ~/.local/state/recall/pending/ until the run profile can write, and each archive run checks only the last 4 weeks, so a longer wait needs `recall archive --lookback N`"},
+		fix:     "grant it to the run profile (docs/store.md has the run policy), then run `recall config doctor` again",
 	}}
 }
 
@@ -513,7 +519,7 @@ func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps, yes bool) []fi
 		plan, err = sched.Sync(s.Recur.Jobs, true, io.Discard)
 	}
 	if err != nil {
-		fix := "check that " + d.scheduler + " works for your user, then run recall config doctor again"
+		fix := "check that " + d.scheduler + " works for your user, then run `recall config doctor` again"
 		if crontabUnreadable(err) {
 			fix = crontabFix
 		}
@@ -669,13 +675,13 @@ func doctorHostAndStore(ctx context.Context, c *config.Config, env *archiveEnv, 
 	st, err := d.openStore(ctx, env)
 	switch {
 	case err != nil:
-		out = append(out, finding{problem: "store: unreachable: " + scrubStatus(firstLine(err), d.home), fix: "check the store.* settings and this machine's credentials; recall status shows the same error"})
+		out = append(out, finding{problem: "store: unreachable: " + scrubStatus(firstLine(err), d.home), fix: "check the store.* settings and this machine's credentials; `recall status` shows the same error"})
 	case st == nil:
 		checked = true
 	default:
 		hosts, err := archiveHosts(ctx, st, env)
 		if err != nil {
-			out = append(out, finding{problem: "store: unreadable: " + scrubStatus(firstLine(err), d.home), fix: "recall status shows the same error"})
+			out = append(out, finding{problem: "store: unreadable: " + scrubStatus(firstLine(err), d.home), fix: "`recall status` shows the same error"})
 			break
 		}
 		checked = true
@@ -689,7 +695,7 @@ func doctorHostAndStore(ctx context.Context, c *config.Config, env *archiveEnv, 
 			out = append(out, finding{
 				problem: fmt.Sprintf("host: this machine has archived before, and the store holds no archive under %q", s.Host),
 				detail:  []string{"the store holds archives from " + strings.Join(others, ", ")},
-				fix:     "if one of those is this machine, recall config set host <that name>",
+				fix:     "if one of those is this machine, `recall config set host <that name>`",
 			})
 		}
 	}
@@ -701,12 +707,12 @@ func doctorHostAndStore(ctx context.Context, c *config.Config, env *archiveEnv, 
 		switch {
 		case len(others) > 0:
 			f.detail = append(f.detail, "the store holds archives from "+strings.Join(others, ", ")+", none under "+s.Host)
-			f.fix = "recall config set host <this machine's name in the store, or " + s.Host + " if it has none there>"
+			f.fix = "`recall config set host <name>`, with this machine's name in the store, or " + s.Host + " if it has none there"
 		case !checked:
 			f.detail = append(f.detail, "the store didn't read, so doctor can't tell whether this machine archived under another name")
-			f.fix = "recall config set host " + s.Host + ", once the store reads and holds nothing from this machine under another name"
+			f.fix = "`recall config set host " + s.Host + "`, once the store reads and holds nothing from this machine under another name"
 		default:
-			f.fix = "recall config set host " + s.Host
+			f.fix = "`recall config set host " + s.Host + "`"
 			f.ask = "Pin host to " + s.Host + "?"
 			f.def, f.onYes = true, true
 			f.apply = func() error {
@@ -765,7 +771,7 @@ func doctorUpload(env *archiveEnv) []finding {
 	return []finding{{
 		problem: fmt.Sprintf("upload: %s %s loop steps, and no recur job runs `recall sync`, which alone uploads observations to the store", jobsPhrase(jobs), plural(len(jobs), "runs", "run")),
 		detail:  []string{"proposals miss this machine's observations until they reach the store"},
-		fix:     "recall init offers the timer, which runs every step and replaces " + jobsPhrase(jobs),
+		fix:     "`recall init` offers the timer, which runs every step and replaces " + jobsPhrase(jobs),
 	}}
 }
 
@@ -786,7 +792,7 @@ func doctorWaiting(env *archiveEnv, d doctorDeps) []finding {
 	return []finding{{
 		problem: fmt.Sprintf("observations: %d %s waited since %s to upload", n, plural(n, "has", "have"), oldest.Format("2006-01-02")),
 		detail:  []string{"proposals miss them until they reach the store"},
-		fix:     "recall sync uploads them; recall status shows why the last sync didn't",
+		fix:     "`recall sync` uploads them; `recall status` shows why the last sync didn't",
 	}}
 }
 
@@ -796,7 +802,7 @@ func doctorGH(ctx context.Context, env *archiveEnv, d doctorDeps) []finding {
 		return nil
 	}
 	if _, err := d.lookPath(d.gh); err != nil {
-		return []finding{{problem: "proposals: learn.review is pr, and gh isn't installed", fix: "install gh and run gh auth login, or recall init --reconfigure to send proposals as local branches"}}
+		return []finding{{problem: "proposals: learn.review is pr, and gh isn't installed", fix: "install gh and run `gh auth login`, or `recall init --reconfigure` to send proposals as local branches"}}
 	}
 	if len(env.settings.Review.Credentials.Command) > 0 {
 		return nil
@@ -804,7 +810,7 @@ func doctorGH(ctx context.Context, env *archiveEnv, d doctorDeps) []finding {
 	cmd := exec.CommandContext(ctx, d.gh, "auth", "status")
 	cmd.Stdout, cmd.Stderr = nil, nil
 	if err := cmd.Run(); err != nil {
-		return []finding{{problem: "proposals: learn.review is pr, and gh isn't signed in", fix: "gh auth login"}}
+		return []finding{{problem: "proposals: learn.review is pr, and gh isn't signed in", fix: "`gh auth login`"}}
 	}
 	return nil
 }
@@ -919,7 +925,7 @@ func doctorContexts(ctx context.Context, env *archiveEnv) []finding {
 		if _, ok := review.RepoRoot(ctx, target); !ok {
 			out = append(out, finding{
 				problem: t(target) + ": not in a git checkout, and review needs one",
-				fix:     gitInitFix(target, env.home, ""),
+				fix:     gitInitFix(target, env.home),
 			})
 		}
 	}
@@ -943,17 +949,17 @@ func doctorContexts(ctx context.Context, env *archiveEnv) []finding {
 		err = lerr
 	}
 	if err != nil {
-		out = append(out, finding{problem: "context files: lint failed: " + scrubStatus(firstLine(err), env.home), fix: "recall lint shows the whole error"})
+		out = append(out, finding{problem: "context files: lint failed: " + scrubStatus(firstLine(err), env.home), fix: "`recall lint` shows the whole error"})
 	}
 	return out
 }
 
 // gitInitFix is the git init that puts a context file in a checkout, the
-// command between quote marks; in a harness's own home, which holds
+// command in backticks; in a harness's own home, which holds
 // credentials and state, the checkout ignores everything but that file.
-func gitInitFix(target, home, quote string) string {
+func gitInitFix(target, home string) string {
 	dir := filepath.Dir(target)
-	fix := quote + "git init " + tilde(dir, home) + quote
+	fix := "`git init " + tilde(dir, home) + "`"
 	if config.IsHarnessHome(dir, home) {
 		fix += ", with a .gitignore that ignores everything there but " + filepath.Base(target)
 	}

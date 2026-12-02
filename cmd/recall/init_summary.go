@@ -24,8 +24,6 @@ import (
 // initSummary is what init will do, gathered before it writes anything.
 type initSummary struct {
 	home string
-	// width is stdoutWidth when the summary was gathered.
-	width int
 	// s is the settings once the plan is written.
 	s     *config.Settings
 	plan  []config.KV
@@ -540,8 +538,8 @@ func (v *summaryView) redaction() {
 			"  through. Turn it off: `recall config set archive-chats.redact false`"
 	}
 	// narrower than the hand wrap
-	if v.sum.width > 0 && v.sum.width < 100 {
-		text = wrap.Hang(strings.ReplaceAll(text, "\n  ", " "), 2, v.sum.width)
+	if width := stdoutWidth(); width > 0 && width < 100 {
+		text = wrap.Hang(strings.ReplaceAll(text, "\n  ", " "), 2, width)
 	}
 	fmt.Fprintf(w, "\n%s\n", text)
 }
@@ -602,7 +600,7 @@ func (v *summaryView) contextFiles() {
 		if c.root != "" {
 			fmt.Fprintf(w, "  - %s: in the git checkout %s\n", t(c.path), t(c.root))
 		} else {
-			fmt.Fprintf(w, "  - %s: not in a git checkout, and review needs one; fix: %s\n", t(c.path), gitInitFix(c.path, v.home, "`"))
+			fmt.Fprintf(w, "  - %s: not in a git checkout, and review needs one; fix: %s\n", t(c.path), gitInitFix(c.path, v.home))
 		}
 	}
 }
