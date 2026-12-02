@@ -1,0 +1,62 @@
+recall keeps an agent's memory honest.
+
+Usage:
+  recall init [--dry-run]
+        set this machine up: a few questions, one summary,
+        one confirmation
+  recall init --reconfigure
+        ask every question again
+  recall init --claim
+        make this machine the proposing machine
+  recall init --join s3://BUCKET
+        join the store another machine set up
+  recall sync [--force]
+        run each step that's due: imports, archive,
+        observe, propose on the proposing machine
+  recall report [--since 30d|all]
+        say what recall noticed; no model call
+  recall status
+        what is on, the timer and its last run, the
+        proposing machine, pending proposals
+  recall proposals
+        list sent proposals and what became of them
+  recall config show|get|set|doctor
+        read, write, and repair the layered TOML config
+  recall recur sync|check|list|run
+        install, check, list, or run the recurring jobs the
+        config declares, in cron or launchd
+
+Called by the timer, skills, hooks, and scripts
+(docs/commands.md):
+  recall observe [--since 30d|all]
+        observe new or changed sessions, one model call
+        each
+  recall archive [--lookback N]
+        upload each finished week missing from the store
+  recall archive build WEEK OUT
+        write one week's tarball locally
+  recall propose [--out DIR]
+        fold observations into proposals and send them for
+        review
+  recall import [NAME...]
+        fetch sessions through the import plugins config
+        names
+  recall lint [FILES...]
+        find stale paths and commands in context files
+  recall skills
+        report which skills sessions actually invoke
+  recall events [PATH...]
+        print normalized transcript events as JSONL
+  recall hook ...
+        what the plugin's session-start hook runs
+  recall extension NAME
+        print the owner's extension files for a skill
+  recall learn ...
+        the learning loop's steps under their earlier names
+  recall archive-chats ...
+        the archive verbs under their earlier names
+  recall completion zsh|bash|fish
+        print a shell completion script
+
+Run 'recall <command> -h' for a command's flags, and
+'recall --version' for the release tag.

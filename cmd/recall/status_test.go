@@ -142,13 +142,13 @@ func TestStatusFreshMachine(t *testing.T) {
 		"host:      laptop-a",
 		"store:     fs, ~/recall-store",
 		"agents:    claude",
-		"           off: recall config set harness.claude.enabled false",
-		"proposing: none yet; recall init --claim makes this machine the proposing one",
-		"sync:      never run; recall sync runs each step that's due",
+		"           off: `recall config set harness.claude.enabled false`",
+		"proposing: none yet; `recall init --claim` makes this machine the proposing one",
+		"sync:      never run; `recall sync` runs each step that's due",
 		"timer:     none",
-		"archive:   off; recall init offers the timer",
-		"observe:   off; recall init offers the timer",
-		"propose:   no machine proposes for this store yet; recall init --claim makes this one the proposing machine",
+		"archive:   off; `recall init` offers the timer",
+		"observe:   off; `recall init` offers the timer",
+		"propose:   no machine proposes for this store yet; `recall init --claim` makes this one the proposing machine",
 		"proposals: none pending",
 	)
 	if strings.Contains(out, f.home) {
@@ -166,9 +166,9 @@ func TestStatusIgnoresLeftoverHooks(t *testing.T) {
 	out := f.run(t)
 	wantLines(t, out,
 		"timer:     none",
-		"archive:   off; recall init offers the timer",
-		"observe:   off; recall init offers the timer",
-		"propose:   no machine proposes for this store yet; recall init --claim makes this one the proposing machine",
+		"archive:   off; `recall init` offers the timer",
+		"observe:   off; `recall init` offers the timer",
+		"propose:   no machine proposes for this store yet; `recall init --claim` makes this one the proposing machine",
 	)
 	if strings.Contains(out, "session-end") || strings.Contains(out, "hooks.") {
 		t.Errorf("status prints a hook line:\n%s", out)
@@ -196,20 +196,20 @@ command = "recall learn run"
 	wantLines(t, out,
 		"timer:     cron, 2 jobs installed",
 		"archive:   timer job weekly (0 12 * * 1), last run 2026-11-16 12:00, exit 3",
-		"           off: recall config set recur.jobs.weekly.enabled false && recall recur sync",
+		"           off: `recall config set recur.jobs.weekly.enabled false`, then `recall recur sync`",
 		"           turning off job weekly also turns off observe",
 		"observe:   timer job weekly (0 12 * * 1), last run 2026-11-16 12:00, exit 3",
-		"           off: recall config set recur.jobs.weekly.enabled false && recall recur sync",
+		"           off: `recall config set recur.jobs.weekly.enabled false`, then `recall recur sync`",
 		"           turning off job weekly also turns off archive",
 		"propose:   timer job propose (0 13 * * 1), never run",
-		"           off: recall config set recur.jobs.propose.enabled false && recall recur sync",
+		"           off: `recall config set recur.jobs.propose.enabled false`, then `recall recur sync`",
 	)
 
 	// A declared job the crontab lacks is drift.
 	if err := os.WriteFile(f.tab, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, f.run(t), "timer:     cron, out of date; recall recur sync installs the recur jobs propose and weekly")
+	wantLines(t, f.run(t), "timer:     cron, out of date; `recall recur sync` installs the recur jobs propose and weekly")
 	if got, _ := os.ReadFile(f.tab); len(got) != 0 {
 		t.Errorf("status wrote the crontab while it was out of date:\n%s", got)
 	}
@@ -231,7 +231,7 @@ func TestStatusS3Store(t *testing.T) {
 	f.st.Put(context.Background(), "claude/laptop-b/2026/W47.tar.zst", strings.NewReader("x"))
 	wantLines(t, f.run(t), "store:     s3, s3://example-bucket (us-west-2)",
 		"           profile: recall-run",
-		"           account: 123456789012, from the config; recall config doctor checks the credentials can write",
+		"           account: 123456789012, from the config; `recall config doctor` checks the credentials can write",
 		"           claude uploads: 2 weeks from laptop-a, the last 2026-W46")
 	if retrieved != 0 {
 		t.Errorf("status retrieved credentials %d times", retrieved)
@@ -324,7 +324,7 @@ func TestStatusNamesTheProposingMachine(t *testing.T) {
 	}
 	wantLines(t, f.run(t),
 		"proposing: laptop-b, not this machine",
-		"archive:   off; recall init offers the timer",
+		"archive:   off; `recall init` offers the timer",
 		"propose:   not this machine; laptop-b proposes",
 	)
 }
@@ -337,9 +337,9 @@ func TestStatusProposeFollowsTheClaim(t *testing.T) {
 	wantLines(t, out,
 		"archive:   timer job recall-sync (0 12 * * 1), never run",
 		"           turning off job recall-sync also turns off observe",
-		"propose:   no machine proposes for this store yet; recall init --claim makes this one the proposing machine",
+		"propose:   no machine proposes for this store yet; `recall init --claim` makes this one the proposing machine",
 	)
-	if strings.Contains(out, "propose:   timer job") || strings.Count(out, "off: recall config set recur.jobs.recall-sync") != 2 {
+	if strings.Contains(out, "propose:   timer job") || strings.Count(out, "off: `recall config set recur.jobs.recall-sync") != 2 {
 		t.Errorf("unclaimed store shows the propose job:\n%s", out)
 	}
 
@@ -351,7 +351,7 @@ func TestStatusProposeFollowsTheClaim(t *testing.T) {
 		"           turning off job recall-sync also turns off observe",
 		"propose:   not this machine; laptop-b proposes",
 	)
-	if strings.Contains(out, "propose:   timer job") || strings.Count(out, "off: recall config set recur.jobs.recall-sync") != 2 {
+	if strings.Contains(out, "propose:   timer job") || strings.Count(out, "off: `recall config set recur.jobs.recall-sync") != 2 {
 		t.Errorf("joined machine shows the propose job:\n%s", out)
 	}
 
@@ -378,7 +378,7 @@ func TestStatusTimerTurnedOffStillInstalled(t *testing.T) {
 	if err := os.WriteFile(f.tab, tab, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, f.run(t), "timer:     cron, out of date; recall recur sync removes the timer")
+	wantLines(t, f.run(t), "timer:     cron, out of date; `recall recur sync` removes the timer")
 }
 
 // A timer --reconfigure turned off stays off for plain init.
@@ -386,9 +386,9 @@ func TestStatusTimerTurnedOff(t *testing.T) {
 	f := newStatusFixture(t, "[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\nenabled = false\n")
 	wantLines(t, f.run(t),
 		"timer:     none",
-		"archive:   off; recall init --reconfigure turns the timer back on",
-		"observe:   off; recall init --reconfigure turns the timer back on",
-		"propose:   no machine proposes for this store yet; recall init --claim makes this one the proposing machine",
+		"archive:   off; `recall init --reconfigure` turns the timer back on",
+		"observe:   off; `recall init --reconfigure` turns the timer back on",
+		"propose:   no machine proposes for this store yet; `recall init --claim` makes this one the proposing machine",
 	)
 }
 
@@ -402,7 +402,7 @@ func TestStatusCountsPendingProposals(t *testing.T) {
 	if _, err := learn.PutStoreLedger(context.Background(), f.st, l, statusNow); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, f.run(t), "proposals: 2 pending; recall proposals lists them")
+	wantLines(t, f.run(t), "proposals: 2 pending; `recall proposals` lists them")
 
 	// With no store ledger, the local one counts.
 	f.st = store.NewMem()
@@ -410,7 +410,7 @@ func TestStatusCountsPendingProposals(t *testing.T) {
 	if err := local.Save(config.LedgerPath(f.home)); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, f.run(t), "proposals: 1 pending; recall proposals lists them")
+	wantLines(t, f.run(t), "proposals: 1 pending; `recall proposals` lists them")
 
 	// On the proposing machine a newer local copy wins over the store's.
 	if err := claimReducer(context.Background(), f.st, "laptop-a"); err != nil {
@@ -419,7 +419,7 @@ func TestStatusCountsPendingProposals(t *testing.T) {
 	if _, err := learn.PutStoreLedger(context.Background(), f.st, &learn.Ledger{}, statusNow); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, f.run(t), "proposals: 1 pending; recall proposals lists them")
+	wantLines(t, f.run(t), "proposals: 1 pending; `recall proposals` lists them")
 }
 
 func TestStatusUnreachableStore(t *testing.T) {
@@ -431,7 +431,7 @@ func TestStatusUnreachableStore(t *testing.T) {
 	wantLines(t, out,
 		"store:     fs, ~/recall-store; unreachable: arn:aws:iam::123456789012:role/run is not authorized under ~",
 		"proposing: unknown; the store is unreachable",
-		"observe:   off; recall init offers the timer",
+		"observe:   off; `recall init` offers the timer",
 		"proposals: unknown; the store is unreachable",
 	)
 }
@@ -556,9 +556,9 @@ func TestStatusImports(t *testing.T) {
 	const chat = "[harness.chat]\nformat = \"events\"\n\n[harness.chat.import]\ncommand = [\"chat-history\"]\n"
 	f := newStatusFixture(t, chat)
 	wantLines(t, f.run(t),
-		"imports:   run by recall sync on the proposing machine",
-		"           chat: skipped here; no machine proposes for this store yet, and recall init --claim makes this one the proposing machine",
-		"sync:      never run; recall sync runs each step that's due",
+		"imports:   run by `recall sync` on the proposing machine",
+		"           chat: skipped here; no machine proposes for this store yet, and `recall init --claim` makes this one the proposing machine",
+		"sync:      never run; `recall sync` runs each step that's due",
 	)
 	f.deps.openStore = func(context.Context, *archiveEnv) (store.Store, error) { return nil, errors.New("no route to host") }
 	wantLines(t, f.run(t), "           chat: unknown; the store is unreachable")
@@ -630,7 +630,7 @@ func TestStatusUploadStep(t *testing.T) {
 	out := newStatusFixture(t, s3+steps).run(t)
 	wantLines(t, out,
 		"archive:   timer job archive-chats (0 9 * * 1), never run",
-		"upload:    off; recall init offers the timer",
+		"upload:    off; `recall init` offers the timer",
 	)
 	if out := newStatusFixture(t, steps).run(t); strings.Contains(out, "upload:") {
 		t.Errorf("an fs store shows an upload step:\n%s", out)

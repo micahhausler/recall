@@ -55,7 +55,7 @@ func TestBuildReport(t *testing.T) {
 	for _, want := range []string{
 		"What recall noticed in 6 session(s) since 2026-10-26:",
 		"  correction, in 2 sessions, 2026-11-01 to 2026-11-03\n    " + vet + "\n    you said: \"you forgot go vet again\"\n",
-		"  1 more repeated lesson(s); recall report lists them all",
+		"  1 more repeated lesson(s); `recall report` lists them all",
 		"  1 more lesson(s) showed up in one session each",
 	} {
 		if !strings.Contains(b.String(), want) {
@@ -172,7 +172,7 @@ func TestRuleCards(t *testing.T) {
 		"  broken (2):\n    r-0003: Run the tests.\n      broken in 1, followed in 1, of 3 relevant session(s)\n",
 		"  never relevant (1):\n    r-0002: Keep commit subjects short.\n      relevant in none of 4 judged session(s)\n",
 		"  not judged yet (1):\n",
-		"recall learn age lists them",
+		"`recall learn age` lists them",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("report card misses %q:\n%s", want, b.String())

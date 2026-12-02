@@ -351,7 +351,7 @@ func TestInitBackfillMapsAndReduces(t *testing.T) {
 		"    Run go vet before saying a change is done.",
 		`    you said: "run go vet before you say it's done"`,
 		"apply add: Run go vet before done",
-		"recall report shows this again any time.",
+		"`recall report` shows this again any time.",
 		"Your rules, by what the same sessions show (3):",
 		"  broken (1):\n    r-0001 ~/.claude/CLAUDE.md: Ask before any force push.\n      broken in 1, followed in 0, of 1 relevant session(s)\n",
 		"  followed (1):\n    r-0003 ~/.claude/CLAUDE.md: Run the tests before committing.\n      followed in 6 of 6 relevant session(s)\n",
@@ -362,7 +362,7 @@ func TestInitBackfillMapsAndReduces(t *testing.T) {
 		}
 	}
 	// The report comes before the proposals.
-	if r, p := strings.Index(out, "recall report shows this again"), strings.Index(out, "proposals: "); r < 0 || p < r {
+	if r, p := strings.Index(out, "`recall report` shows this again"), strings.Index(out, "proposals: "); r < 0 || p < r {
 		t.Errorf("report at %d, proposals at %d; want the report first", r, p)
 	}
 	if strings.Contains(out, "recall observe --since 30d --dry-run") {

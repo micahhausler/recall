@@ -94,37 +94,24 @@ func TestWriter(t *testing.T) {
 	}
 }
 
-// failing fails every write until ok is set.
-type failing struct {
-	b  strings.Builder
-	ok bool
-}
+// failing fails every write.
+type failing struct{}
 
-func (f *failing) Write(p []byte) (int, error) {
-	if !f.ok {
-		return 0, errors.New("disk full")
-	}
-	return f.b.Write(p)
-}
+func (failing) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
-// A failed write keeps what the Writer held and reports the error at Flush.
-func TestWriterKeepsHeldTextOnError(t *testing.T) {
-	f := &failing{}
-	w := &Writer{W: f, Width: 12}
+// A failed write's error sticks: later writes and Flush return it.
+func TestWriterErrorSticks(t *testing.T) {
+	w := &Writer{W: failing{}, Width: 12}
 	if _, err := w.Write([]byte("  - one two ")); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := w.Write([]byte("three\n")); n != 0 || err == nil {
 		t.Fatalf("Write to a failing writer = %d, %v", n, err)
 	}
+	if _, err := w.Write([]byte("four\n")); err == nil {
+		t.Error("Write after a failed write returned no error")
+	}
 	if err := w.Flush(); err == nil {
 		t.Error("Flush after a failed write returned no error")
-	}
-	f.ok, w.err = true, nil
-	if _, err := w.Write([]byte("three\n")); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := f.b.String(), "  - one two\n    three\n"; got != want {
-		t.Errorf("after the error, Writer wrote %q, want %q", got, want)
 	}
 }

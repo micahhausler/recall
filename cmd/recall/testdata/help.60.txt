@@ -1,0 +1,32 @@
+recall keeps an agent's memory honest.
+
+Usage:
+  recall init [--dry-run]
+        set this machine up: a few questions, one summary,
+        one confirmation
+  recall init --reconfigure
+        ask every question again
+  recall init --claim
+        make this machine the proposing machine
+  recall init --join s3://BUCKET
+        join the store another machine set up
+  recall sync [--force]
+        run each step that's due: imports, archive,
+        observe, propose on the proposing machine
+  recall report [--since 30d|all]
+        say what recall noticed; no model call
+  recall status
+        what is on, the timer and its last run, the
+        proposing machine, pending proposals
+  recall proposals
+        list sent proposals and what became of them
+  recall config show|get|set|doctor
+        read, write, and repair the layered TOML config
+  recall recur sync|check|list|run
+        install, check, list, or run the recurring jobs the
+        config declares, in cron or launchd
+
+Run 'recall <command> -h' for a command's flags, and
+'recall --version' for the release tag.
+Run 'recall --help --all' to also list the commands the
+timer, skills, hooks, and scripts call.

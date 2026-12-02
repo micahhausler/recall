@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1554,7 +1555,7 @@ func learnReport(ctx context.Context, env *archiveEnv, since string, limit int) 
 	if err != nil {
 		return fail(err)
 	}
-	r.Write(os.Stdout, limit)
+	_ = wrapped(os.Stdout, func(w io.Writer) { r.Write(w, limit) })
 	return 0
 }
 

@@ -126,7 +126,7 @@ func installTimer(env *archiveEnv) error {
 		return err
 	}
 	if j, ok := env.settings.Recur.Jobs[config.SyncJob]; ok {
-		fmt.Printf("timer: %s runs `%s` on %q (%s)\n", config.SyncJob, j.Command, j.Schedule, initScheduler)
+		say("timer: %s runs `%s` on %q (%s)\n", config.SyncJob, j.Command, j.Schedule, initScheduler)
 	} else {
 		fmt.Printf("timer: %s is off\n", config.SyncJob)
 	}

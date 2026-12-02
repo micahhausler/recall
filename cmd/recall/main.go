@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/micahhausler/recall/internal/version"
+	"github.com/micahhausler/recall/internal/wrap"
 )
 
 // command is one top-level command. A visible one is for people and is in
@@ -108,14 +109,14 @@ func newRoot() *cobra.Command {
 			if len(args) > 0 {
 				return unknownCommand(args[0])
 			}
-			fmt.Fprint(c.ErrOrStderr(), usage(c, false))
+			fmt.Fprint(c.ErrOrStderr(), wrap.Help(usage(c, false), stderrWidth()))
 			return exitCode(2)
 		},
 	}
 	root.SetVersionTemplate("recall {{.Version}}\n")
 	root.Flags().Bool("version", false, "print the release tag")
 	root.Flags().Bool("all", false, "with --help: also list the commands the timer, skills, hooks, and scripts call")
-	root.SetHelpFunc(func(c *cobra.Command, _ []string) { fmt.Fprint(c.OutOrStdout(), helpText(c)) })
+	root.SetHelpFunc(func(c *cobra.Command, _ []string) { fmt.Fprint(c.OutOrStdout(), wrap.Help(helpText(c), stdoutWidth())) })
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return usageError{c, err.Error()} })
 	help := &cobra.Command{
 		Use:  "help [COMMAND]",
@@ -124,10 +125,10 @@ func newRoot() *cobra.Command {
 			all, _ := c.Flags().GetBool("all")
 			target, _, err := c.Root().Find(args)
 			if err != nil || !target.HasParent() {
-				fmt.Fprint(c.OutOrStdout(), usage(c.Root(), all))
+				fmt.Fprint(c.OutOrStdout(), wrap.Help(usage(c.Root(), all), stdoutWidth()))
 				return nil
 			}
-			fmt.Fprint(c.OutOrStdout(), helpText(target))
+			fmt.Fprint(c.OutOrStdout(), wrap.Help(helpText(target), stdoutWidth()))
 			return nil
 		},
 	}
@@ -228,9 +229,9 @@ func run(args []string) int {
 		if ue.msg != "" {
 			fmt.Fprintf(os.Stderr, "recall: %s\n", ue.msg)
 		}
-		fmt.Fprint(os.Stderr, helpText(ue.cmd))
+		fmt.Fprint(os.Stderr, wrap.Help(helpText(ue.cmd), stderrWidth()))
 	case errors.As(err, &unknown):
-		fmt.Fprintf(os.Stderr, "recall: %s\n\n%s", unknown, usage(root, false))
+		fmt.Fprintf(os.Stderr, "recall: %s\n\n%s", unknown, wrap.Help(usage(root, false), stderrWidth()))
 	default:
 		fmt.Fprintf(os.Stderr, "recall: %v\n", err)
 	}
