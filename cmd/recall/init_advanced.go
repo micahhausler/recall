@@ -143,7 +143,7 @@ func (q *advancedQuestions) askBot(*config.Settings) error {
 		why := initGitHubApp + " isn't on PATH"
 		bot.Unavailable = why
 		def = 1
-		help = why + "; brew install --cask recall-github-app installs it, then recall init --advanced --reconfigure asks again."
+		help = why + "; `brew install --cask recall-github-app` installs it, then `recall init --advanced --reconfigure` asks again."
 	}
 	i, err := q.choose("Open pull requests as a bot?", help, []prompt.Option{bot, {Label: "no, as your gh login"}}, def)
 	if err != nil {
@@ -306,7 +306,7 @@ func ghLogin(ctx context.Context) (string, error) {
 	out, err := exec.CommandContext(ctx, initGH, "api", "user", "--jq", ".login").Output()
 	login := strings.TrimSpace(string(out))
 	if err != nil || login == "" || strings.ContainsAny(login, " \t\n@") {
-		return "", errors.New("gh api user didn't print your login")
+		return "", errors.New("`gh api user` didn't print your login")
 	}
 	return login, nil
 }

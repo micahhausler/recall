@@ -919,7 +919,7 @@ func doctorContexts(ctx context.Context, env *archiveEnv) []finding {
 		if _, ok := review.RepoRoot(ctx, target); !ok {
 			out = append(out, finding{
 				problem: t(target) + ": not in a git checkout, and review needs one",
-				fix:     gitInitFix(target, env.home),
+				fix:     gitInitFix(target, env.home, ""),
 			})
 		}
 	}
@@ -948,12 +948,12 @@ func doctorContexts(ctx context.Context, env *archiveEnv) []finding {
 	return out
 }
 
-// gitInitFix is the git init that puts a context file in a checkout; in a
-// harness's own home, which holds credentials and state, the checkout
-// ignores everything but that file.
-func gitInitFix(target, home string) string {
+// gitInitFix is the git init that puts a context file in a checkout, the
+// command between quote marks; in a harness's own home, which holds
+// credentials and state, the checkout ignores everything but that file.
+func gitInitFix(target, home, quote string) string {
 	dir := filepath.Dir(target)
-	fix := "git init " + tilde(dir, home)
+	fix := quote + "git init " + tilde(dir, home) + quote
 	if config.IsHarnessHome(dir, home) {
 		fix += ", with a .gitignore that ignores everything there but " + filepath.Base(target)
 	}

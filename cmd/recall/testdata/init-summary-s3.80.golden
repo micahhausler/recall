@@ -1,0 +1,69 @@
+recall init on laptop-a
+
+Turns on:
+  - review proposals as pull requests on each repo's remote
+  - propose changes to your context files only, in no repo's own files
+  - run `recall sync` every Monday at noon: archive, observe, and propose
+  - this machine becomes the store's proposing machine unless another machine
+    claimed it first; init reads the claim from
+    s3://chat-archive-123456789012-us-west-2-an/learn/reducer and
+    s3://chat-archive-123456789012-us-west-2-an/learn/proposer once you confirm
+  - kept: store.kind = "s3", as configured
+  - runner: claude, learn.runner's default for the enabled harnesses; observe,
+    propose, and apply call claude
+
+Leaves this machine:
+  - each session observed sends its full text, redacted, to the model through
+    claude
+  - each proposal sends the stored observations and your context files to the
+    model through claude
+  - one short test prompt goes to the model through claude, to check it answers
+  - archives and observations go to
+    s3://chat-archive-123456789012-us-west-2-an/, with profile recall-run
+  - proposals go up as pull requests to each repo's remote
+
+Redaction: on. Secret-shaped text (cloud and API keys, private key blocks,
+  credential headers, JWTs, and passwords in URLs, flags, and assignments)
+  becomes [REDACTED:<kind>] in weekly archives, stored observations, and the
+  session text sent to the model; a secret in any other shape gets through.
+  Turn it off: `recall config set archive-chats.redact false`
+
+Cost:
+  - now: 10 session(s) from the last 30 days to observe and 2 to judge against
+    your rules: 12 observe call(s), about $0.25 (about 36k input tokens on
+    sonnet at $2 in and $10 out per million, prices as of 2026-11-27) and 1
+    minute(s) at 4 at a time; init runs them once you confirm
+  - per week: about 3 session(s) at your last 30 days' pace: 3 observe call(s),
+    about $0.06 (about 9.0k input tokens on sonnet at $2 in and $10 out per
+    million, prices as of 2026-11-27) and 1 minute(s) at 4 at a time
+  - per week, on this machine: one propose and one apply model call
+  - counted from this machine's copies of the observations; init reads the ones
+    in s3://chat-archive-123456789012-us-west-2-an/ once you confirm, and
+    observes nothing the store already holds
+
+Context files:
+  - ~/.claude/CLAUDE.md: in the git checkout ~/.claude
+
+Writes:
+  - ~/.config/recall/config.d/90-set.local.toml: learn.review, learn.repos,
+    recur.jobs.recall-sync.schedule, recur.jobs.recall-sync.command
+  - s3://chat-archive-123456789012-us-west-2-an/learn/reducer and
+    s3://chat-archive-123456789012-us-west-2-an/learn/proposer: name this
+    machine as the store's proposing machine, unless another machine claimed it
+    first
+  - ~/.local/state/recall/ledger.json: the rules in your context files
+  - your crontab: adds the line for the timer, which runs
+    `recall recur run recall-sync`
+  - observations in s3://chat-archive-123456789012-us-west-2-an/, and state in
+    ~/.local/state/recall/
+
+Undo:
+  - `rm ~/.config/recall/config.d/90-set.local.toml`
+  - `rm -r ~/.local/state/recall`
+  - delete s3://chat-archive-123456789012-us-west-2-an/learn/reducer and
+    s3://chat-archive-123456789012-us-west-2-an/learn/proposer
+  - then `recall config doctor`, which removes the timer when you say yes
+  - if init creates s3://chat-archive-123456789012-us-west-2-an, it stays until
+    you delete it:
+    `aws s3api delete-bucket --bucket chat-archive-123456789012-us-west-2-an --region us-west-2`,
+    once it is empty

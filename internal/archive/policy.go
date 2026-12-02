@@ -10,6 +10,7 @@ import (
 	"github.com/micahhausler/aws-iam-policy/policy"
 
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/wrap"
 )
 
 // SetupActions is every IAM action init's bucket setup needs, once per
@@ -79,8 +80,8 @@ func RunPolicy(bucket, region string, harnesses []string) policy.Policy {
 }
 
 // PrintPolicies writes both policies, each with the line that says who
-// needs it.
-func PrintPolicies(out io.Writer, bucket, region string, harnesses []string) error {
+// needs it wrapped to width.
+func PrintPolicies(out io.Writer, bucket, region string, harnesses []string, width int) error {
 	for _, p := range []struct {
 		what string
 		doc  policy.Policy
@@ -92,7 +93,7 @@ func PrintPolicies(out io.Writer, bucket, region string, harnesses []string) err
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%s\n%s\n", p.what, data)
+		fmt.Fprintf(out, "%s\n%s\n", wrap.Line(p.what, width), data)
 	}
 	return nil
 }

@@ -36,11 +36,11 @@ func (r *initRun) recordClaim() {
 	}
 	host := r.env.settings.Host
 	if st, _, err := openStore(r.ctx, r.env); err != nil {
-		fmt.Printf("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
+		say("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
 	} else if err := claimReducer(r.ctx, st, host); err != nil {
-		fmt.Printf("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
+		say("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
 	} else if holder, err := storeReducer(r.ctx, st); err == nil && holder != host {
-		fmt.Printf("claim: %s claimed this store first, so %s is its proposing machine and this machine won't propose; "+
+		say("claim: %s claimed this store first, so %s is its proposing machine and this machine won't propose; "+
 			"if %s is gone, `recall init --claim` moves the claim here\n", holder, holder, holder)
 		r.ch.proposes = false
 	}
@@ -86,7 +86,7 @@ func (m *claimMove) read() (code int, done bool) {
 		}
 	}
 	if m.claim == m.host {
-		fmt.Printf("claim: %s (this machine) is already this store's proposing machine; nothing changed\n", m.host)
+		say("claim: %s (this machine) is already this store's proposing machine; nothing changed\n", m.host)
 		return 0, true
 	}
 	return 0, false
@@ -96,18 +96,18 @@ func (m *claimMove) read() (code int, done bool) {
 func (m *claimMove) describe(pinHost bool) {
 	switch {
 	case m.later:
-		fmt.Printf("This machine is %s; init reads which machine proposes for %s once you confirm.\n", m.host, storeLabel(m.env.settings, m.env.home))
-		fmt.Println("With the claim here, this machine's timer proposes and runs the configured imports, and any machine that held it stops doing both.")
+		say("This machine is %s; init reads which machine proposes for %s once you confirm.\n", m.host, storeLabel(m.env.settings, m.env.home))
+		say("With the claim here, this machine's timer proposes and runs the configured imports, and any machine that held it stops doing both.\n")
 	case m.claim == "":
-		fmt.Printf("No machine proposes for this store yet; this machine is %s.\n", m.host)
-		fmt.Println("With the claim here, this machine's timer proposes and runs the configured imports.")
+		say("No machine proposes for this store yet; this machine is %s.\n", m.host)
+		say("With the claim here, this machine's timer proposes and runs the configured imports.\n")
 	default:
-		fmt.Printf("%s is this store's proposing machine; this machine is %s.\n", m.claim, m.host)
-		fmt.Printf("With the claim here, this machine's timer proposes and runs the configured imports, and %s stops doing both.\n", m.claim)
+		say("%s is this store's proposing machine; this machine is %s.\n", m.claim, m.host)
+		say("With the claim here, this machine's timer proposes and runs the configured imports, and %s stops doing both.\n", m.claim)
 	}
-	fmt.Println("Each import remembers what it fetched on the machine that ran it, so the first import here fetches everything again.")
+	say("Each import remembers what it fetched on the machine that ran it, so the first import here fetches everything again.\n")
 	if pinHost {
-		fmt.Printf("host is unset, and macOS changes the hostname after a name clash on the network, so init first pins host to %s.\n", m.host)
+		say("host is unset, and macOS changes the hostname after a name clash on the network, so init first pins host to %s.\n", m.host)
 	}
 }
 
@@ -154,7 +154,7 @@ func (m *claimMove) confirmAndWrite(ask *prompt.Prompter, base string, pinHost b
 	if m.claim == "" {
 		fmt.Printf("claim: %s proposes for this store now\n", host)
 	} else {
-		fmt.Printf("claim: moved from %s to %s; %s proposes for this store now\n", m.claim, host, host)
+		say("claim: moved from %s to %s; %s proposes for this store now\n", m.claim, host, host)
 	}
 	return 0
 }

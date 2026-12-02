@@ -85,26 +85,70 @@ func configShow(base, home string, defaults bool) int {
 	}
 	if defaults {
 		hostname, _ := osHostname()
-		if err := showDefaults(os.Stdout, c, home, shortHost(hostname), term.IsTerminal(int(os.Stdout.Fd()))); err != nil {
+		if err := showDefaults(os.Stdout, c, home, shortHost(hostname), term.IsTerminal(int(os.Stdout.Fd())), stdoutWidth()); err != nil {
 			return fail(err)
 		}
 		return 0
 	}
-	leaves := c.Leaves()
-	width := 0
-	lines := make([]string, len(leaves))
-	for i, key := range leaves {
+	var rows []configRow
+	for _, key := range c.Leaves() {
 		v, _ := c.Get(key)
-		lines[i] = fmt.Sprintf("%s = %s", key, formatValue(v))
-		if len(lines[i]) > width {
-			width = len(lines[i])
+		o, _ := c.Origin(key)
+		rows = append(rows, configRow{fmt.Sprintf("%s = %s", key, formatValue(v)), tilde(o.String(), home)})
+	}
+	writeConfigRows(os.Stdout, rows, stdoutWidth(), "", false)
+	return 0
+}
+
+// configRow is a key = value and, when a file sets it, its origin.
+type configRow struct{ text, origin string }
+
+// writeConfigRows aligns rows' origins; at a width, a row too long to fit
+// puts its origin on the next line.
+func writeConfigRows(w io.Writer, rows []configRow, width int, mark string, bold bool) {
+	room := width - len(mark) - 2
+	col, most := 0, 0
+	for _, c := range rows {
+		if c.origin == "" {
+			continue
+		}
+		if width <= 0 {
+			col = max(col, len(c.text))
+			continue
+		}
+		// the column that keeps the most rows on one line
+		n := 0
+		for _, r := range rows {
+			if r.origin != "" && len(r.text) <= len(c.text) && len(c.text)+len(r.origin) <= room {
+				n++
+			}
+		}
+		if n > most || n == most && n > 0 && len(c.text) < col {
+			col, most = len(c.text), n
 		}
 	}
-	for i, key := range leaves {
-		o, _ := c.Origin(key)
-		fmt.Printf("%-*s  %s\n", width, lines[i], tilde(o.String(), home))
+	fits := func(r configRow) bool {
+		return width <= 0 || len(r.text) <= col && col+len(r.origin) <= room
 	}
-	return 0
+	line := func(s string) {
+		if bold {
+			s = "\x1b[1m" + s + "\x1b[0m"
+		}
+		fmt.Fprintln(w, s)
+	}
+	for _, r := range rows {
+		switch {
+		case r.origin == "" && mark != "":
+			fmt.Fprintln(w, "  "+r.text)
+		case r.origin == "":
+			fmt.Fprintln(w, r.text)
+		case fits(r):
+			line(fmt.Sprintf("%s%-*s  %s", mark, col, r.text, r.origin))
+		default:
+			line(mark + r.text)
+			line("    " + r.origin)
+		}
+	}
 }
 
 // configGet prints one key's value: an array one element a line, and a
@@ -155,18 +199,17 @@ var osHostname = os.Hostname
 
 // showDefaults prints every schema key with the value recall uses, and each
 // key a file sets with its value and origin, bold when bold is set and
-// marked * otherwise.
-func showDefaults(w io.Writer, c *config.Config, home, hostname string, bold bool) error {
+// marked * otherwise, laid out for width.
+func showDefaults(w io.Writer, c *config.Config, home, hostname string, bold bool, width int) error {
 	defs, err := config.Defaults(c, home, hostname)
 	if err != nil {
 		return err
 	}
-	type row struct{ text, origin string }
-	var rows []row
-	setRow := func(key string) row {
+	var rows []configRow
+	setRow := func(key string) configRow {
 		v, _ := c.Get(key)
 		o, _ := c.Origin(key)
-		return row{fmt.Sprintf("%s = %s", key, formatValue(v)), tilde(o.String(), home)}
+		return configRow{fmt.Sprintf("%s = %s", key, formatValue(v)), tilde(o.String(), home)}
 	}
 	leaves := c.Leaves()
 	printed := map[string]bool{}
@@ -174,7 +217,7 @@ func showDefaults(w io.Writer, c *config.Config, home, hostname string, bold boo
 		if _, ok := c.Origin(d.Key); ok {
 			rows = append(rows, setRow(d.Key))
 		} else {
-			rows = append(rows, row{text: fmt.Sprintf("%s = %s", d.Key, d.Value)})
+			rows = append(rows, configRow{text: fmt.Sprintf("%s = %s", d.Key, d.Value)})
 		}
 		printed[d.Key] = true
 		if d.Key == d.Pattern || (i+1 < len(defs) && defs[i+1].Pattern == d.Pattern) {
@@ -188,24 +231,11 @@ func showDefaults(w io.Writer, c *config.Config, home, hostname string, bold boo
 			}
 		}
 	}
-	width := 0
-	for _, r := range rows {
-		if r.origin != "" && len(r.text) > width {
-			width = len(r.text)
-		}
+	mark := "* "
+	if bold {
+		mark = ""
 	}
-	for _, r := range rows {
-		switch {
-		case r.origin == "" && bold:
-			fmt.Fprintln(w, r.text)
-		case r.origin == "":
-			fmt.Fprintln(w, "  "+r.text)
-		case bold:
-			fmt.Fprintf(w, "\x1b[1m%-*s  %s\x1b[0m\n", width, r.text, r.origin)
-		default:
-			fmt.Fprintf(w, "* %-*s  %s\n", width, r.text, r.origin)
-		}
-	}
+	writeConfigRows(w, rows, width, mark, bold)
 	return nil
 }
 
