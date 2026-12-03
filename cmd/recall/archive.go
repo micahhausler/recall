@@ -283,22 +283,6 @@ func warnRemote(pending *store.Pending) {
 	}
 }
 
-// waitingGate stops a propose while this machine has observations the
-// store lacks.
-func waitingGate(env *archiveEnv) error {
-	if env.settings.Store.Kind == "fs" {
-		return nil
-	}
-	n, err := store.Waiting(config.PendingDir(env.home), config.UploadedDir(env.home))
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		return fmt.Errorf("%d objects wait; run `recall sync`", n)
-	}
-	return nil
-}
-
 func archiveRun(ctx context.Context, env *archiveEnv, lookback int, dryRun, offline bool) int {
 	if lookback == 0 {
 		lookback = archive.DefaultLookback
