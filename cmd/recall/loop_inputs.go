@@ -1,0 +1,134 @@
+// Exported names in the loop_*.go files are for internal/loop, where they move next.
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/loop"
+	"github.com/micahhausler/recall/internal/review"
+	"github.com/micahhausler/recall/internal/store"
+)
+
+// Repos finds the context files of each learn.repos checkout, then the
+// repo notes under learn.repo_notes. An entry that isn't a git checkout is an
+// error, not a skip: a typo here would silently send a repo's lessons to
+// the global files.
+func Repos(ctx context.Context, env *Env) ([]learn.Repo, error) {
+	var repos []learn.Repo
+	seen := map[string]bool{}
+	for _, path := range env.Settings.Learn.Repos {
+		root, ok := review.RepoRoot(ctx, path)
+		if !ok {
+			return nil, fmt.Errorf("learn.repos: %s isn't in a git checkout", config.Tilde(path, env.Home))
+		}
+		if seen[root] {
+			continue
+		}
+		seen[root] = true
+		repo, err := learn.DiscoverRepo(root)
+		if err != nil {
+			return nil, fmt.Errorf("learn.repos: %s: %w", config.Tilde(path, env.Home), err)
+		}
+		repos = append(repos, repo)
+	}
+	dir := RepoNotesDir(env.Settings)
+	if dir == "" {
+		return repos, nil
+	}
+	if _, ok := review.RepoRoot(ctx, existingAncestor(dir)); !ok {
+		return nil, fmt.Errorf("learn.repo_notes: %s isn't in a git checkout, so no review could stage a change to it", config.Tilde(dir, env.Home))
+	}
+	notes, err := learn.DiscoverRepoNotes(dir)
+	if err != nil {
+		return nil, fmt.Errorf("learn.repo_notes: %w", err)
+	}
+	return append(repos, notes...), nil
+}
+
+// existingAncestor is dir or its nearest parent that exists, so a repo
+// notes directory not made yet still finds its checkout.
+func existingAncestor(dir string) string {
+	for {
+		if _, err := os.Stat(dir); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir
+		}
+		dir = parent
+	}
+}
+
+// RepoNotesDir is learn.repo_notes with symlinks resolved; "" when off.
+func RepoNotesDir(s *config.Settings) string {
+	dir := s.Learn.RepoNotes
+	if dir == "" {
+		return ""
+	}
+	return review.Resolve(dir)
+}
+
+// evidenceRepos are the repositories an evidence source scans: the origins
+// of the learn.repos checkouts, the only repos the loop may read.
+func evidenceRepos(repos []learn.Repo) []string {
+	var slugs []string
+	for _, r := range repos {
+		if r.Remote != "" && !r.RepoNote {
+			slugs = append(slugs, r.Remote)
+		}
+	}
+	return slugs
+}
+
+// SyncedLedger loads the rule ledger against the store's newest version
+// (docs/learning.md): on the reducer the local file is authoritative and is
+// restored from the store when it is gone; on every other host it is a cache
+// of the store's copy, so the rule ids this host shows the model are the
+// reducer's.
+//
+// strict says a failure folding other hosts' review objects fails the run.
+// The reduce and apply paths set it: both hold a proposal back when a
+// pending review matches it, so a review missed there re-proposes or
+// re-publishes a change that is still open for review. Map, rules sync,
+// age, and reviews only read rules or refresh verdicts, so there a
+// transient store error is a warning and the sync keeps what it read.
+func SyncedLedger(ctx context.Context, env *Env, st store.Store, strict bool) (*learn.Ledger, error) {
+	reducer, err := loop.ReadClaim(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	return learn.SyncLedger(ctx, st, config.LedgerPath(env.Home), env.Settings.Host, reducer, strict, env.Log)
+}
+
+// ObserveLedger is the synced ledger, or this machine's copy when the
+// store can't answer, so observe and report still run.
+func ObserveLedger(ctx context.Context, env *Env, st store.Store, pending *store.Pending) (*learn.Ledger, error) {
+	ledger, err := SyncedLedger(ctx, env, st, false)
+	if err == nil || pending == nil {
+		return ledger, err
+	}
+	env.emit(LedgerLocal{Err: err})
+	return learn.LoadLedger(config.LedgerPath(env.Home))
+}
+
+// ObserveStore opens the store observe and report read through: on any
+// kind but fs, analysis/ keys land in config.PendingDir first and pending
+// is set.
+func ObserveStore(ctx context.Context, env *Env) (st store.Store, pending *store.Pending, err error) {
+	st, err = env.OpenStore(ctx)
+	if err != nil || env.Settings.Store.Kind == "fs" {
+		return st, nil, err
+	}
+	pending, err = store.NewPending(config.PendingDir(env.Home), config.UploadedDir(env.Home), st)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pending, pending, nil
+}

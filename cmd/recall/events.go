@@ -145,10 +145,6 @@ func readPath(hs []harness.Harness, path, host string) ([]events.Event, error) {
 		// An archived week names its host in the key path; the local host
 		// doesn't apply to a downloaded archive.
 		return harness.ReadTarZst(h, path, "")
-	case strings.HasSuffix(path, ".age"):
-		// Written by the removed client-side encryption feature; name it,
-		// never read it as something else.
-		return nil, fmt.Errorf("%s is encrypted by a feature recall removed; decrypt it with the age CLI first", path)
 	default:
 		return h.ReadSessionFile(path, host)
 	}

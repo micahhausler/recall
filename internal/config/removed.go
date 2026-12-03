@@ -7,14 +7,6 @@ import (
 	"strings"
 )
 
-// removedEncryptKey matches the leaf keys of the removed client-side
-// encryption feature by segment, so the error below is recall's only word
-// on them.
-func removedEncryptKey(key string) bool {
-	ks := strings.Split(key, ".")
-	return len(ks) >= 2 && ks[0] == "store" && ks[1] == "encrypt"
-}
-
 // removedKey is a key recall dropped, the release that dropped it, and
 // the text that replaces it.
 type removedKey struct {

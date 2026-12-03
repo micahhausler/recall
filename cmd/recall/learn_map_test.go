@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -106,10 +107,18 @@ func TestMapLineShowsSessionSpend(t *testing.T) {
 			Usage: model.Usage{InputTokens: 1000, OutputTokens: 50, Credits: 0.25}},
 		Clock: &clock.Fake{T: time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)}}
 	evs := []events.Event{{Harness: "claude", Session: "s1", Timestamp: "2026-11-01T00:00:01Z", Kind: events.UserPrompt, Text: "ship it"}}
-	r := &mapRun{}
-	out := captureStdout(t, func() { r.work(context.Background(), newJob(m, "claude", "s1", evs)) })
+	var got []Event
+	r := &mapRun{report: func(ev Event) { got = append(got, ev) }}
+	if out := captureStdout(t, func() { r.work(context.Background(), newJob(m, "claude", "s1", evs)) }); out != "" {
+		t.Errorf("work printed %q", out)
+	}
+	if len(got) != 1 {
+		t.Fatalf("events = %v, want one", got)
+	}
+	var out, errw bytes.Buffer
+	printEvent(&out, &errw, got[0])
 	want := "observed claude/s1 @laptop-a: 1 observation(s), 0 rule hit(s) (1000 in, 50 out, 0.25 credits)\n"
-	if out != want {
-		t.Errorf("line = %q, want %q", out, want)
+	if out.String() != want || errw.Len() != 0 {
+		t.Errorf("stdout %q, stderr %q; want %q on stdout", out.String(), errw.String(), want)
 	}
 }

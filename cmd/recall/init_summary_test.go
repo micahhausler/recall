@@ -410,13 +410,14 @@ func TestObservationsRedactByDefault(t *testing.T) {
 	fake := &model.Fake{Response: "Observation[correction]: Push with " + token + " only after asking.\n"}
 	env.runner = fake
 	ctx := context.Background()
-	p, err := planMap(ctx, env, fake, "30d", 0, false, 0)
+	cutoff, _ := parseSince("30d", env.clk.Now())
+	p, err := PlanObserve(ctx, env.loop(), ObserveOptions{Runner: fake, Since: cutoff})
 	if err != nil {
 		t.Fatal(err)
 	}
 	captureStdout(t, func() {
-		if code := p.execute(ctx, nil); code != 0 {
-			t.Fatalf("observe exited %d", code)
+		if res, err := p.Execute(ctx, nil); err != nil || res.Failed > 0 {
+			t.Fatalf("observe: %v, %d failed", err, res.Failed)
 		}
 	})
 	if len(fake.Calls) != 1 {

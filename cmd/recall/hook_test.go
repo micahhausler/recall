@@ -369,7 +369,7 @@ func TestLoadReposRepoNotes(t *testing.T) {
 		{filepath.Join(loose, "repo-notes"), "isn't in a git checkout"},
 	} {
 		env := &archiveEnv{home: home, settings: &config.Settings{Learn: config.LearnSettings{RepoNotes: c.dir}}}
-		_, err := loadRepos(context.Background(), env)
+		_, err := Repos(context.Background(), env.loop())
 		if c.err == "" && err != nil {
 			t.Errorf("%s: %v", c.dir, err)
 		}

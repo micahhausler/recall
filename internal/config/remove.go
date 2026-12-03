@@ -17,16 +17,6 @@ var ErrByHand = errors.New("delete it by hand")
 // errNotOneLine is a value RemoveKey can't delete as one line.
 var errNotOneLine = fmt.Errorf("%w: its value isn't on one line of its own", ErrByHand)
 
-// RemovedEncryptError is a file that sets a removed store.encrypt key.
-type RemovedEncryptError struct {
-	Key    string
-	Origin Origin
-}
-
-func (e *RemovedEncryptError) Error() string {
-	return fmt.Sprintf("%s: %q sets client-side encryption of the archive, a feature recall removed; the bucket's own encryption and access policy protect the store, so delete the key", e.Origin, e.Key)
-}
-
 // Removed reports a key in the removed-key table.
 func (w Warning) Removed() bool { return w.Replacement != "" }
 

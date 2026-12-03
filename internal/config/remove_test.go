@@ -138,23 +138,6 @@ func TestRemoveKeySetFile(t *testing.T) {
 	}
 }
 
-func TestEncryptErrorCarriesOrigin(t *testing.T) {
-	dir := t.TempDir()
-	base := filepath.Join(dir, "config.toml")
-	writeConfig(t, base, "host = \"laptop-a\"\n[store.encrypt]\nrecipient = \"x\"\n")
-	_, err := Load(base)
-	var e *RemovedEncryptError
-	if !errors.As(err, &e) {
-		t.Fatalf("err = %v, want a RemovedEncryptError", err)
-	}
-	if e.Key != "store.encrypt.recipient" || e.Origin.File != base || e.Origin.Line != 3 {
-		t.Errorf("error = %+v", e)
-	}
-	if !strings.Contains(err.Error(), "client-side encryption") {
-		t.Errorf("message = %s", err)
-	}
-}
-
 func TestRemovableKeyWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	base := filepath.Join(dir, "config.toml")
