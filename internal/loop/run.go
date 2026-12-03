@@ -1,4 +1,4 @@
-package main
+package loop
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/learn"
-	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/store"
 )
 
@@ -18,7 +17,7 @@ import (
 // and what it proposed applied or there was nothing to apply. A run that
 // reduced nothing, or whose proposals were dropped on an already-applied
 // directory, shouldn't count as a period's pass.
-func Run(ctx context.Context, env *loop.Env, o ReduceOptions) (done bool, err error) {
+func Run(ctx context.Context, env *Env, o ReduceOptions) (done bool, err error) {
 	if err := Waiting(env); err != nil {
 		return false, err
 	}
@@ -35,7 +34,7 @@ func Run(ctx context.Context, env *loop.Env, o ReduceOptions) (done bool, err er
 		return false, err
 	}
 	if len(learn.ParseProposals(string(md))) == 0 {
-		env.Emit(loop.NoProposals{})
+		env.emit(NoProposals{})
 		return red.Read, nil
 	}
 	res, err := Apply(ctx, env, red.Dir, false)
@@ -47,7 +46,7 @@ func Run(ctx context.Context, env *loop.Env, o ReduceOptions) (done bool, err er
 
 // Waiting stops a propose while this machine has observations the store
 // lacks.
-func Waiting(env *loop.Env) error {
+func Waiting(env *Env) error {
 	if env.Settings.Store.Kind == "fs" {
 		return nil
 	}

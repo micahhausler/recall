@@ -1,4 +1,4 @@
-package main
+package loop
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/events"
-	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/skills"
 )
 
@@ -42,7 +41,7 @@ func (n Names) Taken() []string {
 
 // TakenNames reads the names taken on this machine; extra are more skill
 // directories.
-func TakenNames(ctx context.Context, env *loop.Env, extra []string, evs []events.Event) (Names, error) {
+func TakenNames(ctx context.Context, env *Env, extra []string, evs []events.Event) (Names, error) {
 	n := Names{Commands: map[string]bool{}}
 	found, err := skills.Discover(extra)
 	if err != nil {
@@ -80,7 +79,7 @@ func TakenNames(ctx context.Context, env *loop.Env, extra []string, evs []events
 
 // ReadEvents reads every enabled harness's sessions on this machine, keeping
 // events at or after cutoff (all of them for a zero cutoff).
-func ReadEvents(env *loop.Env, cutoff time.Time) ([]events.Event, error) {
+func ReadEvents(env *Env, cutoff time.Time) ([]events.Event, error) {
 	var evs []events.Event
 	for _, h := range env.Harnesses {
 		sessions, err := h.Sessions()
@@ -105,7 +104,7 @@ func ReadEvents(env *loop.Env, cutoff time.Time) ([]events.Event, error) {
 }
 
 // takenList is every skill and command name that already exists.
-func takenList(ctx context.Context, env *loop.Env) ([]string, error) {
+func takenList(ctx context.Context, env *Env) ([]string, error) {
 	evs, err := ReadEvents(env, time.Time{})
 	if err != nil {
 		return nil, err

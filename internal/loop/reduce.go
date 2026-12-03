@@ -1,4 +1,4 @@
-package main
+package loop
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"github.com/micahhausler/recall/internal/events"
 	"github.com/micahhausler/recall/internal/extension"
 	"github.com/micahhausler/recall/internal/learn"
-	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -37,7 +36,7 @@ type ReduceResult struct {
 
 // Reduce runs the reduce into o.OutDir. The store is opened once here and
 // threaded through the gate, the reducer, and the ledger publish.
-func Reduce(ctx context.Context, env *loop.Env, o ReduceOptions) (ReduceResult, error) {
+func Reduce(ctx context.Context, env *Env, o ReduceOptions) (ReduceResult, error) {
 	if err := Waiting(env); err != nil {
 		return ReduceResult{}, err
 	}
@@ -77,7 +76,7 @@ func Reduce(ctx context.Context, env *loop.Env, o ReduceOptions) (ReduceResult, 
 	if err := r.Candidates.Save(config.CandidatesPath(env.Home)); err != nil {
 		return ReduceResult{}, err
 	}
-	env.Emit(loop.Reduced{Proposals: proposals, Usage: usage})
+	env.emit(Reduced{Proposals: proposals, Usage: usage})
 	if perr != nil {
 		return ReduceResult{}, perr
 	}
@@ -88,7 +87,7 @@ func Reduce(ctx context.Context, env *loop.Env, o ReduceOptions) (ReduceResult, 
 // review verdicts, the candidate ledger, and every host's observations.
 // A nil runner is a listing that proposes nothing, so it skips the taken
 // names, which cost a harness start. w is --window.
-func newReducer(ctx context.Context, env *loop.Env, st store.Store, runner model.Runner, w Window) (*learn.Reducer, []learn.SessionObservations, error) {
+func newReducer(ctx context.Context, env *Env, st store.Store, runner model.Runner, w Window) (*learn.Reducer, []learn.SessionObservations, error) {
 	if l := env.Settings.Learn; runner != nil {
 		if err := model.Check(runner, model.Call{Model: l.ProposeModel, Effort: l.ProposeEffort}); err != nil {
 			return nil, nil, fmt.Errorf("learn.propose_effort: %w", err)
@@ -110,7 +109,7 @@ func newReducer(ctx context.Context, env *loop.Env, st store.Store, runner model
 	if err != nil {
 		return nil, nil, err
 	}
-	repos, err := loop.Repos(ctx, env)
+	repos, err := Repos(ctx, env)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -127,7 +126,7 @@ func newReducer(ctx context.Context, env *loop.Env, st store.Store, runner model
 			return nil, nil, err
 		}
 	}
-	loop.UnobservedHosts(ctx, env, st)
+	UnobservedHosts(ctx, env, st)
 	r := &learn.Reducer{
 		Gates:  gates(env, repos, taken, ledger),
 		Runner: runner, Model: env.Settings.Learn.ProposeModel, Effort: env.Settings.Learn.ProposeEffort,
@@ -149,7 +148,7 @@ func newReducer(ctx context.Context, env *loop.Env, st store.Store, runner model
 
 // sessionLoader finds one session's events on this machine, for a replay.
 // A session from another host, or one whose transcript is gone, isn't here.
-func sessionLoader(env *loop.Env) learn.SessionLoader {
+func sessionLoader(env *Env) learn.SessionLoader {
 	return func(harnessName, session string) ([]events.Event, bool) {
 		for _, h := range env.Harnesses {
 			if h.Name() != harnessName {
@@ -175,7 +174,7 @@ func sessionLoader(env *loop.Env) learn.SessionLoader {
 
 // Candidates is the candidates as the reduce would read them. It saves
 // nothing, so new candidates get their ids when a reduce runs.
-func Candidates(ctx context.Context, env *loop.Env) (string, error) {
+func Candidates(ctx context.Context, env *Env) (string, error) {
 	st, err := env.OpenStore(ctx)
 	if err != nil {
 		return "", err

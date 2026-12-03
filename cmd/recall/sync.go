@@ -323,11 +323,11 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 			return say(resultNotDue, "the last try at "+stampTime(tried)+" didn't finish; the next is a day after it")
 		}
 	}
-	if err := Waiting(env.loop()); err != nil {
+	if err := loop.Waiting(env.loop()); err != nil {
 		return say(resultNotRun, err.Error())
 	}
 	_ = hook.Touch(tried, now)
-	code, settled := learnRun(ctx, env, runner, "", Window{}, false)
+	code, settled := learnRun(ctx, env, runner, "", loop.Window{}, false)
 	if code != 0 {
 		fmt.Println("propose: failed; the next sync a day from now tries again")
 		return resultFailed, fmt.Sprintf("exit %d", code)

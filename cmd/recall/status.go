@@ -257,7 +257,7 @@ func gatherStatus(ctx context.Context, env *archiveEnv, d statusDeps) statusFact
 	}
 
 	f.pending, f.pendingErr = pendingProposals(ctx, st, config.LedgerPath(env.home), s.Host, f.claim)
-	f.waitingErr = Waiting(env.loop())
+	f.waitingErr = loop.Waiting(env.loop())
 	return f
 }
 

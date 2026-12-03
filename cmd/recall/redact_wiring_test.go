@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 )
 
@@ -111,7 +112,7 @@ func TestRedactReachesEveryModelCall(t *testing.T) {
 		f.env.settings.Archive.Redact = on
 		captureStderr(t, func() {
 			captureStdout(t, func() {
-				if code := learnReduce(ctx, f.env, r, "", false, Window{}, false); code != 0 {
+				if code := learnReduce(ctx, f.env, r, "", false, loop.Window{}, false); code != 0 {
 					t.Fatalf("propose = %d", code)
 				}
 			})

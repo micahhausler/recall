@@ -633,7 +633,7 @@ func localRulesSync(ctx context.Context, env *archiveEnv) int {
 	if err != nil {
 		return fail(err)
 	}
-	if _, err := ledger.SyncTargets(LedgerTargets(env.loop(), repos), env.clk.Now()); err != nil {
+	if _, err := ledger.SyncTargets(loop.LedgerTargets(env.loop(), repos), env.clk.Now()); err != nil {
 		return fail(err)
 	}
 	if err := ledger.Save(path); err != nil {

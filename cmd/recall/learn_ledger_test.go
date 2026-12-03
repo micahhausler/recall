@@ -40,7 +40,7 @@ func TestReducePublishesLedgerAndARunRestoresIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := reduce(ctx, f.env, f.runner, "", false, Window{}, false); err != nil {
+	if _, _, err := reduce(ctx, f.env, f.runner, "", false, loop.Window{}, false); err != nil {
 		t.Fatal(err)
 	}
 	st, _, err := openStore(ctx, f.env)
@@ -103,7 +103,7 @@ func TestReducerRestoredFromBackupAdoptsStoreLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := reduce(ctx, f.env, f.runner, "", false, Window{}, false); err != nil {
+	if _, _, err := reduce(ctx, f.env, f.runner, "", false, loop.Window{}, false); err != nil {
 		t.Fatal(err)
 	}
 

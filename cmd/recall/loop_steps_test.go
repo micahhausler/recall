@@ -33,7 +33,7 @@ func reduced(t *testing.T, f *hookFixture) string {
 		t.Fatalf("learn map = %d", code)
 	}
 	env, _ := recorded(f)
-	res, err := Reduce(ctx, env, ReduceOptions{Runner: f.runner})
+	res, err := loop.Reduce(ctx, env, loop.ReduceOptions{Runner: f.runner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,10 +105,10 @@ func TestApplyAndRunEventOrder(t *testing.T) {
 			env, got := recorded(f)
 			var done, already bool
 			if dir == "" {
-				done, err = Run(context.Background(), env, ReduceOptions{Runner: f.runner})
+				done, err = loop.Run(context.Background(), env, loop.ReduceOptions{Runner: f.runner})
 			} else {
-				var res ApplyResult
-				res, err = Apply(context.Background(), env, dir, false)
+				var res loop.ApplyResult
+				res, err = loop.Apply(context.Background(), env, dir, false)
 				done, already = res.Done, res.Already
 			}
 			if err != nil {
@@ -135,7 +135,7 @@ func TestReduceReportsBeforeTheDeniedPublish(t *testing.T) {
 	deniedPrefixes = []string{"ledger/"}
 	t.Cleanup(func() { deniedPrefixes = nil })
 	env, got := recorded(f)
-	_, err := Reduce(context.Background(), env, ReduceOptions{Runner: f.runner})
+	_, err := loop.Reduce(context.Background(), env, loop.ReduceOptions{Runner: f.runner})
 	if err == nil || !strings.Contains(err.Error(), "publishing the rule ledger") || !strings.Contains(err.Error(), "docs/store.md") {
 		t.Fatalf("err = %v, want the publish error naming the grants", err)
 	}

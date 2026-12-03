@@ -12,6 +12,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/loop"
 )
 
 // An events harness's sessions ran on another machine, so the map never
@@ -66,7 +67,7 @@ func TestMapEventsHarnessSkipsCheckoutLookup(t *testing.T) {
 
 	// The reduce reads the observations of a harness its config declares
 	// with the format line alone, no import table.
-	_, window, err := LedgerAndHits(ctx, f.env.loop(), st, false)
+	_, window, err := loop.LedgerAndHits(ctx, f.env.loop(), st, false)
 	if err != nil {
 		t.Fatal(err)
 	}

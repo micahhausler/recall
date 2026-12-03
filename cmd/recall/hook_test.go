@@ -236,7 +236,7 @@ func (f *hookFixture) loopOnce(t *testing.T) bool {
 	if code := learnMap(ctx, f.env, runner, fmt.Sprintf("%dd", mapWindowDays), 0, false, false, mapIdle); code != 0 {
 		t.Fatalf("observe = %d", code)
 	}
-	code, done := learnRun(ctx, f.env, runner, "", Window{}, false)
+	code, done := learnRun(ctx, f.env, runner, "", loop.Window{}, false)
 	return code == 0 && done
 }
 
