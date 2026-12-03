@@ -185,18 +185,12 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 	}
 
 	jobs := s.Recur.Jobs
-	setup, lerr := recur.LoadSetup(s, d.self, os.Getenv(config.EnvVar), env.home)
-	err = lerr
-	var sched recur.Scheduler
-	if err == nil {
-		sched, err = recur.New(d.scheduler, setup)
-	}
-	if err != nil {
+	if plan, sched, err := recur.PlanSync(s, d.scheduler, d.self, os.Getenv(config.EnvVar), env.home); err != nil && sched == nil {
 		line("timer:", "%s: %s", d.scheduler, clean(err))
-	} else if plan, err := sched.Sync(jobs, true, io.Discard); err != nil {
+	} else if err != nil {
 		line("timer:", "%s, unreadable: %s", d.scheduler, clean(err))
-	} else if len(plan) > 0 {
-		does, _ := timerFix(plan)
+	} else if plan.Stale() {
+		does, _ := timerFix(plan.Changes)
 		line("timer:", "%s, out of date; `recall recur sync` %s", d.scheduler, does)
 	} else if len(jobs) == 0 {
 		line("timer:", "none")
@@ -205,12 +199,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 	}
 
 	// timerOff: the timer is declared and turned off, so plain init won't ask.
-	timerOff := false
-	if c, err := config.Load(d.base); err == nil {
-		_, declared := c.Get("recur.jobs." + config.SyncJob + ".command")
-		_, on := jobs[config.SyncJob]
-		timerOff = declared && !on
-	}
+	timerOff := s.Recur.Off[config.SyncJob].Source.File != ""
 	steps := config.LoopStepsOn(config.SharedStore(s.Store.Kind))
 	for _, step := range steps {
 		label := step + ":"

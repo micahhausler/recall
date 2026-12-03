@@ -46,6 +46,19 @@ func (c *cron) line(j config.Job) string {
 	return strings.ReplaceAll(j.Schedule+" "+cmd, "%", `\%`)
 }
 
+// lineJob is the job a block line runs, "" for CRON_TZ and markers.
+func lineJob(line string) string {
+	f := strings.Fields(line)
+	if strings.HasPrefix(line, "#") || len(f) < 3 {
+		return ""
+	}
+	unq := func(s string) string { return strings.Trim(s, "'") }
+	if n := len(f); unq(f[n-3]) == "recur" && unq(f[n-2]) == "run" {
+		return unq(f[n-1])
+	}
+	return ""
+}
+
 // CrontabError is a crontab -l that failed with anything but an empty
 // crontab; Sync writes nothing after one.
 type CrontabError struct{ Detail string }
@@ -179,16 +192,16 @@ func (c *cron) Sync(jobs map[string]config.Job, check bool, out io.Writer) ([]Ac
 	}
 	for _, l := range block {
 		if !inOld[l] {
-			plan = append(plan, Action{"add", l})
+			plan = append(plan, Action{"add", l, lineJob(l)})
 		}
 	}
 	for _, l := range old {
 		if !inBlock[l] {
-			plan = append(plan, Action{"remove", l})
+			plan = append(plan, Action{"remove", l, lineJob(l)})
 		}
 	}
 	if len(plan) == 0 {
-		plan = append(plan, Action{"rewrite", "crontab layout (the block moves back to the end)"})
+		plan = append(plan, Action{Op: "rewrite", What: "crontab layout (the block moves back to the end)"})
 	}
 	for _, a := range plan {
 		fmt.Fprintf(out, "%-6s %s\n", a.Op, a.What)

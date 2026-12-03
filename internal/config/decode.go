@@ -51,7 +51,7 @@ func defaultSettings(home, hostname string) *Settings {
 		Archive:   ArchiveSettings{Redact: true},
 		Harnesses: map[string]HarnessSettings{},
 		Keep:      KeepSettings{Bin: filepath.Join(home, "bin")},
-		Recur:     RecurSettings{Jobs: map[string]Job{}},
+		Recur:     RecurSettings{Jobs: map[string]Job{}, Off: map[string]Job{}},
 		// The credential package's DefaultTimeout.
 		Review: ReviewSettings{Credentials: CredentialSettings{Timeout: 30 * time.Second}},
 		// The runner, models, targets, skills, and evidence trailer follow
@@ -279,10 +279,11 @@ func (d *decoder) jobs(s *Settings) {
 		d.str(base+".schedule", &j.Schedule)
 		d.str(base+".command", &j.Command)
 		d.flag(base+".enabled", &enabled)
+		j.Source, _ = d.c.Origin(base + ".command")
 		if !enabled {
+			s.Recur.Off[name] = j
 			continue
 		}
-		j.Source, _ = d.c.Origin(base + ".command")
 		if d.err == nil && j.Schedule == "" {
 			d.fail(base+".command", "job %q has no schedule", name)
 		}

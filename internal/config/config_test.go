@@ -128,8 +128,31 @@ enabled = false
 	if len(s.Recur.Jobs) != 0 {
 		t.Errorf("jobs = %v, want none", s.Recur.Jobs)
 	}
+	if off := s.Recur.Off["archive-chats"]; off.Command != "recall archive-chats run" || off.Schedule != "0 12 * * 1" || off.Source.File != b {
+		t.Errorf("off = %+v, want the declared job", off)
+	}
 	if len(s.Harnesses) != 0 {
 		t.Errorf("harnesses = %v, want none", s.Harnesses)
+	}
+}
+
+func TestDisabledJobWithoutScheduleLoads(t *testing.T) {
+	s, err := loadText(t, "[recur.jobs.later]\nenabled = false\n").Settings("/home/you", "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, on := s.Recur.Jobs["later"]; on {
+		t.Error("later is in Jobs")
+	}
+	if off, ok := s.Recur.Off["later"]; !ok || off.Command != "" || off.Source.File != "" {
+		t.Errorf("off = %+v, %v; want later with no command", off, ok)
+	}
+	s, err = loadText(t, "[recur.jobs.later]\ncommand = \"\"\nenabled = false\n").Settings("/home/you", "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off := s.Recur.Off["later"]; off.Source.File == "" {
+		t.Errorf("off = %+v, want the empty command's origin", off)
 	}
 }
 

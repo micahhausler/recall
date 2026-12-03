@@ -172,6 +172,8 @@ type RecurSettings struct {
 	Env    []string
 	CronTZ string
 	Jobs   map[string]Job
+	// Off holds the jobs a file declares with enabled = false.
+	Off map[string]Job
 }
 
 type Job struct {

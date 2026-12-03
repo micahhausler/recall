@@ -153,7 +153,7 @@ func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int
 	if r.stop != nil {
 		return r.stopped()
 	}
-	fs = append(fs, doctorTimer(c, env, d, o.yes)...)
+	fs = append(fs, doctorTimer(env, d, o.yes)...)
 	fs = append(fs, doctorHostAndStore(ctx, c, env, d)...)
 	fs = append(fs, doctorUpload(env)...)
 	fs = append(fs, doctorWaiting(env, d)...)
@@ -499,17 +499,9 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 
 // doctorTimer compares the declared recur jobs with the scheduler; yes
 // is --yes.
-func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps, yes bool) []finding {
+func doctorTimer(env *archiveEnv, d doctorDeps, yes bool) []finding {
 	s := env.settings
-	setup, err := recur.LoadSetup(s, d.self, os.Getenv(config.EnvVar), d.home)
-	var sched recur.Scheduler
-	if err == nil {
-		sched, err = recur.New(d.scheduler, setup)
-	}
-	var plan []recur.Action
-	if err == nil {
-		plan, err = sched.Sync(s.Recur.Jobs, true, io.Discard)
-	}
+	plan, sched, err := recur.PlanSync(s, d.scheduler, d.self, os.Getenv(config.EnvVar), d.home)
 	if err != nil {
 		fix := "check that " + d.scheduler + " works for your user, then run `recall config doctor` again"
 		if crontabUnreadable(err) {
@@ -517,10 +509,10 @@ func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps, yes bool) []fi
 		}
 		return []finding{{problem: fmt.Sprintf("timer: %s doesn't read: %s", d.scheduler, scrubStatus(firstLine(err), d.home)), fix: fix}}
 	}
-	if len(plan) == 0 {
+	if !plan.Stale() {
 		return nil
 	}
-	does, ask := timerFix(plan)
+	does, ask := timerFix(plan.Changes)
 	fix := "say yes, and doctor " + does
 	switch {
 	case yes:
@@ -537,26 +529,29 @@ func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps, yes bool) []fi
 			return err
 		},
 	}
-	re := replaced(plan)
-	for _, a := range plan {
+	byJob := map[string]recur.Change{}
+	for _, c := range plan.Changes {
+		if c.Job != "" {
+			byJob[c.Job] = c
+		}
+	}
+	for _, a := range plan.Actions {
+		c := byJob[a.Job]
 		switch a.Op {
 		case "add", "load":
 			state := "declared, not installed: "
-			if re[actionJob(a)] {
+			if c.Op == "update" {
 				state = "declared, replaces the installed line: "
 			}
 			f.detail = append(f.detail, state+tilde(a.What, d.home))
 		case "update":
 			f.detail = append(f.detail, "installed, out of date: "+tilde(a.What, d.home))
 		case "remove":
-			job := actionJob(a)
-			_, declared := c.Get("recur.jobs." + job + ".command")
-			_, on := s.Recur.Jobs[job]
 			state := "not declared"
 			switch {
-			case job == "" || re[job]:
+			case a.Job == "" || c.Op == "update":
 				state = "out of date"
-			case declared && !on:
+			case c.Off:
 				state = "turned off"
 			}
 			f.detail = append(f.detail, "installed, "+state+": "+tilde(a.What, d.home))
@@ -567,56 +562,17 @@ func doctorTimer(c *config.Config, env *archiveEnv, d doctorDeps, yes bool) []fi
 	return []finding{f}
 }
 
-// actionJob names the job an action is about: cron's `recur run <name>`
-// line, or launchd's label; "" for anything else, such as CRON_TZ.
-func actionJob(a recur.Action) string {
-	if a.Op == "rewrite" {
-		return ""
-	}
-	f := strings.Fields(a.What)
-	if len(f) == 1 && strings.HasPrefix(f[0], config.RecurPrefix+".") {
-		return strings.TrimPrefix(f[0], config.RecurPrefix+".")
-	}
-	unq := func(s string) string { return strings.Trim(s, "'") }
-	if n := len(f); n >= 3 && unq(f[n-3]) == "recur" && unq(f[n-2]) == "run" {
-		return unq(f[n-1])
-	}
-	return ""
-}
-
-// replaced names the jobs plan both removes and adds: cron's new line for
-// a changed job.
-func replaced(plan []recur.Action) map[string]bool {
-	added, out := map[string]bool{}, map[string]bool{}
-	for _, a := range plan {
-		if a.Op != "remove" {
-			added[actionJob(a)] = true
-		}
-	}
-	for _, a := range plan {
-		if j := actionJob(a); a.Op == "remove" && j != "" && added[j] {
-			out[j] = true
-		}
-	}
-	return out
-}
-
-// timerFix says what a sync of plan does, and the question that asks it.
-func timerFix(plan []recur.Action) (does, ask string) {
-	re := replaced(plan)
+// timerFix says what a sync makes of changes, and the question that asks it.
+func timerFix(changes []recur.Change) (does, ask string) {
 	var added, updated, removed []string
-	for _, a := range plan {
-		job := actionJob(a)
-		switch {
-		case job == "": // CRON_TZ or the layout
-		case re[job]:
-			if a.Op != "remove" {
-				updated = append(updated, job)
-			}
-		case a.Op == "remove":
-			removed = append(removed, job)
-		default:
-			added = append(added, job)
+	for _, c := range changes {
+		switch c.Op {
+		case "add":
+			added = append(added, c.Job)
+		case "update":
+			updated = append(updated, c.Job)
+		case "remove":
+			removed = append(removed, c.Job)
 		}
 	}
 	var parts []string
