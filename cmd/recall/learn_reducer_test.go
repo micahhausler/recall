@@ -55,7 +55,7 @@ func TestReduceRefusesOffTheReducer(t *testing.T) {
 	if err := loop.TakeClaim(ctx, st, "old-laptop"); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = reduce(ctx, f.env, f.runner, "", false, Window{}, false)
+	_, _, err = reduce(ctx, f.env, f.runner, "", false, loop.Window{}, false)
 	if err == nil {
 		t.Fatal("a reduce off the reducer ran")
 	}
@@ -67,7 +67,7 @@ func TestReduceRefusesOffTheReducer(t *testing.T) {
 	if rest := strings.ReplaceAll(err.Error(), "recall init --claim", ""); strings.Contains(rest, "reduce") {
 		t.Errorf("refusal %q says reduce outside the take hint", err)
 	}
-	if _, _, err := reduce(ctx, f.env, f.runner, "", false, Window{}, true); err != nil {
+	if _, _, err := reduce(ctx, f.env, f.runner, "", false, loop.Window{}, true); err != nil {
 		t.Fatalf("forced reduce: %v", err)
 	}
 	if keys, err := st.List(ctx, "ledger/"); err != nil || len(keys) != 0 {

@@ -1,13 +1,14 @@
 package main
 
 import (
-	"context"
 	"strings"
 	"testing"
+
+	"github.com/micahhausler/recall/internal/loop"
 )
 
 func TestParseWindow(t *testing.T) {
-	for in, want := range map[string]Window{
+	for in, want := range map[string]loop.Window{
 		"":       {},
 		"all":    {All: true},
 		"365d":   {Days: 365},
@@ -45,32 +46,6 @@ func TestWindowFlagRejectsNonsense(t *testing.T) {
 		code, _, errText := capture(t, args...)
 		if code != 2 || len(*lc) != 0 || !strings.Contains(errText, "--window") {
 			t.Errorf("recall %v = %d, %q, ran %v; want 2 and nothing run", args, code, errText, *lc)
-		}
-	}
-}
-
-// The reducer reads the window --window names and keeps retirement on learn.retire_days.
-func TestReducerTakesTheWindow(t *testing.T) {
-	f := newHookFixture(t)
-	ctx := context.Background()
-	st, _, err := openStore(ctx, f.env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for in, want := range map[string]struct {
-		days int
-		all  bool
-	}{"": {0, false}, "365d": {365, false}, "all": {0, true}} {
-		w, err := parseWindow(in)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r, _, err := newReducer(ctx, f.env.loop(), st, nil, w)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r.WindowDays != want.days || r.AllWindow != want.all || r.RetireDays != 90 {
-			t.Errorf("--window %q: reducer window %d, all %v, retire %d", in, r.WindowDays, r.AllWindow, r.RetireDays)
 		}
 	}
 }

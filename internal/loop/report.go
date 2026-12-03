@@ -1,4 +1,4 @@
-package main
+package loop
 
 import (
 	"context"
@@ -6,22 +6,21 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/learn"
-	"github.com/micahhausler/recall/internal/loop"
 )
 
 // BuildReport reads what a report needs: every enabled harness's
 // observations and rule hits, the candidate ledger, and the rule ledger.
 // A zero since reports on every observation.
-func BuildReport(ctx context.Context, env *loop.Env, since time.Time) (learn.Report, error) {
+func BuildReport(ctx context.Context, env *Env, since time.Time) (learn.Report, error) {
 	cutoff := ""
 	if !since.IsZero() {
 		cutoff = since.UTC().Format("2006-01-02")
 	}
-	st, pending, err := loop.ObserveStore(ctx, env)
+	st, pending, err := ObserveStore(ctx, env)
 	if err != nil {
 		return learn.Report{}, err
 	}
-	ledger, err := loop.ObserveLedger(ctx, env, st, pending)
+	ledger, err := ObserveLedger(ctx, env, st, pending)
 	if err != nil {
 		return learn.Report{}, err
 	}
@@ -41,7 +40,7 @@ func BuildReport(ctx context.Context, env *loop.Env, since time.Time) (learn.Rep
 	}
 	if pending != nil {
 		if err := pending.RemoteErr(); err != nil {
-			env.Emit(loop.StoreDown{Err: err})
+			env.emit(StoreDown{Err: err})
 		}
 	}
 	candidates, err := learn.LoadCandidates(config.CandidatesPath(env.Home))

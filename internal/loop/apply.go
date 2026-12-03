@@ -1,4 +1,4 @@
-package main
+package loop
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"github.com/micahhausler/recall/internal/extension"
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/lint"
-	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -26,14 +25,14 @@ type ApplyResult struct {
 // it applied, or there was genuinely nothing to apply; a run an earlier
 // apply already finished is not this run's success, so a caller pacing
 // itself by the result never counts a dropped run as done.
-func Apply(ctx context.Context, env *loop.Env, dir string, dryRun bool) (ApplyResult, error) {
+func Apply(ctx context.Context, env *Env, dir string, dryRun bool) (ApplyResult, error) {
 	st, err := env.OpenStore(ctx)
 	if err != nil {
 		return ApplyResult{}, err
 	}
 	// Strict: an apply publishes proposals the pending reviews don't
 	// already cover, so a review missed here re-publishes one (SyncedLedger).
-	ledger, err := loop.SyncedLedger(ctx, env, st, true)
+	ledger, err := SyncedLedger(ctx, env, st, true)
 	if err != nil {
 		return ApplyResult{}, err
 	}
@@ -44,7 +43,7 @@ func Apply(ctx context.Context, env *loop.Env, dir string, dryRun bool) (ApplyRe
 	}
 	plan, err := a.Plan(ctx, dir)
 	if errors.Is(err, learn.ErrApplied) {
-		env.Emit(loop.AlreadyApplied{Dir: dir})
+		env.emit(AlreadyApplied{Dir: dir})
 		return ApplyResult{Already: true}, nil
 	}
 	if err != nil {
@@ -56,15 +55,15 @@ func Apply(ctx context.Context, env *loop.Env, dir string, dryRun bool) (ApplyRe
 	if base := filepath.Base(dir); runDirRE.MatchString(base) {
 		plan.Branch = "learn-" + base
 	}
-	env.Emit(loop.Planned{Plan: plan})
+	env.emit(Planned{Plan: plan})
 	if dryRun {
 		for i, repo := range plan.Repos {
-			env.Emit(loop.WouldStage{Repo: repo, Branch: plan.Branch, Worktree: plan.Worktrees[i]})
+			env.emit(WouldStage{Repo: repo, Branch: plan.Branch, Worktree: plan.Worktrees[i]})
 		}
 		return ApplyResult{Done: true, Input: a.BuildInput(plan, learn.PlannedWorktrees(plan))}, nil
 	}
 	if plan.Ready() == 0 {
-		env.Emit(loop.NothingToApply{})
+		env.emit(NothingToApply{})
 	}
 	held := map[string]bool{} // skips Planned reported; Run adds its own
 	for _, r := range plan.Routes {
@@ -86,7 +85,7 @@ func Apply(ctx context.Context, env *loop.Env, dir string, dryRun bool) (ApplyRe
 // gates builds the checks the reduce and the apply share (learn.Gates)
 // in one place, from the same config, so both hold a proposal back by the
 // same rules. The ledger supplies the rules and reviews the checks read.
-func gates(env *loop.Env, repos []learn.Repo, taken []string, ledger *learn.Ledger) learn.Gates {
+func gates(env *Env, repos []learn.Repo, taken []string, ledger *learn.Ledger) learn.Gates {
 	l := env.Settings.Learn
 	// Each enabled harness's files, includes followed, for harness scope.
 	readers, own := map[string][]string{}, map[string]string{}
@@ -99,7 +98,7 @@ func gates(env *loop.Env, repos []learn.Repo, taken []string, ledger *learn.Ledg
 	}
 	return learn.Gates{
 		Readers: readers, Own: own,
-		Targets: l.Targets, Repos: repos, Home: env.Home, RepoNotes: loop.RepoNotesDir(env.Settings),
+		Targets: l.Targets, Repos: repos, Home: env.Home, RepoNotes: RepoNotesDir(env.Settings),
 		NoteHarnesses: config.RepoNoteHarnesses(env.Settings.Harnesses),
 		Skills:        l.Skills, Bin: l.Bin, Settings: l.Settings,
 		Taken: taken, Budget: l.Budget, Public: env.Settings.Keep.Public,
@@ -109,7 +108,7 @@ func gates(env *loop.Env, repos []learn.Repo, taken []string, ledger *learn.Ledg
 	}
 }
 
-func newApplier(ctx context.Context, env *loop.Env, ledger *learn.Ledger) (*learn.Applier, error) {
+func newApplier(ctx context.Context, env *Env, ledger *learn.Ledger) (*learn.Applier, error) {
 	pub, err := env.Publisher(env.Settings.Learn.Review)
 	if err != nil {
 		return nil, fmt.Errorf("learn.review: %w", err)
@@ -118,7 +117,7 @@ func newApplier(ctx context.Context, env *loop.Env, ledger *learn.Ledger) (*lear
 	if err != nil {
 		return nil, err
 	}
-	repos, err := loop.Repos(ctx, env)
+	repos, err := Repos(ctx, env)
 	if err != nil {
 		return nil, err
 	}
@@ -152,18 +151,18 @@ func newApplier(ctx context.Context, env *loop.Env, ledger *learn.Ledger) (*lear
 // recordApply records what went to review in the ledger, publishes it,
 // and reports each outcome and change but the held ones Planned
 // reported; the error is the publish's.
-func recordApply(ctx context.Context, env *loop.Env, st store.Store, ledger *learn.Ledger, plan *learn.Plan, res *learn.ApplyResult, held map[string]bool) error {
+func recordApply(ctx context.Context, env *Env, st store.Store, ledger *learn.Ledger, plan *learn.Plan, res *learn.ApplyResult, held map[string]bool) error {
 	var perr error
 	// What went to review is pending until the owner decides; the next
 	// reduce and apply read it from the ledger.
 	ledger.RecordReviews(plan, res, env.Settings.Learn.Review)
 	if serr := ledger.Save(config.LedgerPath(env.Home)); serr != nil {
-		env.Emit(loop.LedgerSaveFailed{Err: serr})
+		env.emit(LedgerSaveFailed{Err: serr})
 	} else {
 		// The pending reviews ride the store ledger too, so they survive
 		// losing the local file.
 		perr = publishLedger(ctx, env, st, ledger)
 	}
-	env.Emit(loop.Applied{Plan: plan, Result: res, Held: held})
+	env.emit(Applied{Plan: plan, Result: res, Held: held})
 	return perr
 }

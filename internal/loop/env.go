@@ -42,6 +42,3 @@ func (e *Env) emit(ev Event) {
 		e.Report(ev)
 	}
 }
-
-// Emit is emit for the steps cmd/recall still holds.
-func (e *Env) Emit(ev Event) { e.emit(ev) }

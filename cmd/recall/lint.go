@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/micahhausler/recall/internal/lint"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/spf13/cobra"
 )
 
@@ -107,11 +108,11 @@ func newLinter(ctx context.Context, env *archiveEnv, dirs []string) (*lint.Linte
 	for _, p := range env.settings.Lint.Ignore {
 		ignore[p] = true
 	}
-	evs, err := ReadEvents(env.loop(), time.Time{})
+	evs, err := loop.ReadEvents(env.loop(), time.Time{})
 	if err != nil {
 		return nil, err
 	}
-	n, err := TakenNames(ctx, env.loop(), dirs, evs)
+	n, err := loop.TakenNames(ctx, env.loop(), dirs, evs)
 	if err != nil {
 		return nil, err
 	}

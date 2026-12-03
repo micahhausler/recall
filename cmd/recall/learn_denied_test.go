@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/store"
 )
 
@@ -72,13 +73,13 @@ func TestReduceFailsBeforeTheModelWhenReducerWritesAreDenied(t *testing.T) {
 			deniedPrefixes = nil
 			t.Cleanup(func() { deniedPrefixes = nil })
 			if tc.published {
-				if _, _, err := reduce(ctx, f.env, f.runner, "", false, Window{}, false); err != nil {
+				if _, _, err := reduce(ctx, f.env, f.runner, "", false, loop.Window{}, false); err != nil {
 					t.Fatalf("first reduce: %v", err)
 				}
 			}
 			deniedPrefixes = tc.denied
 			before := len(f.runner.calls)
-			_, _, err := reduce(ctx, f.env, f.runner, "", false, Window{}, false)
+			_, _, err := reduce(ctx, f.env, f.runner, "", false, loop.Window{}, false)
 			if tc.denied == nil {
 				// The control: the same reduce, unblocked, calls the model.
 				if err != nil || len(f.runner.calls) == before {

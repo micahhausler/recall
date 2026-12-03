@@ -662,7 +662,7 @@ func TestSyncUploadsWhatAHandObserveLeft(t *testing.T) {
 	var code int
 	errOut := captureStderr(t, func() {
 		captureStdout(t, func() {
-			code, _ = learnRun(context.Background(), f.env, f.runner, "", Window{}, false)
+			code, _ = learnRun(context.Background(), f.env, f.runner, "", loop.Window{}, false)
 		})
 	})
 	if code == 0 || !strings.Contains(errOut, "run `recall sync`") {

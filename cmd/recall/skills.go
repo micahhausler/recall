@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/skills"
 	"github.com/spf13/cobra"
 )
@@ -57,11 +58,11 @@ func cmdSkills(o skillsOpts) int {
 	if err != nil {
 		return fail(err)
 	}
-	evs, err := ReadEvents(env.loop(), cutoff)
+	evs, err := loop.ReadEvents(env.loop(), cutoff)
 	if err != nil {
 		return fail(err)
 	}
-	n, err := TakenNames(context.Background(), env.loop(), o.dirs, evs)
+	n, err := loop.TakenNames(context.Background(), env.loop(), o.dirs, evs)
 	if err != nil {
 		return fail(err)
 	}

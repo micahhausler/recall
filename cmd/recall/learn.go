@@ -213,23 +213,23 @@ const maxWindowDays = 36500
 
 var windowDaysRE = regexp.MustCompile(`^([0-9]+)d$`)
 
-func parseWindow(s string) (Window, error) {
+func parseWindow(s string) (loop.Window, error) {
 	if s == "" {
-		return Window{}, nil
+		return loop.Window{}, nil
 	}
 	if s == "all" {
-		return Window{All: true}, nil
+		return loop.Window{All: true}, nil
 	}
 	if m := windowDaysRE.FindStringSubmatch(s); m != nil {
 		n, err := strconv.Atoi(m[1])
 		if err != nil || n > maxWindowDays {
-			return Window{}, fmt.Errorf("--window %q: at most %dd; --window all reads every observation", s, maxWindowDays)
+			return loop.Window{}, fmt.Errorf("--window %q: at most %dd; --window all reads every observation", s, maxWindowDays)
 		}
 		if n > 0 {
-			return Window{Days: n}, nil
+			return loop.Window{Days: n}, nil
 		}
 	}
-	return Window{}, fmt.Errorf("--window %q: want a day count like 365d, or all", s)
+	return loop.Window{}, fmt.Errorf("--window %q: want a day count like 365d, or all", s)
 }
 
 func noProposeDryRun() int {
@@ -468,7 +468,7 @@ func learnObservations(ctx context.Context, env *archiveEnv, harnessName string)
 }
 
 func learnRulesSync(ctx context.Context, env *archiveEnv) int {
-	if err := RulesSync(ctx, env.loop()); err != nil {
+	if err := loop.RulesSync(ctx, env.loop()); err != nil {
 		return fail(err)
 	}
 	return 0
@@ -480,7 +480,7 @@ func learnAge(env *archiveEnv) int {
 	if err != nil {
 		return fail(err)
 	}
-	ledger, window, err := LedgerAndHits(ctx, env.loop(), st, false)
+	ledger, window, err := loop.LedgerAndHits(ctx, env.loop(), st, false)
 	if err != nil {
 		return fail(err)
 	}
@@ -507,13 +507,13 @@ func learnAge(env *archiveEnv) int {
 
 // learnStateRoot is where reduce runs land, one dated directory each.
 func learnStateRoot(env *archiveEnv) string {
-	return RunRoot(env.home)
+	return loop.RunRoot(env.home)
 }
 
 // learnCandidates prints the candidates as the reduce would read them. It
 // saves nothing, so new candidates get their ids when a reduce runs.
 func learnCandidates(ctx context.Context, env *archiveEnv) int {
-	text, err := Candidates(ctx, env.loop())
+	text, err := loop.Candidates(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
@@ -538,7 +538,7 @@ func buildReport(ctx context.Context, env *archiveEnv, since string) (learn.Repo
 	if err != nil {
 		return learn.Report{}, err
 	}
-	return BuildReport(ctx, env.loop(), cutoff)
+	return loop.BuildReport(ctx, env.loop(), cutoff)
 }
 
 // learnReducer prints or moves the store's reduce claim. Without --take it
@@ -582,7 +582,7 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 	return 0
 }
 
-func learnReduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w Window, force bool) int {
+func learnReduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w loop.Window, force bool) int {
 	if _, _, err := reduce(ctx, env, runner, outDir, dryRun, w, force); err != nil {
 		return fail(err)
 	}
@@ -592,8 +592,8 @@ func learnReduce(ctx context.Context, env *archiveEnv, runner model.Runner, outD
 // reduce runs the reduce into outDir and returns that directory; a dry run
 // prints the input and returns "". read reports whether the reduce had any
 // candidates to read.
-func reduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w Window, force bool) (dir string, read bool, err error) {
-	res, err := Reduce(ctx, env.loop(), ReduceOptions{Runner: runner, OutDir: outDir, Window: w, DryRun: dryRun, Force: force})
+func reduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w loop.Window, force bool) (dir string, read bool, err error) {
+	res, err := loop.Reduce(ctx, env.loop(), loop.ReduceOptions{Runner: runner, OutDir: outDir, Window: w, DryRun: dryRun, Force: force})
 	if err != nil {
 		return "", false, err
 	}
@@ -605,7 +605,7 @@ func reduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir st
 
 func learnApply(ctx context.Context, env *archiveEnv, dir string, dryRun bool) int {
 	if dir == "" {
-		latest, err := LatestRun(learnStateRoot(env))
+		latest, err := loop.LatestRun(learnStateRoot(env))
 		if err != nil {
 			return fail(err)
 		}
@@ -617,7 +617,7 @@ func learnApply(ctx context.Context, env *archiveEnv, dir string, dryRun bool) i
 
 // applyRun applies one reduce run; done is ApplyResult.Done.
 func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (code int, done bool) {
-	res, err := Apply(ctx, env.loop(), dir, dryRun)
+	res, err := loop.Apply(ctx, env.loop(), dir, dryRun)
 	if err != nil {
 		return fail(err), false
 	}
@@ -628,7 +628,7 @@ func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (co
 }
 
 func learnReviews(ctx context.Context, env *archiveEnv) int {
-	reviews, err := Reviews(ctx, env.loop())
+	reviews, err := loop.Reviews(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
@@ -648,8 +648,8 @@ func learnReviews(ctx context.Context, env *archiveEnv) int {
 }
 
 // learnRun is Run; done reports a settled period.
-func learnRun(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, w Window, force bool) (code int, done bool) {
-	done, err := Run(ctx, env.loop(), ReduceOptions{Runner: runner, OutDir: outDir, Window: w, Force: force})
+func learnRun(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, w loop.Window, force bool) (code int, done bool) {
+	done, err := loop.Run(ctx, env.loop(), loop.ReduceOptions{Runner: runner, OutDir: outDir, Window: w, Force: force})
 	if err != nil {
 		return fail(err), false
 	}
