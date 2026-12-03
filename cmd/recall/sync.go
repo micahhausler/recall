@@ -236,7 +236,7 @@ func (s *syncRun) observe(ctx context.Context, runner model.Runner, force bool) 
 	env := s.env.loop()
 	env.Report = func(ev loop.Event) {
 		if _, ok := ev.(loop.ObjectsWaiting); !ok {
-			printEvent(os.Stdout, os.Stderr, ev)
+			printEvent(os.Stdout, os.Stderr, s.env.home, ev)
 		}
 	}
 	cutoff, err := parseSince(fmt.Sprintf("%dd", mapWindowDays), s.env.clk.Now())
@@ -323,11 +323,11 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 			return say(resultNotDue, "the last try at "+stampTime(tried)+" didn't finish; the next is a day after it")
 		}
 	}
-	if err := waitingGate(env); err != nil {
+	if err := Waiting(env.loop()); err != nil {
 		return say(resultNotRun, err.Error())
 	}
 	_ = hook.Touch(tried, now)
-	code, settled := learnRun(ctx, env, runner, "", reduceWindow{}, false)
+	code, settled := learnRun(ctx, env, runner, "", Window{}, false)
 	if code != 0 {
 		fmt.Println("propose: failed; the next sync a day from now tries again")
 		return resultFailed, fmt.Sprintf("exit %d", code)

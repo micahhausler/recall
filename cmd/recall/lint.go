@@ -107,16 +107,16 @@ func newLinter(ctx context.Context, env *archiveEnv, dirs []string) (*lint.Linte
 	for _, p := range env.settings.Lint.Ignore {
 		ignore[p] = true
 	}
-	evs, err := readEvents(env, time.Time{})
+	evs, err := ReadEvents(env.loop(), time.Time{})
 	if err != nil {
 		return nil, err
 	}
-	n, err := takenNames(ctx, env, dirs, evs)
+	n, err := TakenNames(ctx, env.loop(), dirs, evs)
 	if err != nil {
 		return nil, err
 	}
 	known := map[string]bool{}
-	for _, name := range n.taken() {
+	for _, name := range n.Taken() {
 		known[name] = true
 	}
 	return &lint.Linter{Home: env.home, Names: known, Ignore: ignore}, nil

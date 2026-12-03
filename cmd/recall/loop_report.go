@@ -2,34 +2,32 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/loop"
 )
 
-// buildReport reads what a report needs: every enabled harness's
+// BuildReport reads what a report needs: every enabled harness's
 // observations and rule hits, the candidate ledger, and the rule ledger.
-func buildReport(ctx context.Context, env *archiveEnv, since string) (learn.Report, error) {
-	cutoffTime, err := parseSince(since, env.clk.Now())
-	if err != nil {
-		return learn.Report{}, err
-	}
+// A zero since reports on every observation.
+func BuildReport(ctx context.Context, env *loop.Env, since time.Time) (learn.Report, error) {
 	cutoff := ""
-	if !cutoffTime.IsZero() {
-		cutoff = cutoffTime.UTC().Format("2006-01-02")
+	if !since.IsZero() {
+		cutoff = since.UTC().Format("2006-01-02")
 	}
-	st, pending, err := loop.ObserveStore(ctx, env.loop())
+	st, pending, err := loop.ObserveStore(ctx, env)
 	if err != nil {
 		return learn.Report{}, err
 	}
-	ledger, err := loop.ObserveLedger(ctx, env.loop(), st, pending)
+	ledger, err := loop.ObserveLedger(ctx, env, st, pending)
 	if err != nil {
 		return learn.Report{}, err
 	}
 	var window []learn.SessionObservations
 	var judged []learn.SessionHits
-	for _, h := range env.harnesses {
+	for _, h := range env.Harnesses {
 		w, err := learn.ListObservations(ctx, st, h.Name())
 		if err != nil {
 			return learn.Report{}, err
@@ -41,12 +39,16 @@ func buildReport(ctx context.Context, env *archiveEnv, since string) (learn.Repo
 		}
 		judged = append(judged, j...)
 	}
-	warnRemote(pending)
-	candidates, err := learn.LoadCandidates(config.CandidatesPath(env.home))
+	if pending != nil {
+		if err := pending.RemoteErr(); err != nil {
+			env.Emit(loop.StoreDown{Err: err})
+		}
+	}
+	candidates, err := learn.LoadCandidates(config.CandidatesPath(env.Home))
 	if err != nil {
 		return learn.Report{}, err
 	}
-	r := learn.BuildReport(window, judged, ledger, candidates, cutoff, env.clk.Now().Format("2006-01-02"))
-	r.Home = env.home
+	r := learn.BuildReport(window, judged, ledger, candidates, cutoff, env.Clock.Now().Format("2006-01-02"))
+	r.Home = env.Home
 	return r, nil
 }

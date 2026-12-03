@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/events"
@@ -14,69 +13,83 @@ import (
 	"github.com/micahhausler/recall/internal/store"
 )
 
-// reduceWindow is --window: days back, or every observation; zero is learn.retire_days.
-type reduceWindow struct {
-	days int
-	all  bool
+// Window is --window: days back, or every observation; zero is learn.retire_days.
+type Window struct {
+	Days int
+	All  bool
 }
 
-// reduce runs the reduce into outDir and returns that directory; a dry run
-// prints the input and returns "". read reports whether the reduce had any
-// candidates to read. The store is opened once here and threaded through
-// the gate, the reducer, and the ledger publish.
-func reduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w reduceWindow, force bool) (dir string, read bool, err error) {
-	if err := waitingGate(env); err != nil {
-		return "", false, err
+// ReduceOptions are one reduce's runner and flags.
+type ReduceOptions struct {
+	Runner model.Runner
+	OutDir string // "" is a fresh run directory under RunRoot
+	Window Window
+	DryRun bool
+	Force  bool
+}
+
+// ReduceResult is where a reduce landed.
+type ReduceResult struct {
+	Dir   string // "" for a dry run
+	Input string // dry run only
+	Read  bool   // the reduce had candidates to read
+}
+
+// Reduce runs the reduce into o.OutDir. The store is opened once here and
+// threaded through the gate, the reducer, and the ledger publish.
+func Reduce(ctx context.Context, env *loop.Env, o ReduceOptions) (ReduceResult, error) {
+	if err := Waiting(env); err != nil {
+		return ReduceResult{}, err
 	}
-	st, _, err := openStore(ctx, env)
+	st, err := env.OpenStore(ctx)
 	if err != nil {
-		return "", false, err
+		return ReduceResult{}, err
 	}
-	if err := reducerGate(ctx, env, st, force); err != nil {
-		return "", false, err
+	if err := proposerGate(ctx, env, st, o.Force); err != nil {
+		return ReduceResult{}, err
 	}
-	r, window, err := newReducer(ctx, env, st, runner, w)
+	r, window, err := newReducer(ctx, env, st, o.Runner, o.Window)
 	if err != nil {
-		return "", false, err
+		return ReduceResult{}, err
 	}
-	if dryRun {
-		fmt.Print(r.BuildInput(window))
-		return "", false, nil
+	if o.DryRun {
+		return ReduceResult{Input: r.BuildInput(window)}, nil
 	}
-	if err := checkReducerWrites(ctx, env, st); err != nil {
-		return "", false, err
+	if err := checkProposerWrites(ctx, env, st); err != nil {
+		return ReduceResult{}, err
 	}
+	outDir := o.OutDir
 	if outDir == "" {
-		outDir = freshRunDir(learnStateRoot(env), env.clk.Now())
+		outDir = FreshRunDir(RunRoot(env.Home), env.Clock.Now())
 	}
 	proposals, usage, err := r.Run(ctx, window, outDir)
 	if err != nil {
-		return "", false, err
+		return ReduceResult{}, err
 	}
 	// The ledger's relevance dates moved with the window's rule hits, and
 	// the candidates the proposals cited are now used.
-	if err := r.Ledger.Save(config.LedgerPath(env.home)); err != nil {
-		return "", false, err
+	if err := r.Ledger.Save(config.LedgerPath(env.Home)); err != nil {
+		return ReduceResult{}, err
 	}
 	// The store gets the result as a new ledger version, so every other
 	// host's next map judges against these rules and ids.
-	perr := publishStoreLedger(ctx, env, st, r.Ledger)
-	if err := r.Candidates.Save(config.CandidatesPath(env.home)); err != nil {
-		return "", false, err
+	perr := publishLedger(ctx, env, st, r.Ledger)
+	if err := r.Candidates.Save(config.CandidatesPath(env.Home)); err != nil {
+		return ReduceResult{}, err
 	}
-	fmt.Printf("proposals: %s (input beside it) (%s)\n", tilde(proposals, env.home), usage)
+	env.Emit(loop.Reduced{Proposals: proposals, Usage: usage})
 	if perr != nil {
-		return "", false, perr
+		return ReduceResult{}, perr
 	}
-	return outDir, r.OpenCandidates > 0, nil
+	return ReduceResult{Dir: outDir, Read: r.OpenCandidates > 0}, nil
 }
 
 // newReducer loads what a reduce reads: the ledger with its rule hits and
 // review verdicts, the candidate ledger, and every host's observations.
 // A nil runner is a listing that proposes nothing, so it skips the taken
 // names, which cost a harness start. w is --window.
-func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner model.Runner, w reduceWindow) (*learn.Reducer, []learn.SessionObservations, error) {
-	if l := env.settings.Learn; runner != nil {
+func newReducer(ctx context.Context, env *loop.Env, st store.Store, runner model.Runner, w Window) (*learn.Reducer, []learn.SessionObservations, error) {
+	if l := env.Settings.Learn; runner != nil {
 		if err := model.Check(runner, model.Call{Model: l.ProposeModel, Effort: l.ProposeEffort}); err != nil {
 			return nil, nil, fmt.Errorf("learn.propose_effort: %w", err)
 		}
@@ -88,20 +101,20 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 	}
 	// Strict: a reduce proposes against the pending reviews, so a review
 	// missed here re-proposes a change that is still open (SyncedLedger).
-	ledger, window, err := loadLedgerAndHits(ctx, env, st, true)
+	ledger, window, err := LedgerAndHits(ctx, env, st, true)
 	if err != nil {
 		return nil, nil, err
 	}
 	refreshReviews(ctx, env, ledger)
-	candidates, err := learn.LoadCandidates(config.CandidatesPath(env.home))
+	candidates, err := learn.LoadCandidates(config.CandidatesPath(env.Home))
 	if err != nil {
 		return nil, nil, err
 	}
-	repos, err := loop.Repos(ctx, env.loop())
+	repos, err := loop.Repos(ctx, env)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, name := range env.settings.Learn.Evidence {
+	for _, name := range env.Settings.Learn.Evidence {
 		w, err := learn.ListObservations(ctx, st, learn.EvidenceHarness(name))
 		if err != nil {
 			return nil, nil, err
@@ -114,31 +127,31 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 			return nil, nil, err
 		}
 	}
-	loop.UnobservedHosts(ctx, env.loop(), st)
+	loop.UnobservedHosts(ctx, env, st)
 	r := &learn.Reducer{
-		Gates:  learnGates(env, repos, taken, ledger),
-		Runner: runner, Model: env.settings.Learn.ProposeModel, Effort: env.settings.Learn.ProposeEffort,
-		RetireDays: env.settings.Learn.RetireDays,
-		WindowDays: w.days, AllWindow: w.all,
-		Clock: env.clk, Out: os.Stdout,
+		Gates:  gates(env, repos, taken, ledger),
+		Runner: runner, Model: env.Settings.Learn.ProposeModel, Effort: env.Settings.Learn.ProposeEffort,
+		RetireDays: env.Settings.Learn.RetireDays,
+		WindowDays: w.Days, AllWindow: w.All,
+		Clock: env.Clock, Out: env.Out,
 		Candidates:        candidates,
-		OwnerInstructions: extension.Read(env.settings.Extensions["learn-reduce"], os.Stderr),
-		Redact:            env.settings.Archive.Redact,
+		OwnerInstructions: extension.Read(env.Settings.Extensions["learn-reduce"], env.Log),
+		Redact:            env.Settings.Archive.Redact,
 	}
-	if runner != nil && env.settings.Learn.Replay {
+	if runner != nil && env.Settings.Learn.Replay {
 		// Replays run headless with no tools on the map model, the one that
 		// reads sessions, in the run's own directory under the state root.
-		r.Replay = &learn.Replayer{Runner: runner, Model: env.settings.Learn.ObserveModel, Effort: env.settings.Learn.ObserveEffort,
-			Load: sessionLoader(env), Redact: env.settings.Archive.Redact, Out: os.Stderr}
+		r.Replay = &learn.Replayer{Runner: runner, Model: env.Settings.Learn.ObserveModel, Effort: env.Settings.Learn.ObserveEffort,
+			Load: sessionLoader(env), Redact: env.Settings.Archive.Redact, Out: env.Log}
 	}
 	return r, window, nil
 }
 
 // sessionLoader finds one session's events on this machine, for a replay.
 // A session from another host, or one whose transcript is gone, isn't here.
-func sessionLoader(env *archiveEnv) learn.SessionLoader {
+func sessionLoader(env *loop.Env) learn.SessionLoader {
 	return func(harnessName, session string) ([]events.Event, bool) {
-		for _, h := range env.harnesses {
+		for _, h := range env.Harnesses {
 			if h.Name() != harnessName {
 				continue
 			}
@@ -148,7 +161,7 @@ func sessionLoader(env *archiveEnv) learn.SessionLoader {
 			}
 			for _, s := range sessions {
 				if id, ok := h.SessionID(s.Path); ok && id == session {
-					evs, err := h.ReadSessionFile(s.Path, env.settings.Host)
+					evs, err := h.ReadSessionFile(s.Path, env.Settings.Host)
 					if err != nil {
 						return nil, false
 					}
@@ -160,17 +173,16 @@ func sessionLoader(env *archiveEnv) learn.SessionLoader {
 	}
 }
 
-// learnCandidates prints the candidates as the reduce would read them. It
-// saves nothing, so new candidates get their ids when a reduce runs.
-func learnCandidates(ctx context.Context, env *archiveEnv) int {
-	st, _, err := openStore(ctx, env)
+// Candidates is the candidates as the reduce would read them. It saves
+// nothing, so new candidates get their ids when a reduce runs.
+func Candidates(ctx context.Context, env *loop.Env) (string, error) {
+	st, err := env.OpenStore(ctx)
 	if err != nil {
-		return fail(err)
+		return "", err
 	}
-	r, window, err := newReducer(ctx, env, st, nil, reduceWindow{})
+	r, window, err := newReducer(ctx, env, st, nil, Window{})
 	if err != nil {
-		return fail(err)
+		return "", err
 	}
-	fmt.Print(r.CandidatesText(window))
-	return 0
+	return r.CandidatesText(window), nil
 }

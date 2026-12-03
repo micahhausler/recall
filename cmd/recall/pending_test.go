@@ -201,7 +201,7 @@ func TestProposeStopsWhileObservationsWait(t *testing.T) {
 		{"propose and learn run", func() error {
 			var code int
 			errOut := captureStderr(t, func() {
-				captureStdout(t, func() { code, _ = learnRun(context.Background(), f.env, f.runner, "", reduceWindow{}, false) })
+				captureStdout(t, func() { code, _ = learnRun(context.Background(), f.env, f.runner, "", Window{}, false) })
 			})
 			if code == 0 {
 				return nil
@@ -209,16 +209,16 @@ func TestProposeStopsWhileObservationsWait(t *testing.T) {
 			return errors.New(errOut)
 		}},
 		{"learn reduce", func() error {
-			_, _, err := reduce(context.Background(), f.env, f.runner, "", false, reduceWindow{}, false)
+			_, _, err := reduce(context.Background(), f.env, f.runner, "", false, Window{}, false)
 			return err
 		}},
 		{"learn reduce --dry-run", func() error {
 			var err error
-			captureStdout(t, func() { _, _, err = reduce(context.Background(), f.env, f.runner, "", true, reduceWindow{}, false) })
+			captureStdout(t, func() { _, _, err = reduce(context.Background(), f.env, f.runner, "", true, Window{}, false) })
 			return err
 		}},
 		{"learn reduce --force", func() error {
-			_, _, err := reduce(context.Background(), f.env, f.runner, "", false, reduceWindow{}, true)
+			_, _, err := reduce(context.Background(), f.env, f.runner, "", false, Window{}, true)
 			return err
 		}},
 	} {
@@ -235,7 +235,7 @@ func TestProposeStopsWhileObservationsWait(t *testing.T) {
 	upload(t, f)
 	var err error
 	captureStderr(t, func() {
-		captureStdout(t, func() { _, _, err = reduce(context.Background(), f.env, f.runner, "", false, reduceWindow{}, false) })
+		captureStdout(t, func() { _, _, err = reduce(context.Background(), f.env, f.runner, "", false, Window{}, false) })
 	})
 	if err != nil {
 		t.Errorf("propose after the upload: %v", err)
@@ -253,7 +253,7 @@ func TestFSStoreNeverWaits(t *testing.T) {
 	}
 	var err error
 	captureStderr(t, func() {
-		captureStdout(t, func() { _, _, err = reduce(context.Background(), f.env, f.runner, "", false, reduceWindow{}, false) })
+		captureStdout(t, func() { _, _, err = reduce(context.Background(), f.env, f.runner, "", false, Window{}, false) })
 	})
 	if err != nil {
 		t.Errorf("propose on fs: %v", err)
@@ -317,7 +317,7 @@ func TestProposeStopsBeforeOpeningTheStore(t *testing.T) {
 	memOpens = 0
 	errOut := captureStderr(t, func() {
 		captureStdout(t, func() {
-			if code, _ := learnRun(context.Background(), f.env, f.runner, "", reduceWindow{}, false); code == 0 {
+			if code, _ := learnRun(context.Background(), f.env, f.runner, "", Window{}, false); code == 0 {
 				t.Error("propose went ahead with objects waiting")
 			}
 		})

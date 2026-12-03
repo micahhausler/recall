@@ -21,7 +21,7 @@ func (e *archiveEnv) loop() *loop.Env {
 			return st, err
 		},
 		NewRunner: e.newRunner, NewEditor: e.newEditor, Publisher: e.publisher, Credentials: e.credentials,
-		Out: os.Stdout, Log: os.Stderr, Report: func(ev loop.Event) { printEvent(os.Stdout, os.Stderr, ev) }, NoOwnerEvidence: e.noOwnerEvidence,
+		Out: os.Stdout, Log: os.Stderr, Report: func(ev loop.Event) { printEvent(os.Stdout, os.Stderr, e.home, ev) }, NoOwnerEvidence: e.noOwnerEvidence,
 	}
 }
 
@@ -33,8 +33,9 @@ func stepPrefix(done, total int) string {
 	return fmt.Sprintf("[%d/%d] ", done, total)
 }
 
-// printEvent prints the line recall shows for ev.
-func printEvent(out, errw io.Writer, ev loop.Event) {
+// printEvent prints the line recall shows for ev; paths under home print
+// with ~.
+func printEvent(out, errw io.Writer, home string, ev loop.Event) {
 	switch ev := ev.(type) {
 	case loop.LedgerLocal:
 		fmt.Fprintf(errw, "recall: warning: couldn't read the rule ledger from the store (%s); using this machine's copy\n", scrubOut(ev.Err.Error()))
@@ -83,6 +84,49 @@ func printEvent(out, errw io.Writer, ev loop.Event) {
 	case loop.DryRunTotals:
 		fmt.Fprintf(out, "observe --dry-run: %d session(s) would be observed and %d judged against rules they haven't seen; %d are cached or have no prompts\n",
 			ev.Observed, ev.Judged, ev.Cached)
+	case loop.NotProposer:
+		note := "it recorded no proposal the store ledger lacks"
+		if ev.ReviewsErr != nil {
+			note = fmt.Sprintf("writing this run's proposals for the proposing machine failed (%v); they stay on this host's local ledger until a later run writes them", ev.ReviewsErr)
+		} else if ev.ReviewsKey != "" {
+			note = fmt.Sprintf("proposals recorded by this run were written to %s, and the proposing machine folds them into the shared ledger at its next sync", ev.ReviewsKey)
+		}
+		fmt.Fprintf(errw, "recall: note: %s is this store's proposing machine and this machine is %s, so this host didn't write the store ledger; %s; "+
+			"if %s is gone, `recall init --claim` moves the claim here\n", ev.Claim, ev.Host, note, ev.Claim)
+	case loop.ObservedUndated:
+		fmt.Fprintf(errw, "recall: warning: %d session(s) were mapped before observations carried the session's own time, "+
+			"so their evidence is dated by the day they were observed; `recall observe --since all` reads them again\n", ev.N)
+	case loop.RulesSynced:
+		fmt.Fprintf(out, "ledger %s: %d rule(s), %d added, %d removed, %d reworded, %d moved\n",
+			tilde(ev.Path, home), ev.Rules, ev.Added, ev.Removed, ev.Reworded, ev.Moved)
+	case loop.ClaimUnreadable:
+		fmt.Fprintf(errw, "recall: warning: couldn't read which machine proposes for this store (%v); proposing anyway\n", ev.Err)
+	case loop.Reduced:
+		fmt.Fprintf(out, "proposals: %s (input beside it) (%s)\n", tilde(ev.Proposals, home), ev.Usage)
+	case loop.AlreadyApplied:
+		fmt.Fprintf(out, "apply: %s is already applied\n", tilde(ev.Dir, home))
+	case loop.Planned:
+		for _, r := range ev.Plan.Routes {
+			if r.Skip != "" {
+				fmt.Fprintf(out, "skip %s: %s: %s\n", r.Kind, r.Title, r.Skip)
+			} else {
+				fmt.Fprintf(out, "apply %s: %s\n", r.Kind, r.Title)
+			}
+		}
+	case loop.WouldStage:
+		fmt.Fprintf(out, "would stage %s on branch %s at %s\n", tilde(ev.Repo, home), ev.Branch, tilde(ev.Worktree, home))
+	case loop.NothingToApply:
+		fmt.Fprintln(out, "apply: nothing to apply")
+	case loop.LedgerSaveFailed:
+		fmt.Fprintf(errw, "recall: saving the review ledger: %v\n", ev.Err)
+	case loop.Applied:
+		printApplied(out, errw, home, ev)
+	case loop.ReviewCheckFailed:
+		fmt.Fprintf(errw, "recall: warning: checking proposals: %v\n", ev.Err)
+	case loop.ReviewsDecided:
+		fmt.Fprintf(out, "proposals: %d decided since the last check\n", ev.N)
+	case loop.NoProposals:
+		fmt.Fprintln(out, "run: no proposals this time")
 	default:
 		fmt.Fprintf(errw, "recall: unhandled event %T\n", ev)
 	}
@@ -107,4 +151,24 @@ func printObserveTotals(out io.Writer, r loop.ObserveResult) {
 		fmt.Fprintf(out, " (%s)", r.Usage)
 	}
 	fmt.Fprintln(out)
+}
+
+// printApplied prints each outcome and change but the held ones Planned
+// printed, then the apply line.
+func printApplied(out, errw io.Writer, home string, ev loop.Applied) {
+	for _, o := range ev.Result.Outcomes {
+		if !o.Applied && !ev.Held[o.Route] {
+			fmt.Fprintf(out, "not applied %s: %s: %s\n", o.Kind, o.Title, o.Detail)
+		}
+	}
+	for _, l := range ev.Result.Changes {
+		if l.Error != "" {
+			fmt.Fprintf(errw, "recall: %s: %s\n", tilde(l.Repo, home), l.Error)
+			continue
+		}
+		fmt.Fprintf(out, "%s: %s\n", tilde(l.Repo, home), l.Where)
+	}
+	if ev.Plan.Ready() > 0 {
+		fmt.Fprintf(out, "apply: %d change(s) for review (%s)\n", len(ev.Result.Changes), ev.Result.Usage)
+	}
 }

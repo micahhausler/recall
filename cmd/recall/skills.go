@@ -57,22 +57,22 @@ func cmdSkills(o skillsOpts) int {
 	if err != nil {
 		return fail(err)
 	}
-	evs, err := readEvents(env, cutoff)
+	evs, err := ReadEvents(env.loop(), cutoff)
 	if err != nil {
 		return fail(err)
 	}
-	n, err := takenNames(context.Background(), env, o.dirs, evs)
+	n, err := TakenNames(context.Background(), env.loop(), o.dirs, evs)
 	if err != nil {
 		return fail(err)
 	}
 	if o.taken {
-		for _, name := range n.taken() {
+		for _, name := range n.Taken() {
 			fmt.Println(name)
 		}
 		return 0
 	}
-	found := n.skills
-	rows := skills.Report(found, n.commands, evs)
+	found := n.Skills
+	rows := skills.Report(found, n.Commands, evs)
 	if o.json {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
