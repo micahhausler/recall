@@ -17,6 +17,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/store"
 )
 
@@ -230,7 +231,7 @@ func TestInitS3FirstMachine(t *testing.T) {
 	if strings.Contains(string(drop), "recall-setup") {
 		t.Errorf("wrote the setup profile:\n%s", drop)
 	}
-	if claim, _ := storeReducer(context.Background(), h.mem); claim != "laptop-a" {
+	if claim, _ := loop.ReadClaim(context.Background(), h.mem); claim != "laptop-a" {
 		t.Errorf("claim = %q", claim)
 	}
 	// The test write comes before every upload, and uploads before the propose reads the ledger.
@@ -382,7 +383,7 @@ func TestInitS3RegionFromBucketName(t *testing.T) {
 func TestInitS3RerunClaimedElsewhere(t *testing.T) {
 	h := newS3Init(t, vetSessions)
 	h.admin.exists = true
-	h.mem.Put(context.Background(), reducerKey, strings.NewReader("laptop-b\n"))
+	h.mem.Put(context.Background(), store.ReducerKey, strings.NewReader("laptop-b\n"))
 	out := h.runInit(t, "2"+enter+"3"+enter+"2"+enter+enter+enter+enter+enter+enter)
 	if got := strings.Join(h.calls("HeadBucket", "CreateBucket", "PutBucketPolicy"), ","); got != "HeadBucket "+testBucket {
 		t.Errorf("bucket calls = %s", got)
@@ -398,7 +399,7 @@ func TestInitS3RerunClaimedElsewhere(t *testing.T) {
 	if strings.Contains(string(drop), "review") || strings.Contains(string(drop), "repos") || !strings.Contains(string(drop), "bucket = ") {
 		t.Errorf("drop-in:\n%s", drop)
 	}
-	if claim, _ := storeReducer(context.Background(), h.mem); claim != "laptop-b" {
+	if claim, _ := loop.ReadClaim(context.Background(), h.mem); claim != "laptop-b" {
 		t.Errorf("claim = %q", claim)
 	}
 	if strings.Contains(out, "apply:") {
@@ -412,7 +413,7 @@ func TestInitS3ClaimedElsewhereKeepsConfirmedTimer(t *testing.T) {
 	h := newS3Init(t, vetSessions)
 	h.admin.exists = true
 	writeConfig(t, h.home, "[recur.jobs.weekly]\nschedule = \"0 9 * * 1\"\ncommand = \"recall archive; recall observe\"\n")
-	h.mem.Put(context.Background(), reducerKey, strings.NewReader("laptop-b\n"))
+	h.mem.Put(context.Background(), store.ReducerKey, strings.NewReader("laptop-b\n"))
 	out := h.runInit(t, "2"+enter+"3"+enter+"2"+enter+enter+enter+enter+enter+enter)
 	s := setKeys(t, h.home)
 	if _, on := s.Recur.Jobs[config.SyncJob]; !on {
@@ -491,7 +492,7 @@ func TestInitS3WriteDenied(t *testing.T) {
 	if got := strings.Join(h.calls("HeadBucket", "CreateBucket", "PutBucketPolicy"), ","); got != "HeadBucket "+testBucket {
 		t.Errorf("rerun bucket calls = %s", got)
 	}
-	if claim, _ := storeReducer(context.Background(), h.mem); claim != "laptop-a" {
+	if claim, _ := loop.ReadClaim(context.Background(), h.mem); claim != "laptop-a" {
 		t.Errorf("rerun claim = %q", claim)
 	}
 	env, err := initEnv()
@@ -639,7 +640,7 @@ func (h *s3Init) joinStore(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	h.mem.Put(ctx, "claude/laptop-a/2026/W40.tar.zst", strings.NewReader("x"))
-	h.mem.Put(ctx, reducerKey, strings.NewReader("laptop-a\n"))
+	h.mem.Put(ctx, store.ReducerKey, strings.NewReader("laptop-a\n"))
 	h.initHome.home = h.home
 }
 
@@ -685,11 +686,11 @@ func TestInitJoin(t *testing.T) {
 	if strings.Contains(string(drop), "review") || strings.Contains(string(drop), "repos") {
 		t.Errorf("join wrote review or repos:\n%s", drop)
 	}
-	if claim, _ := storeReducer(context.Background(), h.mem); claim != "laptop-a" {
+	if claim, _ := loop.ReadClaim(context.Background(), h.mem); claim != "laptop-a" {
 		t.Errorf("claim = %q", claim)
 	}
 	for _, l := range h.log {
-		if strings.HasPrefix(l, "Put") && strings.Contains(l, reducerKey) {
+		if strings.HasPrefix(l, "Put") && strings.Contains(l, store.ReducerKey) {
 			t.Errorf("join wrote the claim: %s", l)
 		}
 	}
@@ -897,7 +898,7 @@ func TestInitS3PinsHostOnMacOS(t *testing.T) {
 	if !strings.Contains(string(drop), "host = 'laptop-a'") {
 		t.Errorf("drop-in:\n%s", drop)
 	}
-	if claim, _ := storeReducer(context.Background(), h.mem); claim != "laptop-a" {
+	if claim, _ := loop.ReadClaim(context.Background(), h.mem); claim != "laptop-a" {
 		t.Errorf("claim = %q", claim)
 	}
 }
@@ -1008,7 +1009,7 @@ func TestInitS3LaterDropInOverrides(t *testing.T) {
 			t.Errorf("output misses %q:\n%s", want, out)
 		}
 	}
-	if claim, _ := storeReducer(context.Background(), h.mem); claim != "" {
+	if claim, _ := loop.ReadClaim(context.Background(), h.mem); claim != "" {
 		t.Errorf("claimed: %q", claim)
 	}
 	if strings.Contains(out, "apply:") {

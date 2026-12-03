@@ -30,7 +30,7 @@ func AgentsDir(home string) string {
 
 // StateDir is where job logs live under a home.
 func StateDir(home string) string {
-	return filepath.Join(home, ".local", "state", "recall", "recur")
+	return filepath.Join(config.StateDir(home), "recur")
 }
 
 func (l *launchd) plist(j config.Job) (label string, data []byte, err error) {
@@ -125,7 +125,7 @@ func (l *launchd) Sync(jobs map[string]config.Job, check bool, out io.Writer) ([
 		case !loaded:
 			plan = append(plan, step{Action{"load", label}, path, want[label]})
 		case check:
-			fmt.Fprintf(out, "ok     %s  %s  (loaded, %s)\n", label, sched[label], tildePath(path, l.Home))
+			fmt.Fprintf(out, "ok     %s  %s  (loaded, %s)\n", label, sched[label], config.Tilde(path, l.Home))
 		}
 	}
 	removes := make([]string, 0, len(have))
@@ -170,13 +170,6 @@ func (l *launchd) Sync(jobs map[string]config.Job, check bool, out io.Writer) ([
 		}
 	}
 	return actions, nil
-}
-
-func tildePath(path, home string) string {
-	if strings.HasPrefix(path, home+"/") {
-		return "~" + path[len(home):]
-	}
-	return path
 }
 
 // marshalPlist writes a launchd property list with sorted keys, so generated

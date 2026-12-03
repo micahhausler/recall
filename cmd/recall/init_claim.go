@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strconv"
-	"strings"
 
-	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/prompt"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -24,7 +21,7 @@ func (r *initRun) readClaim() {
 	if st, err := initStore(r.ctx, r.env, true); err != nil {
 		r.claimErr = err
 	} else if st != nil {
-		r.storeClaim, r.claimErr = storeReducer(r.ctx, st)
+		r.storeClaim, r.claimErr = loop.ReadClaim(r.ctx, st)
 	}
 }
 
@@ -37,9 +34,9 @@ func (r *initRun) recordClaim() {
 	host := r.env.settings.Host
 	if st, _, err := openStore(r.ctx, r.env); err != nil {
 		say("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
-	} else if err := claimReducer(r.ctx, st, host); err != nil {
+	} else if err := loop.TakeClaim(r.ctx, st, host); err != nil {
 		say("warning: couldn't record this host as the store's proposing machine: %s\n", scrubOut(errText(err)))
-	} else if holder, err := storeReducer(r.ctx, st); err == nil && holder != host {
+	} else if holder, err := loop.ReadClaim(r.ctx, st); err == nil && holder != host {
 		say("claim: %s claimed this store first, so %s is its proposing machine and this machine won't propose; "+
 			"if %s is gone, `recall init --claim` moves the claim here\n", holder, holder, holder)
 		r.ch.proposes = false
@@ -81,7 +78,7 @@ func (m *claimMove) read() (code int, done bool) {
 	if st, err := initStore(m.ctx, m.env, true); err != nil {
 		return fail(err), true
 	} else if st != nil {
-		if m.claim, err = storeReducer(m.ctx, st); err != nil {
+		if m.claim, err = loop.ReadClaim(m.ctx, st); err != nil {
 			return fail(err), true
 		}
 	}
@@ -140,7 +137,7 @@ func (m *claimMove) confirmAndWrite(ask *prompt.Prompter, base string, pinHost b
 		return fail(err)
 	}
 	if m.later {
-		if m.claim, err = storeReducer(m.ctx, st); err != nil {
+		if m.claim, err = loop.ReadClaim(m.ctx, st); err != nil {
 			return fail(err)
 		}
 		if m.claim == host {
@@ -148,7 +145,7 @@ func (m *claimMove) confirmAndWrite(ask *prompt.Prompter, base string, pinHost b
 			return 0
 		}
 	}
-	if err := moveClaim(m.ctx, st, host); err != nil {
+	if err := loop.MoveClaim(m.ctx, st, host); err != nil {
 		return fail(err)
 	}
 	if m.claim == "" {
@@ -173,15 +170,6 @@ func hostPin(c *config.Config, goos, host string) (config.KV, bool) {
 		Why: "name this machine " + host + " in the store: host pins the short hostname, which macOS changes after a name clash on the network"}, true
 }
 
-// reducerKey is the store object that records the one host that runs the
-// reduce on that store, so two machines sharing it don't both propose.
-// Every release so far writes it, so it holds the claim while
-// proposerKey, its new name, is written beside it.
-const reducerKey = "learn/reducer"
-
-// proposerKey is reducerKey's new name; read when reducerKey is absent.
-const proposerKey = "learn/proposer"
-
 // initStore opens the configured store for init's bookkeeping. In a dry run
 // a missing fs store is reported as absent rather than created, so
 // --dry-run changes nothing on disk.
@@ -193,65 +181,4 @@ func initStore(ctx context.Context, env *archiveEnv, dryRun bool) (store.Store, 
 	}
 	st, _, err := openStore(ctx, env)
 	return st, err
-}
-
-// storeReducer reads the host that claimed the reduce on this store, or ""
-// when none has.
-func storeReducer(ctx context.Context, st store.Store) (string, error) {
-	claim, err := readClaim(ctx, st, reducerKey)
-	if err != nil || claim != "" {
-		return claim, err
-	}
-	claim, err = readClaim(ctx, st, proposerKey)
-	if archive.IsDenied(err) {
-		return "", nil
-	}
-	return claim, err
-}
-
-func readClaim(ctx context.Context, st store.Store, key string) (string, error) {
-	r, err := st.Get(ctx, key)
-	if errors.Is(err, store.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	defer r.Close()
-	data, err := io.ReadAll(io.LimitReader(r, 1024))
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(data)), nil
-}
-
-// claimReducer records host as the store's reducer. The store writes only
-// absent keys, so the first claim wins and a later one changes nothing.
-func claimReducer(ctx context.Context, st store.Store, host string) error {
-	err := st.PutIfAbsent(ctx, reducerKey, strings.NewReader(host+"\n"))
-	if errors.Is(err, store.ErrExists) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return copyClaim(st.PutIfAbsent(ctx, proposerKey, strings.NewReader(host+"\n")))
-}
-
-// moveClaim overwrites the claim with host, the new name first, so a
-// failure between the writes leaves the claim where it was.
-func moveClaim(ctx context.Context, st store.Store, host string) error {
-	if err := copyClaim(st.Put(ctx, proposerKey, strings.NewReader(host+"\n"))); err != nil {
-		return err
-	}
-	return st.Put(ctx, reducerKey, strings.NewReader(host+"\n"))
-}
-
-// copyClaim drops a refused write of proposerKey, which a run policy from
-// an older release doesn't grant.
-func copyClaim(err error) error {
-	if archive.IsDenied(err) || errors.Is(err, store.ErrExists) {
-		return nil
-	}
-	return err
 }

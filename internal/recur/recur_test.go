@@ -454,7 +454,7 @@ func TestLaunchdCheck(t *testing.T) {
 	if len(plan) != 0 {
 		t.Errorf("plan = %v", plan)
 	}
-	wantPath := tildePath(filepath.Join(AgentsDir(home), "test.prefix.a.plist"), home)
+	wantPath := "~/Library/LaunchAgents/test.prefix.a.plist"
 	if out != fmt.Sprintf("ok     test.prefix.a  0 12 * * 1  (loaded, %s)\n", wantPath) {
 		t.Errorf("check output = %q", out)
 	}

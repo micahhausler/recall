@@ -19,6 +19,7 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness/adapters"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
@@ -186,7 +187,7 @@ command = "recall learn run"
 `
 	f := newStatusFixture(t, toml)
 	f.installJobs(t)
-	if err := claimReducer(context.Background(), f.st, "laptop-a"); err != nil {
+	if err := loop.TakeClaim(context.Background(), f.st, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
 	writeAt(t, filepath.Join(recur.StateDir(f.home), "weekly.log"),
@@ -319,7 +320,7 @@ func TestScrubStatus(t *testing.T) {
 
 func TestStatusNamesTheProposingMachine(t *testing.T) {
 	f := newStatusFixture(t, "")
-	if err := claimReducer(context.Background(), f.st, "laptop-b"); err != nil {
+	if err := loop.TakeClaim(context.Background(), f.st, "laptop-b"); err != nil {
 		t.Fatal(err)
 	}
 	wantLines(t, f.run(t),
@@ -343,7 +344,7 @@ func TestStatusProposeFollowsTheClaim(t *testing.T) {
 		t.Errorf("unclaimed store shows the propose job:\n%s", out)
 	}
 
-	if err := claimReducer(context.Background(), f.st, "laptop-b"); err != nil {
+	if err := loop.TakeClaim(context.Background(), f.st, "laptop-b"); err != nil {
 		t.Fatal(err)
 	}
 	out = f.run(t)
@@ -356,7 +357,7 @@ func TestStatusProposeFollowsTheClaim(t *testing.T) {
 	}
 
 	f.st = store.NewMem()
-	if err := claimReducer(context.Background(), f.st, "laptop-a"); err != nil {
+	if err := loop.TakeClaim(context.Background(), f.st, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
 	wantLines(t, f.run(t),
@@ -413,7 +414,7 @@ func TestStatusCountsPendingProposals(t *testing.T) {
 	wantLines(t, f.run(t), "proposals: 1 pending; `recall proposals` lists them")
 
 	// On the proposing machine a newer local copy wins over the store's.
-	if err := claimReducer(context.Background(), f.st, "laptop-a"); err != nil {
+	if err := loop.TakeClaim(context.Background(), f.st, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := learn.PutStoreLedger(context.Background(), f.st, &learn.Ledger{}, statusNow); err != nil {
@@ -505,7 +506,7 @@ func TestStatusChangesNothing(t *testing.T) {
 	f := newStatusFixture(t, toml)
 	f.installJobs(t)
 	writeAt(t, filepath.Join(hookStateDir(f.env), "hook.log"), "--- 2026-11-18T09:00:00Z recall hook work\n", statusNow)
-	if err := claimReducer(context.Background(), f.st, "laptop-b"); err != nil {
+	if err := loop.TakeClaim(context.Background(), f.st, "laptop-b"); err != nil {
 		t.Fatal(err)
 	}
 	tab, _ := os.ReadFile(f.tab)

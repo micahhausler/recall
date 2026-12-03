@@ -15,6 +15,7 @@ import (
 	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
@@ -108,7 +109,7 @@ func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps
 		st, err = d.openStore(ctx, env)
 	}
 	if err == nil && st != nil {
-		reducer, err = storeReducer(ctx, st)
+		reducer, err = loop.ReadClaim(ctx, st)
 	}
 	switch {
 	case err != nil:

@@ -27,7 +27,7 @@ var Formats = append(append([]string{}, KnownHarnesses...), FormatEvents)
 // ImportDir is an events harness's state directory, which holds its
 // stored sessions.
 func ImportDir(home, name string) string {
-	return filepath.Join(home, ".local", "state", "recall", "import", name)
+	return filepath.Join(StateDir(home), "import", name)
 }
 
 // reservedHarnesses are store prefixes recall writes for itself, which a

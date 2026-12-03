@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 
+	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/spf13/cobra"
@@ -27,7 +27,7 @@ runs the loop.
 `
 
 func hookStateDir(env *archiveEnv) string {
-	return filepath.Join(env.home, ".local", "state", "recall")
+	return config.StateDir(env.home)
 }
 
 // hookStdin is the hook's input; tests swap it.

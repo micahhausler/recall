@@ -1,4 +1,4 @@
-package main
+package loop
 
 import (
 	"context"
@@ -42,7 +42,7 @@ func (d deniedKey) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 
 func claimIn(t *testing.T, st store.Store, key string) string {
 	t.Helper()
-	got, err := readClaim(context.Background(), st, key)
+	got, err := readKey(context.Background(), st, key)
 	if err != nil {
 		t.Fatalf("%s: %v", key, err)
 	}
@@ -58,9 +58,9 @@ func TestClaimReadsBothNames(t *testing.T) {
 		want    string
 	}{
 		"none":         {nil, ""},
-		"old name":     {map[string]string{reducerKey: "laptop-b\n"}, "laptop-b"},
-		"new name":     {map[string]string{proposerKey: "laptop-c\n"}, "laptop-c"},
-		"both, differ": {map[string]string{reducerKey: "laptop-b\n", proposerKey: "laptop-a\n"}, "laptop-b"},
+		"old name":     {map[string]string{store.ReducerKey: "laptop-b\n"}, "laptop-b"},
+		"new name":     {map[string]string{store.ProposerKey: "laptop-c\n"}, "laptop-c"},
+		"both, differ": {map[string]string{store.ReducerKey: "laptop-b\n", store.ProposerKey: "laptop-a\n"}, "laptop-b"},
 	} {
 		st := store.NewMem()
 		for k, v := range tc.objects {
@@ -68,7 +68,7 @@ func TestClaimReadsBothNames(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if got, err := storeReducer(ctx, st); err != nil || got != tc.want {
+		if got, err := ReadClaim(ctx, st); err != nil || got != tc.want {
 			t.Errorf("%s: claim = %q, %v; want %q", name, got, err, tc.want)
 		}
 	}
@@ -79,31 +79,31 @@ func TestClaimReadsBothNames(t *testing.T) {
 func TestClaimWritesBothNames(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMem()
-	if err := claimReducer(ctx, st, "laptop-a"); err != nil {
+	if err := TakeClaim(ctx, st, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
-	if a, b := claimIn(t, st, reducerKey), claimIn(t, st, proposerKey); a != "laptop-a" || b != "laptop-a" {
-		t.Errorf("after claim: %s = %q, %s = %q; want laptop-a in both", reducerKey, a, proposerKey, b)
+	if a, b := claimIn(t, st, store.ReducerKey), claimIn(t, st, store.ProposerKey); a != "laptop-a" || b != "laptop-a" {
+		t.Errorf("after claim: %s = %q, %s = %q; want laptop-a in both", store.ReducerKey, a, store.ProposerKey, b)
 	}
-	if err := moveClaim(ctx, st, "laptop-b"); err != nil {
+	if err := MoveClaim(ctx, st, "laptop-b"); err != nil {
 		t.Fatal(err)
 	}
-	if a, b := claimIn(t, st, reducerKey), claimIn(t, st, proposerKey); a != "laptop-b" || b != "laptop-b" {
-		t.Errorf("after move: %s = %q, %s = %q; want laptop-b in both", reducerKey, a, proposerKey, b)
+	if a, b := claimIn(t, st, store.ReducerKey), claimIn(t, st, store.ProposerKey); a != "laptop-b" || b != "laptop-b" {
+		t.Errorf("after move: %s = %q, %s = %q; want laptop-b in both", store.ReducerKey, a, store.ProposerKey, b)
 	}
 
 	old := store.NewMem()
-	if err := old.Put(ctx, reducerKey, strings.NewReader("laptop-b\n")); err != nil {
+	if err := old.Put(ctx, store.ReducerKey, strings.NewReader("laptop-b\n")); err != nil {
 		t.Fatal(err)
 	}
-	if err := claimReducer(ctx, old, "laptop-a"); err != nil {
+	if err := TakeClaim(ctx, old, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := storeReducer(ctx, old); got != "laptop-b" {
+	if got, _ := ReadClaim(ctx, old); got != "laptop-b" {
 		t.Errorf("claim over an older release's = %q, want laptop-b", got)
 	}
-	if got := claimIn(t, old, proposerKey); got != "" {
-		t.Errorf("a lost claim wrote %s = %q", proposerKey, got)
+	if got := claimIn(t, old, store.ProposerKey); got != "" {
+		t.Errorf("a lost claim wrote %s = %q", store.ProposerKey, got)
 	}
 }
 
@@ -111,17 +111,17 @@ func TestClaimWritesBothNames(t *testing.T) {
 // reads the claim.
 func TestClaimUnderAnOlderRunPolicy(t *testing.T) {
 	ctx := context.Background()
-	st := deniedKey{Mem: store.NewMem(), key: proposerKey}
-	if got, err := storeReducer(ctx, st); err != nil || got != "" {
+	st := deniedKey{Mem: store.NewMem(), key: store.ProposerKey}
+	if got, err := ReadClaim(ctx, st); err != nil || got != "" {
 		t.Fatalf("unclaimed: %q, %v", got, err)
 	}
-	if err := claimReducer(ctx, st, "laptop-a"); err != nil {
+	if err := TakeClaim(ctx, st, "laptop-a"); err != nil {
 		t.Fatalf("claim: %v", err)
 	}
-	if err := moveClaim(ctx, st, "laptop-b"); err != nil {
+	if err := MoveClaim(ctx, st, "laptop-b"); err != nil {
 		t.Fatalf("move: %v", err)
 	}
-	if got, err := storeReducer(ctx, st); err != nil || got != "laptop-b" {
+	if got, err := ReadClaim(ctx, st); err != nil || got != "laptop-b" {
 		t.Errorf("claim = %q, %v; want laptop-b", got, err)
 	}
 }

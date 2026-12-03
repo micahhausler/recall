@@ -18,6 +18,7 @@ import (
 	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/imports"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -92,7 +93,7 @@ func newSyncFixture(t *testing.T, kind, host, toml string) *syncFixture {
 
 func claim(t *testing.T, host string) {
 	t.Helper()
-	if err := claimReducer(context.Background(), memRemote, host); err != nil {
+	if err := loop.TakeClaim(context.Background(), memRemote, host); err != nil {
 		t.Fatal(err)
 	}
 }
