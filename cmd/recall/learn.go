@@ -3,27 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/micahhausler/recall/internal/config"
-	"github.com/micahhausler/recall/internal/events"
-	"github.com/micahhausler/recall/internal/extension"
 	"github.com/micahhausler/recall/internal/learn"
-	"github.com/micahhausler/recall/internal/lint"
 	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/review"
-	"github.com/micahhausler/recall/internal/store"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -214,12 +208,6 @@ func startLearn(c *cobra.Command, verb string, o learnOpts) error {
 	return exit(learnExec(verb, o))
 }
 
-// reduceWindow is --window: days back, or every observation; zero is learn.retire_days.
-type reduceWindow struct {
-	days int
-	all  bool
-}
-
 // maxWindowDays keeps the cutoff a real date.
 const maxWindowDays = 36500
 
@@ -342,16 +330,6 @@ func execLearn(cmd string, o learnOpts) int {
 	}
 }
 
-// ledgerTargets are the files whose bullets are rules: the global targets
-// and every existing context file of the listed repos.
-func ledgerTargets(env *archiveEnv, repos []learn.Repo) []string {
-	targets := append([]string{}, env.settings.Learn.Targets...)
-	for _, repo := range repos {
-		targets = append(targets, repo.Paths()...)
-	}
-	return targets
-}
-
 func learnTargets(ctx context.Context, env *archiveEnv) int {
 	repos, err := loop.Repos(ctx, env.loop())
 	if err != nil {
@@ -383,123 +361,6 @@ func learnTargets(ctx context.Context, env *archiveEnv) int {
 		fmt.Printf("%-9s  off (learn.repo_notes)\n", "notes")
 	}
 	return 0
-}
-
-// publishStoreLedger writes the ledger to the store as its newest version,
-// after a reduce or apply. Only the reducer writes one; a store nobody has
-// claimed is claimed first, since the host running the reduce is its
-// reducer. On any other host (a forced run), the reviews this run recorded
-// go to a per-host store object instead, which the reducer folds into the
-// shared ledger at its next sync. Failing to claim or publish fails the
-// run, after the caller has saved and printed what it made: the local
-// ledger holds the result, and a run that exits clean while the store never
-// changes hides a missing grant for weeks.
-func publishStoreLedger(ctx context.Context, env *archiveEnv, st store.Store, ledger *learn.Ledger) error {
-	fail := func(err error) error {
-		return fmt.Errorf("publishing the rule ledger to the store: %w%s", err, grantHint(err))
-	}
-	host := env.settings.Host
-	claim, err := loop.ReadClaim(ctx, st)
-	if err != nil {
-		return fail(err)
-	}
-	if claim == "" {
-		if err := loop.TakeClaim(ctx, st, host); err != nil {
-			return fail(err)
-		}
-		if claim, err = loop.ReadClaim(ctx, st); err != nil {
-			return fail(err)
-		}
-	}
-	if claim != host {
-		note := "it recorded no proposal the store ledger lacks"
-		if key, perr := learn.PutHostReviews(ctx, st, host, ledger, env.clk.Now()); perr != nil {
-			note = fmt.Sprintf("writing this run's proposals for the proposing machine failed (%v); they stay on this host's local ledger until a later run writes them", perr)
-		} else if key != "" {
-			note = fmt.Sprintf("proposals recorded by this run were written to %s, and the proposing machine folds them into the shared ledger at its next sync", key)
-		}
-		fmt.Fprintf(os.Stderr, "recall: note: %s is this store's proposing machine and this machine is %s, so this host didn't write the store ledger; %s; "+
-			"if %s is gone, `recall init --claim` moves the claim here\n", claim, host, note, claim)
-		return nil
-	}
-	if _, err := learn.PutStoreLedger(ctx, st, ledger, env.clk.Now()); err != nil {
-		return fail(err)
-	}
-	return nil
-}
-
-// checkReducerWrites fails a reduce before its model call when this host
-// can't write what the reduce ends by writing: the reducer claim on an
-// unclaimed store, which it takes now rather than after, and a new ledger
-// version. A host that isn't the reducer writes neither.
-func checkReducerWrites(ctx context.Context, env *archiveEnv, st store.Store) error {
-	fail := func(err error) error {
-		return fmt.Errorf("this host reduces for the store but can't write to it: %w%s", err, grantHint(err))
-	}
-	claim, err := loop.ReadClaim(ctx, st)
-	if err != nil {
-		return nil // reducerGate already warned; the publish reports it
-	}
-	if claim == "" {
-		if err := loop.TakeClaim(ctx, st, env.settings.Host); err != nil {
-			return fail(err)
-		}
-		claim = env.settings.Host
-	}
-	if claim != env.settings.Host {
-		return nil
-	}
-	if err := learn.CheckStoreLedgerWrite(ctx, st); err != nil {
-		return fail(err)
-	}
-	return nil
-}
-
-// grantHint points a denied store write at the grants it needs.
-func grantHint(err error) string {
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "accessdenied") || strings.Contains(msg, "statuscode: 403") || strings.Contains(msg, "permission denied") {
-		return "; the reducer needs s3:PutObject on learn/reducer, learn/proposer, and ledger/* (docs/store.md lists every grant)"
-	}
-	return ""
-}
-
-// loadLedgerAndHits loads the synced ledger with every harness's rule hits
-// applied, and returns the observations it read alongside it.
-func loadLedgerAndHits(ctx context.Context, env *archiveEnv, st store.Store, strict bool) (*learn.Ledger, []learn.SessionObservations, error) {
-	ledger, err := loop.SyncedLedger(ctx, env.loop(), st, strict)
-	if err != nil {
-		return nil, nil, err
-	}
-	undated := 0
-	// One ApplyHits call over every harness's hits: it recomputes each
-	// rule's dates from all hits for the rule, so a partial batch would
-	// drop the other harnesses' dates.
-	var window []learn.SessionObservations
-	var judged []learn.SessionHits
-	for _, h := range env.harnesses {
-		w, err := learn.ListObservations(ctx, st, h.Name())
-		if err != nil {
-			return nil, nil, err
-		}
-		window = append(window, w...)
-		j, err := learn.ListHits(ctx, st, h.Name())
-		if err != nil {
-			return nil, nil, err
-		}
-		judged = append(judged, j...)
-	}
-	ledger.ApplyHits(window, judged)
-	for _, so := range window {
-		if !so.Dated() {
-			undated++
-		}
-	}
-	if undated > 0 {
-		fmt.Fprintf(os.Stderr, "recall: warning: %d session(s) were mapped before observations carried the session's own time, "+
-			"so their evidence is dated by the day they were observed; `recall observe --since all` reads them again\n", undated)
-	}
-	return ledger, window, nil
 }
 
 // learnMap maps the window's sessions and reads the evidence sources.
@@ -606,31 +467,6 @@ func learnObservations(ctx context.Context, env *archiveEnv, harnessName string)
 	return 0
 }
 
-func learnRulesSync(ctx context.Context, env *archiveEnv) int {
-	st, _, err := openStore(ctx, env)
-	if err != nil {
-		return fail(err)
-	}
-	ledger, err := loop.SyncedLedger(ctx, env.loop(), st, false)
-	if err != nil {
-		return fail(err)
-	}
-	repos, err := loop.Repos(ctx, env.loop())
-	if err != nil {
-		return fail(err)
-	}
-	res, err := ledger.SyncTargets(ledgerTargets(env, repos), env.clk.Now())
-	if err != nil {
-		return fail(err)
-	}
-	if err := ledger.Save(config.LedgerPath(env.home)); err != nil {
-		return fail(err)
-	}
-	fmt.Printf("ledger %s: %d rule(s), %d added, %d removed, %d reworded, %d moved\n",
-		tilde(config.LedgerPath(env.home), env.home), len(ledger.Rules), res.Added, res.Removed, res.Reworded, res.Moved)
-	return 0
-}
-
 func learnAge(env *archiveEnv) int {
 	ctx := context.Background()
 	st, _, err := openStore(ctx, env)
@@ -662,189 +498,6 @@ func learnAge(env *archiveEnv) int {
 	return 0
 }
 
-// learnStateRoot is where reduce runs land, one dated directory each.
-func learnStateRoot(env *archiveEnv) string {
-	return filepath.Join(config.StateDir(env.home), "learn")
-}
-
-// runDirRE is a reduce run directory's name: the date, with a suffix for a
-// day's second and later runs.
-var runDirRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}(-\d+)?$`)
-
-// freshRunDir is where today's reduce lands: the day's dated directory,
-// unless a run already sits there (it holds a proposals.md), in which case
-// the day's first free suffixed sibling (-2, -3, ...), the way review ids
-// suffix. A second reduce the same day then never overwrites an existing
-// run's proposals, applied or still waiting; a following apply picks the
-// day's newest unapplied run, so the new proposals are what it stages.
-func freshRunDir(root string, now time.Time) string {
-	date := now.Format("2006-01-02")
-	dir := filepath.Join(root, date)
-	for n := 2; ; n++ {
-		if _, err := os.Stat(filepath.Join(dir, "proposals.md")); err != nil {
-			return dir
-		}
-		dir = filepath.Join(root, fmt.Sprintf("%s-%d", date, n))
-	}
-}
-
-// runDirOrder is a run directory's place within its day: 1 for the dated
-// directory, its suffix for a rerun.
-func runDirOrder(dir string) int {
-	base := filepath.Base(dir)
-	if len(base) <= len("2006-01-02") {
-		return 1
-	}
-	n, _ := strconv.Atoi(base[len("2006-01-02-"):])
-	return n
-}
-
-// latestRun returns the newest reduce run under root that holds a
-// proposals.md: the newest day's run, and within that day the newest rerun
-// no apply has finished, since a suffixed sibling holds proposals the
-// day's earlier runs don't. An unapplied run from an older day is never
-// the answer: the owner saw it and chose not to apply it, and --from
-// reaches it explicitly. When every run of the newest day is applied, the
-// newest answers, so an apply by hand still says "already applied"
-// instead of failing.
-func latestRun(root string) (string, error) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return "", err
-	}
-	var runs []string
-	for _, e := range entries {
-		if !e.IsDir() || !runDirRE.MatchString(e.Name()) {
-			continue
-		}
-		dir := filepath.Join(root, e.Name())
-		if _, err := os.Stat(filepath.Join(dir, "proposals.md")); err == nil {
-			runs = append(runs, dir)
-		}
-	}
-	if len(runs) == 0 {
-		return "", fmt.Errorf("no reduce run with a proposals.md under %s; run `recall learn reduce` first", root)
-	}
-	sort.Slice(runs, func(i, j int) bool {
-		di, dj := filepath.Base(runs[i])[:len("2006-01-02")], filepath.Base(runs[j])[:len("2006-01-02")]
-		if di != dj {
-			return di < dj
-		}
-		return runDirOrder(runs[i]) < runDirOrder(runs[j])
-	})
-	day := filepath.Base(runs[len(runs)-1])[:len("2006-01-02")]
-	for i := len(runs) - 1; i >= 0 && strings.HasPrefix(filepath.Base(runs[i]), day); i-- {
-		if _, err := os.Stat(filepath.Join(runs[i], "apply.json")); err != nil {
-			return runs[i], nil
-		}
-	}
-	return runs[len(runs)-1], nil
-}
-
-// newReducer loads what a reduce reads: the ledger with its rule hits and
-// review verdicts, the candidate ledger, and every host's observations.
-// A nil runner is a listing that proposes nothing, so it skips the taken
-// names, which cost a harness start. w is --window.
-func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner model.Runner, w reduceWindow) (*learn.Reducer, []learn.SessionObservations, error) {
-	if l := env.settings.Learn; runner != nil {
-		if err := model.Check(runner, model.Call{Model: l.ProposeModel, Effort: l.ProposeEffort}); err != nil {
-			return nil, nil, fmt.Errorf("learn.propose_effort: %w", err)
-		}
-		if l.Replay {
-			if err := model.Check(runner, model.Call{Model: l.ObserveModel, Effort: l.ObserveEffort}); err != nil {
-				return nil, nil, fmt.Errorf("learn.observe_effort: %w", err)
-			}
-		}
-	}
-	// Strict: a reduce proposes against the pending reviews, so a review
-	// missed here re-proposes a change that is still open (SyncedLedger).
-	ledger, window, err := loadLedgerAndHits(ctx, env, st, true)
-	if err != nil {
-		return nil, nil, err
-	}
-	refreshReviews(ctx, env, ledger)
-	candidates, err := learn.LoadCandidates(config.CandidatesPath(env.home))
-	if err != nil {
-		return nil, nil, err
-	}
-	repos, err := loop.Repos(ctx, env.loop())
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, name := range env.settings.Learn.Evidence {
-		w, err := learn.ListObservations(ctx, st, learn.EvidenceHarness(name))
-		if err != nil {
-			return nil, nil, err
-		}
-		window = append(window, w...)
-	}
-	var taken []string
-	if runner != nil {
-		if taken, err = takenList(ctx, env); err != nil {
-			return nil, nil, err
-		}
-	}
-	loop.UnobservedHosts(ctx, env.loop(), st)
-	r := &learn.Reducer{
-		Gates:  learnGates(env, repos, taken, ledger),
-		Runner: runner, Model: env.settings.Learn.ProposeModel, Effort: env.settings.Learn.ProposeEffort,
-		RetireDays: env.settings.Learn.RetireDays,
-		WindowDays: w.days, AllWindow: w.all,
-		Clock: env.clk, Out: os.Stdout,
-		Candidates:        candidates,
-		OwnerInstructions: extension.Read(env.settings.Extensions["learn-reduce"], os.Stderr),
-		Redact:            env.settings.Archive.Redact,
-	}
-	if runner != nil && env.settings.Learn.Replay {
-		// Replays run headless with no tools on the map model, the one that
-		// reads sessions, in the run's own directory under the state root.
-		r.Replay = &learn.Replayer{Runner: runner, Model: env.settings.Learn.ObserveModel, Effort: env.settings.Learn.ObserveEffort,
-			Load: sessionLoader(env), Redact: env.settings.Archive.Redact, Out: os.Stderr}
-	}
-	return r, window, nil
-}
-
-// sessionLoader finds one session's events on this machine, for a replay.
-// A session from another host, or one whose transcript is gone, isn't here.
-func sessionLoader(env *archiveEnv) learn.SessionLoader {
-	return func(harnessName, session string) ([]events.Event, bool) {
-		for _, h := range env.harnesses {
-			if h.Name() != harnessName {
-				continue
-			}
-			sessions, err := h.Sessions()
-			if err != nil {
-				return nil, false
-			}
-			for _, s := range sessions {
-				if id, ok := h.SessionID(s.Path); ok && id == session {
-					evs, err := h.ReadSessionFile(s.Path, env.settings.Host)
-					if err != nil {
-						return nil, false
-					}
-					return evs, true
-				}
-			}
-		}
-		return nil, false
-	}
-}
-
-// learnCandidates prints the candidates as the reduce would read them. It
-// saves nothing, so new candidates get their ids when a reduce runs.
-func learnCandidates(ctx context.Context, env *archiveEnv) int {
-	st, _, err := openStore(ctx, env)
-	if err != nil {
-		return fail(err)
-	}
-	r, window, err := newReducer(ctx, env, st, nil, reduceWindow{})
-	if err != nil {
-		return fail(err)
-	}
-	fmt.Print(r.CandidatesText(window))
-	return 0
-}
-
 // learnReport prints what recall noticed over since and the rule report
 // card, from the observations, rule hits, and ledgers it already stores; limit caps the findings shown (0 for all).
 func learnReport(ctx context.Context, env *archiveEnv, since string, limit int) int {
@@ -854,49 +507,6 @@ func learnReport(ctx context.Context, env *archiveEnv, since string, limit int) 
 	}
 	_ = wrapped(os.Stdout, func(w io.Writer) { r.Write(w, limit) })
 	return 0
-}
-
-// buildReport reads what a report needs: every enabled harness's
-// observations and rule hits, the candidate ledger, and the rule ledger.
-func buildReport(ctx context.Context, env *archiveEnv, since string) (learn.Report, error) {
-	cutoffTime, err := parseSince(since, env.clk.Now())
-	if err != nil {
-		return learn.Report{}, err
-	}
-	cutoff := ""
-	if !cutoffTime.IsZero() {
-		cutoff = cutoffTime.UTC().Format("2006-01-02")
-	}
-	st, pending, err := loop.ObserveStore(ctx, env.loop())
-	if err != nil {
-		return learn.Report{}, err
-	}
-	ledger, err := loop.ObserveLedger(ctx, env.loop(), st, pending)
-	if err != nil {
-		return learn.Report{}, err
-	}
-	var window []learn.SessionObservations
-	var judged []learn.SessionHits
-	for _, h := range env.harnesses {
-		w, err := learn.ListObservations(ctx, st, h.Name())
-		if err != nil {
-			return learn.Report{}, err
-		}
-		window = append(window, w...)
-		j, err := learn.ListHits(ctx, st, h.Name())
-		if err != nil {
-			return learn.Report{}, err
-		}
-		judged = append(judged, j...)
-	}
-	warnRemote(pending)
-	candidates, err := learn.LoadCandidates(config.CandidatesPath(env.home))
-	if err != nil {
-		return learn.Report{}, err
-	}
-	r := learn.BuildReport(window, judged, ledger, candidates, cutoff, env.clk.Now().Format("2006-01-02"))
-	r.Home = env.home
-	return r, nil
 }
 
 // learnReducer prints or moves the store's reduce claim. Without --take it
@@ -940,159 +550,11 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 	return 0
 }
 
-// reducerGate refuses a reduce on a machine that isn't the store's reducer,
-// unless forced: a reduce here would assign rule ids the store ledger never
-// learns. An unclaimed store passes, and the reduce claims it; a store that
-// can't be read warns and passes, so an offline sync never wedges.
-func reducerGate(ctx context.Context, env *archiveEnv, st store.Store, force bool) error {
-	claim, err := loop.ReadClaim(ctx, st)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "recall: warning: couldn't read which machine proposes for this store (%v); proposing anyway\n", err)
-		return nil
-	}
-	if claim == "" || claim == env.settings.Host || force {
-		return nil
-	}
-	return fmt.Errorf("%s is this store's proposing machine and this machine is %s, so proposing here would assign rule ids the store ledger never learns; "+
-		"propose there, run `recall init --claim` here if %s is gone, or pass --force to propose anyway (the store ledger stays unwritten)",
-		claim, env.settings.Host, claim)
-}
-
 func learnReduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w reduceWindow, force bool) int {
 	if _, _, err := reduce(ctx, env, runner, outDir, dryRun, w, force); err != nil {
 		return fail(err)
 	}
 	return 0
-}
-
-// reduce runs the reduce into outDir and returns that directory; a dry run
-// prints the input and returns "". read reports whether the reduce had any
-// candidates to read. The store is opened once here and threaded through
-// the gate, the reducer, and the ledger publish.
-func reduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w reduceWindow, force bool) (dir string, read bool, err error) {
-	if err := waitingGate(env); err != nil {
-		return "", false, err
-	}
-	st, _, err := openStore(ctx, env)
-	if err != nil {
-		return "", false, err
-	}
-	if err := reducerGate(ctx, env, st, force); err != nil {
-		return "", false, err
-	}
-	r, window, err := newReducer(ctx, env, st, runner, w)
-	if err != nil {
-		return "", false, err
-	}
-	if dryRun {
-		fmt.Print(r.BuildInput(window))
-		return "", false, nil
-	}
-	if err := checkReducerWrites(ctx, env, st); err != nil {
-		return "", false, err
-	}
-	if outDir == "" {
-		outDir = freshRunDir(learnStateRoot(env), env.clk.Now())
-	}
-	proposals, usage, err := r.Run(ctx, window, outDir)
-	if err != nil {
-		return "", false, err
-	}
-	// The ledger's relevance dates moved with the window's rule hits, and
-	// the candidates the proposals cited are now used.
-	if err := r.Ledger.Save(config.LedgerPath(env.home)); err != nil {
-		return "", false, err
-	}
-	// The store gets the result as a new ledger version, so every other
-	// host's next map judges against these rules and ids.
-	perr := publishStoreLedger(ctx, env, st, r.Ledger)
-	if err := r.Candidates.Save(config.CandidatesPath(env.home)); err != nil {
-		return "", false, err
-	}
-	fmt.Printf("proposals: %s (input beside it) (%s)\n", tilde(proposals, env.home), usage)
-	if perr != nil {
-		return "", false, perr
-	}
-	return outDir, r.OpenCandidates > 0, nil
-}
-
-// takenList is every skill and command name that already exists.
-func takenList(ctx context.Context, env *archiveEnv) ([]string, error) {
-	evs, err := readEvents(env, time.Time{})
-	if err != nil {
-		return nil, err
-	}
-	n, err := takenNames(ctx, env, nil, evs)
-	if err != nil {
-		return nil, err
-	}
-	return n.taken(), nil
-}
-
-// learnGates builds the checks the reduce and the apply share (learn.Gates)
-// in one place, from the same config, so both hold a proposal back by the
-// same rules. The ledger supplies the rules and reviews the checks read.
-func learnGates(env *archiveEnv, repos []learn.Repo, taken []string, ledger *learn.Ledger) learn.Gates {
-	l := env.settings.Learn
-	// Each enabled harness's files, includes followed, for harness scope.
-	readers, own := map[string][]string{}, map[string]string{}
-	linter := &lint.Linter{Home: env.home}
-	for _, h := range env.harnesses {
-		readers[h.Name()] = linter.Reach(h.ContextFiles())
-		if t := config.DefaultTarget(h.Name(), env.home); t != "" {
-			own[h.Name()] = t
-		}
-	}
-	return learn.Gates{
-		Readers: readers, Own: own,
-		Targets: l.Targets, Repos: repos, Home: env.home, RepoNotes: loop.RepoNotesDir(env.settings),
-		NoteHarnesses: config.RepoNoteHarnesses(env.settings.Harnesses),
-		Skills:        l.Skills, Bin: l.Bin, Settings: l.Settings,
-		Taken: taken, Budget: l.Budget, Public: env.settings.Keep.Public,
-		Ledger:                 ledger,
-		RequireOwnerEvidence:   !env.noOwnerEvidence,
-		RepeatEvidenceSessions: l.RepeatEvidenceSessions,
-	}
-}
-
-func newApplier(ctx context.Context, env *archiveEnv, ledger *learn.Ledger) (*learn.Applier, error) {
-	pub, err := env.publisher(env.settings.Learn.Review)
-	if err != nil {
-		return nil, fmt.Errorf("learn.review: %w", err)
-	}
-	taken, err := takenList(ctx, env)
-	if err != nil {
-		return nil, err
-	}
-	repos, err := loop.Repos(ctx, env.loop())
-	if err != nil {
-		return nil, err
-	}
-	l := env.settings.Learn
-	editor, err := env.newEditor()
-	var runner model.Runner
-	if errors.Is(err, model.ErrNoEditor) {
-		// Text mode: the runner gets no tools, and the binary writes the
-		// files its answer returns.
-		editor = nil
-		runner, err = env.newRunner()
-	}
-	if err != nil {
-		return nil, err
-	}
-	var applier any = editor
-	if editor == nil {
-		applier = runner
-	}
-	if err := model.Check(applier, model.Call{Model: l.ApplyModel, Effort: l.ApplyEffort}); err != nil {
-		return nil, fmt.Errorf("learn.apply_effort: %w", err)
-	}
-	return &learn.Applier{
-		Gates:  learnGates(env, repos, taken, ledger),
-		Editor: editor, Runner: runner, Model: l.ApplyModel, Effort: l.ApplyEffort, Publisher: pub,
-		Check: l.Check, Clock: env.clk, Out: os.Stderr,
-		OwnerInstructions: extension.Read(env.settings.Extensions["learn-apply"], os.Stderr),
-	}, nil
 }
 
 func learnApply(ctx context.Context, env *archiveEnv, dir string, dryRun bool) int {
@@ -1107,68 +569,6 @@ func learnApply(ctx context.Context, env *archiveEnv, dir string, dryRun bool) i
 	return code
 }
 
-// applyRun applies one reduce run. done reports whether the run is settled:
-// it applied, or there was genuinely nothing to apply; a run an earlier
-// apply already finished is not this run's success, so a caller pacing
-// itself by the result never counts a dropped run as done.
-func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (code int, done bool) {
-	st, _, err := openStore(ctx, env)
-	if err != nil {
-		return fail(err), false
-	}
-	// Strict: an apply publishes proposals the pending reviews don't
-	// already cover, so a review missed here re-publishes one (SyncedLedger).
-	ledger, err := loop.SyncedLedger(ctx, env.loop(), st, true)
-	if err != nil {
-		return fail(err), false
-	}
-	refreshReviews(ctx, env, ledger)
-	a, err := newApplier(ctx, env, ledger)
-	if err != nil {
-		return fail(err), false
-	}
-	plan, err := a.Plan(ctx, dir)
-	if errors.Is(err, learn.ErrApplied) {
-		fmt.Printf("apply: %s is already applied\n", tilde(dir, env.home))
-		return 0, false
-	}
-	if err != nil {
-		return fail(err), false
-	}
-	// A day's reruns live in suffixed directories; their branches carry the
-	// suffix too, so a rerun never collides with the branch the day's first
-	// apply left for review.
-	if base := filepath.Base(dir); runDirRE.MatchString(base) {
-		plan.Branch = "learn-" + base
-	}
-	printRoutes(plan)
-	if dryRun {
-		for i, repo := range plan.Repos {
-			fmt.Printf("would stage %s on branch %s at %s\n", tilde(repo, env.home), plan.Branch, tilde(plan.Worktrees[i], env.home))
-		}
-		fmt.Printf("\n%s", a.BuildInput(plan, learn.PlannedWorktrees(plan)))
-		return 0, true
-	}
-	if plan.Ready() == 0 {
-		fmt.Println("apply: nothing to apply")
-	}
-	held := map[string]bool{} // skips printRoutes printed; Run adds its own
-	for _, r := range plan.Routes {
-		if r.Skip != "" {
-			held[r.ID] = true
-		}
-	}
-	res, err := a.Run(ctx, plan)
-	var perr error
-	if res != nil {
-		perr = recordApply(ctx, env, st, ledger, plan, res, held)
-	}
-	if err := errors.Join(err, perr); err != nil {
-		return fail(err), false
-	}
-	return 0, true
-}
-
 // printRoutes prints what the plan applies and what it skips, and why.
 func printRoutes(plan *learn.Plan) {
 	for _, r := range plan.Routes {
@@ -1177,52 +577,6 @@ func printRoutes(plan *learn.Plan) {
 		} else {
 			fmt.Printf("apply %s: %s\n", r.Kind, r.Title)
 		}
-	}
-}
-
-// recordApply records what went to review in the ledger, publishes it,
-// and prints each outcome and change but the held ones printRoutes
-// printed; the error is the publish's.
-func recordApply(ctx context.Context, env *archiveEnv, st store.Store, ledger *learn.Ledger, plan *learn.Plan, res *learn.ApplyResult, held map[string]bool) error {
-	var perr error
-	// What went to review is pending until the owner decides; the next
-	// reduce and apply read it from the ledger.
-	ledger.RecordReviews(plan, res, env.settings.Learn.Review)
-	if serr := ledger.Save(config.LedgerPath(env.home)); serr != nil {
-		fmt.Fprintf(os.Stderr, "recall: saving the review ledger: %v\n", serr)
-	} else {
-		// The pending reviews ride the store ledger too, so they survive
-		// losing the local file.
-		perr = publishStoreLedger(ctx, env, st, ledger)
-	}
-	for _, o := range res.Outcomes {
-		if !o.Applied && !held[o.Route] {
-			fmt.Printf("not applied %s: %s: %s\n", o.Kind, o.Title, o.Detail)
-		}
-	}
-	for _, l := range res.Changes {
-		if l.Error != "" {
-			fmt.Fprintf(os.Stderr, "recall: %s: %s\n", tilde(l.Repo, env.home), l.Error)
-			continue
-		}
-		fmt.Printf("%s: %s\n", tilde(l.Repo, env.home), l.Where)
-	}
-	if plan.Ready() > 0 {
-		fmt.Printf("apply: %d change(s) for review (%s)\n", len(res.Changes), res.Usage)
-	}
-	return perr
-}
-
-// refreshReviews updates the ledger's pending reviews from their
-// publishers. A publisher that can't answer is a warning, not a stop: its
-// reviews stay pending and hold their proposals back.
-func refreshReviews(ctx context.Context, env *archiveEnv, ledger *learn.Ledger) {
-	n, err := ledger.RefreshReviews(ctx, env.publisher, env.clk.Now())
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "recall: warning: checking proposals: %v\n", err)
-	}
-	if n > 0 {
-		fmt.Printf("proposals: %d decided since the last check\n", n)
 	}
 }
 
@@ -1252,36 +606,6 @@ func learnReviews(ctx context.Context, env *archiveEnv) int {
 		fmt.Printf("%-7s %s  %s: %s  (%s)\n", rv.Verdict, when, rv.Kind, rv.Title, rv.Place())
 	}
 	return 0
-}
-
-// learnRun is the scheduled loop on one host: put new or hand-edited rules
-// on the ledger, reduce, and apply what the reduce proposed. done reports
-// whether the run settled its period: the reduce had candidates to read,
-// and what it proposed applied or there was nothing to apply. A run that
-// reduced nothing, or whose proposals were dropped on an already-applied
-// directory, shouldn't count as a period's pass.
-func learnRun(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, w reduceWindow, force bool) (code int, done bool) {
-	if err := waitingGate(env); err != nil {
-		return fail(err), false
-	}
-	if code := learnRulesSync(ctx, env); code != 0 {
-		return code, false
-	}
-	dir, read, err := reduce(ctx, env, runner, outDir, false, w, force)
-	if err != nil {
-		return fail(err), false
-	}
-	md, err := os.ReadFile(filepath.Join(dir, "proposals.md"))
-	if err != nil {
-		return fail(err), false
-	}
-	n := len(learn.ParseProposals(string(md)))
-	if n == 0 {
-		fmt.Println("run: no proposals this time")
-		return 0, read
-	}
-	code, applied := applyRun(ctx, env, dir, false)
-	return code, read && applied
 }
 
 func printJSON(v any) error {
