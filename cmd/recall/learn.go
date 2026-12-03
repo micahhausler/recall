@@ -1048,7 +1048,7 @@ func learnGates(env *archiveEnv, repos []learn.Repo, taken []string, ledger *lea
 		Targets: l.Targets, Repos: repos, Home: env.home, RepoNotes: loop.RepoNotesDir(env.settings),
 		NoteHarnesses: config.RepoNoteHarnesses(env.settings.Harnesses),
 		Skills:        l.Skills, Bin: l.Bin, Settings: l.Settings,
-		Taken: taken, Budget: l.Budget,
+		Taken: taken, Budget: l.Budget, Public: env.settings.Keep.Public,
 		Ledger:                 ledger,
 		RequireOwnerEvidence:   !env.noOwnerEvidence,
 		RepeatEvidenceSessions: l.RepeatEvidenceSessions,
@@ -1090,8 +1090,7 @@ func newApplier(ctx context.Context, env *archiveEnv, ledger *learn.Ledger) (*le
 	return &learn.Applier{
 		Gates:  learnGates(env, repos, taken, ledger),
 		Editor: editor, Runner: runner, Model: l.ApplyModel, Effort: l.ApplyEffort, Publisher: pub,
-		Public: env.settings.Keep.Public,
-		Check:  l.Check, Clock: env.clk, Out: os.Stderr,
+		Check: l.Check, Clock: env.clk, Out: os.Stderr,
 		OwnerInstructions: extension.Read(env.settings.Extensions["learn-apply"], os.Stderr),
 	}, nil
 }

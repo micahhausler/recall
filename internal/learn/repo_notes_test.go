@@ -267,12 +267,12 @@ func snapshot(t *testing.T, dir string) string {
 // offered or not, and none for a target that isn't one.
 func TestAddProposedRepoNotes(t *testing.T) {
 	dir := "/home/you/notes/repo-notes"
-	g := &Gates{RepoNotes: dir}
+	g := &Gates{RepoNotes: dir, Home: "/home/you"}
 	g.addProposedRepoNotes([]Proposal{
 		{Target: "~/notes/repo-notes/example.com/them/upstream.md"},
 		{Target: "~/notes/repo-notes/docs/README.md"},
 		{Target: "~/.agents/base.md"},
-	}, func(p string) string { return normTarget(p, "/home/you") })
+	}, g.norm)
 	if len(g.Repos) != 1 || g.Repos[0].Remote != "example.com/them/upstream" || !g.Repos[0].RepoNote {
 		t.Errorf("repos = %+v", g.Repos)
 	}

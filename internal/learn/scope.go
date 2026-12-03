@@ -301,7 +301,12 @@ func harnessScope(p Proposal, target string, repos []Repo, e RunEvidence, reader
 		strings.Join(others, " and "), homeRelative(normReader(target, home), home), where)
 }
 
-// normReader writes a path the way targets and readers are compared.
+// normReader writes a path the way targets and readers are compared:
+// backticks dropped, a leading ~ expanded against home, symlinks resolved.
 func normReader(p, home string) string {
-	return review.Resolve(normTarget(p, home))
+	p = strings.Trim(strings.TrimSpace(p), "`")
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+	}
+	return review.Resolve(p)
 }

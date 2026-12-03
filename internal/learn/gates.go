@@ -2,14 +2,14 @@ package learn
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/micahhausler/recall/internal/review"
 )
 
 // Gates are the checks the reduce and the apply share, and the config they
-// read. The Reducer flags a proposal with them and the Applier holds it back
-// with them; both embed one Gates, built once in cmd from the same config,
-// so the two steps provably run the same checks.
+// read. Both steps run them through one gateRun, in one order; the apply
+// adds checks of its own that need git and the filesystem.
 type Gates struct {
 	// Targets are the global context files rules may live in
 	// (learn.targets), and Repos the checkouts whose own context files a
@@ -34,6 +34,9 @@ type Gates struct {
 	// Taken are the skill and slash command names that already exist; a
 	// proposed new skill must not reuse one.
 	Taken []string
+	// Public lists live paths shared publicly (keep.public); a repo note
+	// under one is held back.
+	Public []string
 	// Budget is how many tokens a target may cost (learn.budget); 0 is no
 	// budget.
 	Budget int
@@ -93,23 +96,6 @@ func (g *Gates) reviewed(p Proposal) string {
 	return ""
 }
 
-// budgetCheck returns one run's budget check, run over the run's proposals
-// in order; it returns why a proposal can't go ahead against the budget, or
-// "". The parity rule the reduce and the apply must share lives here and
-// nowhere else: the budget counts only proposals that no earlier check held
-// back (held) and that no earlier review holds back, matching apply.Plan,
-// which skips both before the budget so a skipped proposal frees its room
-// for the adds after it.
-func (g *Gates) budgetCheck() func(p Proposal, target string, held bool) string {
-	b := newBudgeter(g.Budget, g.rules())
-	return func(p Proposal, target string, held bool) string {
-		if held || g.reviewed(p) != "" {
-			return ""
-		}
-		return b.check(p, target)
-	}
-}
-
 // scopeProblem says why a proposal can't go to its repo-scoped place, if it
 // can't, by the reduce run's evidence record.
 func (g *Gates) scopeProblem(p Proposal, target string, e RunEvidence) string {
@@ -137,4 +123,145 @@ func (g *Gates) harnessScope(p Proposal, target string, e RunEvidence) string {
 // observation the owner typed.
 func (g *Gates) unsupported(p Proposal, e RunEvidence) bool {
 	return g.RequireOwnerEvidence && needsOwnerEvidence(p) && !supported(p, e, g.RepeatEvidenceSessions)
+}
+
+// norm is a proposal's or config's target as a path to compare.
+func (g *Gates) norm(p string) string {
+	return normReader(p, g.Home)
+}
+
+// The gates, in the order they hold a proposal back.
+const (
+	gateReviewed = iota + 1
+	gateUnsupported
+	gateScope
+	gatePublic
+	gateNarrow
+	gateHarness
+	gateOffTarget
+	gateMalformed
+	gateTaken
+	gateBudget
+)
+
+// Hold is why the shared gates hold a proposal back.
+type Hold struct {
+	Section string // the proposals.md heading it is listed under
+	Why     string // Route.Skip text
+	gate    int
+	place   string // narrow scope: narrowPlace filled in
+}
+
+// narrowPlace is the narrow-scope hold's text after "it ".
+const narrowPlace = "targets a global file, and every session behind it ran in %s; it belongs in %s"
+
+// gateRun checks one run's proposals in order.
+type gateRun struct {
+	g        *Gates
+	evidence RunEvidence
+	targets  map[string]bool
+	taken    map[string]bool
+	budgeter *budgeter
+}
+
+// newRun starts one run's checks; build it after the run's repo notes are
+// added.
+func (g *Gates) newRun(e RunEvidence) *gateRun {
+	r := &gateRun{g: g, evidence: e, targets: map[string]bool{}, taken: map[string]bool{},
+		budgeter: newBudgeter(g.Budget, g.rules())}
+	for _, t := range g.Targets {
+		r.targets[g.norm(t)] = true
+	}
+	for _, repo := range g.Repos {
+		for _, f := range repo.Files {
+			r.targets[g.norm(f.Path)] = true
+		}
+	}
+	for _, t := range g.Taken {
+		r.taken[strings.ToLower(t)] = true
+	}
+	return r
+}
+
+// before is the first gate that holds p, budget aside, in the one order
+// both steps use.
+func (r *gateRun) before(p Proposal) (Hold, bool) {
+	g, e, target := r.g, r.evidence, r.g.norm(p.Target)
+	hold := func(gate int, section, why string) (Hold, bool) {
+		return Hold{Section: section, Why: why, gate: gate}, true
+	}
+	if why := g.reviewed(p); why != "" {
+		return hold(gateReviewed, "Already in review", why)
+	}
+	if g.unsupported(p, e) {
+		return hold(gateUnsupported, "Unsupported proposals", "none of its evidence is an observation the owner typed")
+	}
+	if why := g.scopeProblem(p, target, e); why != "" {
+		return hold(gateScope, "Scope problems", why)
+	}
+	if repoNoteRemote(g.RepoNotes, target) != "" {
+		if why := publicNote(target, g.Public, review.Resolve); why != "" {
+			return hold(gatePublic, "Scope problems", why)
+		}
+	}
+	if repo := g.narrowScope(p, target, e); repo != nil {
+		place := fmt.Sprintf(narrowPlace, repo.Name(g.Home), repo.home())
+		return Hold{Section: "Scope problems", Why: "it " + place, gate: gateNarrow, place: place}, true
+	}
+	if why := g.harnessScope(p, target, e); why != "" {
+		return hold(gateHarness, "Scope problems", why)
+	}
+	const malformed = "Malformed proposals"
+	switch p.Kind {
+	case "add", "reword", "retire":
+		if p.Target == "" || !r.targets[target] {
+			return hold(gateOffTarget, "Off-target proposals", fmt.Sprintf("target %q isn't in learn.targets", p.Target))
+		}
+		// A reword or retire must name the reviewed rule it changes.
+		if p.Kind != "add" {
+			if why := g.replaces(p, target); why != "" {
+				return hold(gateMalformed, malformed, why)
+			}
+		}
+	case "skill":
+		switch {
+		case p.Name != "" && !namePattern.MatchString(p.Name):
+			return hold(gateMalformed, malformed, fmt.Sprintf("skill name %q isn't lowercase-with-hyphens", p.Name))
+		case p.Name != "" && r.taken[strings.ToLower(p.Name)]:
+			return hold(gateTaken, "Name collisions", fmt.Sprintf("/%s is already a skill or command", p.Name))
+		case p.Name == "" && p.Target == "":
+			return hold(gateMalformed, malformed, "a skill proposal names neither a new skill nor the skill it changes")
+		}
+	case "graduate":
+	default:
+		return hold(gateMalformed, malformed, fmt.Sprintf("unknown kind %q", p.Kind))
+	}
+	return Hold{}, false
+}
+
+// budget runs last, in proposal order; held says something already holds p,
+// so it takes no room.
+func (r *gateRun) budget(p Proposal, held bool) (Hold, bool) {
+	if held {
+		return Hold{}, false
+	}
+	if why := r.budgeter.check(p, r.g.norm(p.Target)); why != "" {
+		return Hold{Section: "Over budget", Why: why, gate: gateBudget}, true
+	}
+	return Hold{}, false
+}
+
+// holdAll runs every shared gate over a run's proposals, as the reduce does,
+// and returns each one's hold by index.
+func (g *Gates) holdAll(props []Proposal, e RunEvidence) ([]Hold, []bool) {
+	run := g.newRun(e)
+	holds := make([]Hold, len(props))
+	held := make([]bool, len(props))
+	for i, p := range props {
+		holds[i], held[i] = run.before(p)
+		if h, ok := run.budget(p, held[i]); ok {
+			holds[i], held[i] = h, true
+		}
+	}
+	return holds, held
 }

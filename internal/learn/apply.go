@@ -200,8 +200,6 @@ type Applier struct {
 	// default.
 	Effort    string
 	Publisher review.Publisher
-	// Public lists live paths shared publicly (keep.public).
-	Public []string
 	// Check, when set, is a shell command run in each changed worktree with
 	// the staged diff on stdin; a nonzero exit holds that repo's change back.
 	Check string
@@ -376,14 +374,6 @@ var (
 	plainPath = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 )
 
-func (a *Applier) norm(p string) string {
-	p = strings.Trim(strings.TrimSpace(p), "`")
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		p = filepath.Join(a.Home, strings.TrimPrefix(p, "~"))
-	}
-	return review.Resolve(p)
-}
-
 // Plan reads dir's proposals.md and routes each proposal to the live files
 // it changes and the repos that hold them. It creates nothing.
 func (a *Applier) Plan(ctx context.Context, dir string) (*Plan, error) {
@@ -412,19 +402,6 @@ func (a *Applier) Plan(ctx context.Context, dir string) (*Plan, error) {
 	// A proposal may start a repo's notes, as the reduce checked it.
 	a.addProposedRepoNotes(props, a.norm)
 
-	targets := map[string]bool{}
-	for _, t := range a.Targets {
-		targets[a.norm(t)] = true
-	}
-	for _, repo := range a.Repos {
-		for _, f := range repo.Files {
-			targets[a.norm(f.Path)] = true
-		}
-	}
-	taken := map[string]bool{}
-	for _, t := range a.Taken {
-		taken[strings.ToLower(t)] = true
-	}
 	roots := map[string]string{} // live path -> repo root, "" for none
 	rootOf := func(path string) string {
 		if r, ok := roots[path]; ok {
@@ -446,12 +423,12 @@ func (a *Applier) Plan(ctx context.Context, dir string) (*Plan, error) {
 		p.Repos = append(p.Repos, root)
 	}
 
-	budget := a.budgetCheck()
+	run := a.newRun(evidence)
 	textSize := textBudget()
 	for i, prop := range props {
-		r := Route{ID: fmt.Sprintf("p-%02d", i+1), Proposal: prop, Skip: a.reviewed(prop), Models: evidence.models(prop.Candidates)}
-		if r.Skip == "" && a.unsupported(prop, evidence) {
-			r.Skip = "none of its evidence is an observation the owner typed"
+		r := Route{ID: fmt.Sprintf("p-%02d", i+1), Proposal: prop, Models: evidence.models(prop.Candidates)}
+		if h, ok := run.before(prop); ok {
+			r.Skip = h.Why
 		}
 		if r.Skip == "" {
 			// The reduce run's own replay record: an add whose replay showed
@@ -459,24 +436,7 @@ func (a *Applier) Plan(ctx context.Context, dir string) (*Plan, error) {
 			r.Skip = replayHold(replays, prop)
 		}
 		if r.Skip == "" {
-			r.Skip = a.scopeProblem(prop, a.norm(prop.Target), evidence)
-		}
-		if r.Skip == "" && repoNoteRemote(a.RepoNotes, a.norm(prop.Target)) != "" {
-			r.Skip = publicNote(a.norm(prop.Target), a.Public, review.Resolve)
-		}
-		// Placement is enforced, not advised: a global rule earned in one
-		// repo belongs in that repo's own file, where only its sessions pay
-		// for it.
-		if r.Skip == "" {
-			if repo := a.narrowScope(prop, a.norm(prop.Target), evidence); repo != nil {
-				r.Skip = fmt.Sprintf("it targets a global file, and every session behind it ran in %s; it belongs in %s", repo.Name(a.Home), repo.home())
-			}
-		}
-		if r.Skip == "" {
-			r.Skip = a.harnessScope(prop, a.norm(prop.Target), evidence)
-		}
-		if r.Skip == "" {
-			a.route(&r, targets, taken, rootOf, ignoredAt)
+			a.route(&r, rootOf, ignoredAt)
 		}
 		if r.Skip == "" && a.textMode() {
 			if why := textSize(a.textPaths(r)); why != "" {
@@ -485,9 +445,9 @@ func (a *Applier) Plan(ctx context.Context, dir string) (*Plan, error) {
 			}
 		}
 		// Last, so only an add that is going ahead counts against the ones
-		// after it; the shared check skips a held-back proposal itself.
-		if why := budget(prop, a.norm(prop.Target), r.Skip != ""); why != "" {
-			r.Skip = why
+		// after it.
+		if h, ok := run.budget(prop, r.Skip != ""); ok {
+			r.Skip = h.Why
 			r.Edit, r.Script = nil, ""
 		}
 		p.Routes = append(p.Routes, r)
@@ -516,11 +476,11 @@ func (a *Applier) rule(id string) *Rule {
 // replaces says why a reword, retire, or graduate can't go ahead, if it
 // can't: it must name, with "- replaces:", a rule on the ledger that lives
 // in one of the targets it edits.
-func (a *Applier) replaces(prop Proposal, targets ...string) string {
+func (g *Gates) replaces(prop Proposal, targets ...string) string {
 	if prop.Replaces == "" {
 		return "a " + prop.Kind + " has to name the ledger rule it changes (- replaces:)"
 	}
-	for _, rule := range a.rules() {
+	for _, rule := range g.rules() {
 		if rule.ID != prop.Replaces {
 			continue
 		}
@@ -536,31 +496,13 @@ func (a *Applier) replaces(prop Proposal, targets ...string) string {
 }
 
 // route sets the live files r changes, or why it can't be applied.
-func (a *Applier) route(r *Route, targets, taken map[string]bool, rootOf func(string) string, ignoredAt func(string) bool) {
+func (a *Applier) route(r *Route, rootOf func(string) string, ignoredAt func(string) bool) {
 	prop := r.Proposal
 	switch prop.Kind {
 	case "add", "reword", "retire":
-		t := a.norm(prop.Target)
-		if prop.Target == "" || !targets[t] {
-			r.Skip = fmt.Sprintf("target %q isn't in learn.targets", prop.Target)
-			break
-		}
-		// A reword or retire changes a rule the owner already reviewed, which
-		// is why it needs no new evidence. So it has to name that rule: text
-		// that replaces nothing is a new rule under another name.
-		if prop.Kind != "add" {
-			if why := a.replaces(prop, t); why != "" {
-				r.Skip = why
-				break
-			}
-		}
-		r.Edit = []string{t}
+		r.Edit = []string{a.norm(prop.Target)}
 	case "skill":
 		switch {
-		case prop.Name != "" && !namePattern.MatchString(prop.Name):
-			r.Skip = fmt.Sprintf("skill name %q isn't lowercase-with-hyphens", prop.Name)
-		case prop.Name != "" && taken[strings.ToLower(prop.Name)]:
-			r.Skip = fmt.Sprintf("/%s is already a skill or command", prop.Name)
 		case prop.Name != "":
 			r.Edit = []string{review.Resolve(filepath.Join(a.Skills, prop.Name, "SKILL.md"))}
 		case prop.Target != "":
@@ -572,8 +514,6 @@ func (a *Applier) route(r *Route, targets, taken map[string]bool, rootOf func(st
 				break
 			}
 			r.Edit = []string{t}
-		default:
-			r.Skip = "a skill proposal names neither a new skill nor the skill it changes"
 		}
 	case "graduate":
 		e, why := parseEnforcement(prop.Enforce, prop.Hook, prop.Permission)
@@ -662,8 +602,6 @@ func (a *Applier) route(r *Route, targets, taken map[string]bool, rootOf func(st
 			r.Edit = append(r.Edit, settings)
 			r.Settings = settings
 		}
-	default:
-		r.Skip = fmt.Sprintf("unknown kind %q", prop.Kind)
 	}
 	if r.Skip == "" {
 		need := r.Edit

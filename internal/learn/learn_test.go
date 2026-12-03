@@ -803,9 +803,9 @@ func TestNameCollisions(t *testing.T) {
 		"### add: A rule\n- target: CLAUDE.md\n- name: keep\n\n" + // not a skill proposal
 		"### skill: Advisory drafting\n- target: new skill\n- name: `/advisory-draft`\n\n" +
 		"### skill: Keep, changed\n- target: skills/keep/SKILL.md\n"
-	got := NameCollisions(out, []string{"keep", "Resume", "plugin"})
-	if strings.Join(got, ",") != "resume" {
-		t.Errorf("collisions = %v, want [resume]", got)
+	got := heldBy(&Gates{Taken: []string{"keep", "Resume", "plugin"}}, out, gateTaken)
+	if strings.Join(got, ",") != "Resume a stalled run" {
+		t.Errorf("collisions = %v, want [Resume a stalled run]", got)
 	}
 }
 
@@ -1015,13 +1015,25 @@ func TestOffTargets(t *testing.T) {
 		"### retire: Named loosely\n- target: agent-kit CLAUDE.md\n\n" +
 		"### skill: A skill\n- target: skills/keep/SKILL.md\n\n" +
 		"### graduate: A script\n- target: bin/md-lint\n"
-	got := OffTargets(out, []string{"/home/you/ctx/CLAUDE.md"}, "/home/you")
-	if len(got) != 2 || got[0].Title != "Elsewhere" || got[1].Target != "agent-kit CLAUDE.md" {
-		t.Errorf("off targets = %+v", got)
+	got := heldBy(&Gates{Targets: []string{"/home/you/ctx/CLAUDE.md"}, Home: "/home/you"}, out, gateOffTarget)
+	if strings.Join(got, ",") != "Elsewhere,Named loosely" {
+		t.Errorf("off targets = %v", got)
 	}
-	if OffTargets(out, nil, "/home/you") != nil {
-		t.Error("no configured targets should flag nothing")
+	if got := heldBy(&Gates{Home: "/home/you"}, out, gateOffTarget); len(got) != 4 {
+		t.Errorf("with no targets configured, off targets = %v, want every add, reword, and retire", got)
 	}
+}
+
+// heldBy returns the titles of the proposals in out that gate holds back.
+func heldBy(g *Gates, out string, gate int) []string {
+	run := g.newRun(RunEvidence{})
+	var titles []string
+	for _, p := range ParseProposals(out) {
+		if h, ok := run.before(p); ok && h.gate == gate {
+			titles = append(titles, p.Title)
+		}
+	}
+	return titles
 }
 
 func TestReduceOwnerInstructions(t *testing.T) {
