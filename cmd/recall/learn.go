@@ -353,7 +353,7 @@ func ledgerTargets(env *archiveEnv, repos []learn.Repo) []string {
 }
 
 func learnTargets(ctx context.Context, env *archiveEnv) int {
-	repos, err := Repos(ctx, env.loop())
+	repos, err := loop.Repos(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
@@ -377,7 +377,7 @@ func learnTargets(ctx context.Context, env *archiveEnv) int {
 			fmt.Printf("%-9s  %s%s  [%s]\n", kind, tilde(f.Path, env.home), note, name)
 		}
 	}
-	if dir := RepoNotesDir(env.settings); dir != "" {
+	if dir := loop.RepoNotesDir(env.settings); dir != "" {
 		fmt.Printf("%-9s  %s  (new repo notes go here, one file per repo)\n", "notes", tilde(dir, env.home)+string(filepath.Separator))
 	} else {
 		fmt.Printf("%-9s  off (learn.repo_notes)\n", "notes")
@@ -467,7 +467,7 @@ func grantHint(err error) string {
 // loadLedgerAndHits loads the synced ledger with every harness's rule hits
 // applied, and returns the observations it read alongside it.
 func loadLedgerAndHits(ctx context.Context, env *archiveEnv, st store.Store, strict bool) (*learn.Ledger, []learn.SessionObservations, error) {
-	ledger, err := SyncedLedger(ctx, env.loop(), st, strict)
+	ledger, err := loop.SyncedLedger(ctx, env.loop(), st, strict)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -509,7 +509,7 @@ func learnMap(ctx context.Context, env *archiveEnv, runner model.Runner, since s
 	if err != nil {
 		return fail(err)
 	}
-	p, err := PlanObserve(ctx, env.loop(), ObserveOptions{Runner: runner, Since: cutoff, Limit: limit, Idle: idle, Archives: fromArchives})
+	p, err := loop.PlanObserve(ctx, env.loop(), loop.ObserveOptions{Runner: runner, Since: cutoff, Limit: limit, Idle: idle, Archives: fromArchives})
 	if err != nil {
 		return fail(err)
 	}
@@ -589,7 +589,7 @@ func roundTokens(n int) string {
 }
 
 func learnObservations(ctx context.Context, env *archiveEnv, harnessName string) int {
-	st, pending, err := ObserveStore(ctx, env.loop())
+	st, pending, err := loop.ObserveStore(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
@@ -611,11 +611,11 @@ func learnRulesSync(ctx context.Context, env *archiveEnv) int {
 	if err != nil {
 		return fail(err)
 	}
-	ledger, err := SyncedLedger(ctx, env.loop(), st, false)
+	ledger, err := loop.SyncedLedger(ctx, env.loop(), st, false)
 	if err != nil {
 		return fail(err)
 	}
-	repos, err := Repos(ctx, env.loop())
+	repos, err := loop.Repos(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
@@ -767,7 +767,7 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 	if err != nil {
 		return nil, nil, err
 	}
-	repos, err := Repos(ctx, env.loop())
+	repos, err := loop.Repos(ctx, env.loop())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -784,7 +784,7 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 			return nil, nil, err
 		}
 	}
-	UnobservedHosts(ctx, env.loop(), st)
+	loop.UnobservedHosts(ctx, env.loop(), st)
 	r := &learn.Reducer{
 		Gates:  learnGates(env, repos, taken, ledger),
 		Runner: runner, Model: env.settings.Learn.ProposeModel, Effort: env.settings.Learn.ProposeEffort,
@@ -867,11 +867,11 @@ func buildReport(ctx context.Context, env *archiveEnv, since string) (learn.Repo
 	if !cutoffTime.IsZero() {
 		cutoff = cutoffTime.UTC().Format("2006-01-02")
 	}
-	st, pending, err := ObserveStore(ctx, env.loop())
+	st, pending, err := loop.ObserveStore(ctx, env.loop())
 	if err != nil {
 		return learn.Report{}, err
 	}
-	ledger, err := ObserveLedger(ctx, env.loop(), st, pending)
+	ledger, err := loop.ObserveLedger(ctx, env.loop(), st, pending)
 	if err != nil {
 		return learn.Report{}, err
 	}
@@ -1045,7 +1045,7 @@ func learnGates(env *archiveEnv, repos []learn.Repo, taken []string, ledger *lea
 	}
 	return learn.Gates{
 		Readers: readers, Own: own,
-		Targets: l.Targets, Repos: repos, Home: env.home, RepoNotes: RepoNotesDir(env.settings),
+		Targets: l.Targets, Repos: repos, Home: env.home, RepoNotes: loop.RepoNotesDir(env.settings),
 		NoteHarnesses: config.RepoNoteHarnesses(env.settings.Harnesses),
 		Skills:        l.Skills, Bin: l.Bin, Settings: l.Settings,
 		Taken: taken, Budget: l.Budget,
@@ -1064,7 +1064,7 @@ func newApplier(ctx context.Context, env *archiveEnv, ledger *learn.Ledger) (*le
 	if err != nil {
 		return nil, err
 	}
-	repos, err := Repos(ctx, env.loop())
+	repos, err := loop.Repos(ctx, env.loop())
 	if err != nil {
 		return nil, err
 	}
@@ -1119,7 +1119,7 @@ func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (co
 	}
 	// Strict: an apply publishes proposals the pending reviews don't
 	// already cover, so a review missed here re-publishes one (SyncedLedger).
-	ledger, err := SyncedLedger(ctx, env.loop(), st, true)
+	ledger, err := loop.SyncedLedger(ctx, env.loop(), st, true)
 	if err != nil {
 		return fail(err), false
 	}
@@ -1232,7 +1232,7 @@ func learnReviews(ctx context.Context, env *archiveEnv) int {
 	if err != nil {
 		return fail(err)
 	}
-	ledger, err := SyncedLedger(ctx, env.loop(), st, false)
+	ledger, err := loop.SyncedLedger(ctx, env.loop(), st, false)
 	if err != nil {
 		return fail(err)
 	}

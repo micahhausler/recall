@@ -15,6 +15,7 @@ Examples and tests use placeholders like `you`, `example.com`, and `laptop-a`.
 Each package's Go doc comment says what it holds; this map covers what code can't show.
 
 - `cmd/recall/main.go`: flag parsing and subcommand dispatch only; logic lives in `internal/`.
+- `internal/loop`: the learning loop's steps that have moved out of `cmd/recall`; they report typed events and never print, and `cmd/recall/events_print.go` prints them.
 - `api/`: the only packages outside `internal/`, and code other people wrote calls them: `credentials/v1`, `events/v1`, and `imports/v1`, each with its types and, for the first and last, a `command` package for the other side of the contract.
   Add optional JSON fields, new event kinds, and exported names; never rename or remove one.
   Nothing recall's binary is built from imports a `command` package, and nothing about where a token comes from, or about any host or provider, goes in `api/credentials/v1/command`.

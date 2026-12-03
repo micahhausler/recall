@@ -10,6 +10,7 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/spf13/cobra"
 )
 
@@ -74,7 +75,7 @@ func cmdHook(event string) int {
 // sessionStart writes the SessionStart hook's answer: the repo note for the
 // repo holding the session's directory as added context, or nothing.
 func sessionStart(in hook.Input, env *archiveEnv, w io.Writer) error {
-	text, err := learn.RepoNoteContext(RepoNotesDir(env.settings), in.CWD, env.home)
+	text, err := learn.RepoNoteContext(loop.RepoNotesDir(env.settings), in.CWD, env.home)
 	if err != nil || text == "" {
 		return err
 	}

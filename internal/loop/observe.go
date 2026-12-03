@@ -1,6 +1,4 @@
-// Exported names in the loop_*.go files are for internal/loop, where they move next.
-
-package main
+package loop
 
 import (
 	"context"
