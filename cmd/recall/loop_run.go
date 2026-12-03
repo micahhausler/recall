@@ -8,47 +8,50 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/learn"
-	"github.com/micahhausler/recall/internal/model"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/store"
 )
 
-// learnRun is the scheduled loop on one host: put new or hand-edited rules
-// on the ledger, reduce, and apply what the reduce proposed. done reports
+// Run is the scheduled loop on one host: put new or hand-edited rules on
+// the ledger, reduce, and apply what the reduce proposed. done reports
 // whether the run settled its period: the reduce had candidates to read,
 // and what it proposed applied or there was nothing to apply. A run that
 // reduced nothing, or whose proposals were dropped on an already-applied
 // directory, shouldn't count as a period's pass.
-func learnRun(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, w reduceWindow, force bool) (code int, done bool) {
-	if err := waitingGate(env); err != nil {
-		return fail(err), false
+func Run(ctx context.Context, env *loop.Env, o ReduceOptions) (done bool, err error) {
+	if err := Waiting(env); err != nil {
+		return false, err
 	}
-	if code := learnRulesSync(ctx, env); code != 0 {
-		return code, false
+	if err := RulesSync(ctx, env); err != nil {
+		return false, err
 	}
-	dir, read, err := reduce(ctx, env, runner, outDir, false, w, force)
+	o.DryRun = false
+	red, err := Reduce(ctx, env, o)
 	if err != nil {
-		return fail(err), false
+		return false, err
 	}
-	md, err := os.ReadFile(filepath.Join(dir, "proposals.md"))
+	md, err := os.ReadFile(filepath.Join(red.Dir, "proposals.md"))
 	if err != nil {
-		return fail(err), false
+		return false, err
 	}
-	n := len(learn.ParseProposals(string(md)))
-	if n == 0 {
-		fmt.Println("run: no proposals this time")
-		return 0, read
+	if len(learn.ParseProposals(string(md))) == 0 {
+		env.Emit(loop.NoProposals{})
+		return red.Read, nil
 	}
-	code, applied := applyRun(ctx, env, dir, false)
-	return code, read && applied
+	res, err := Apply(ctx, env, red.Dir, false)
+	if err != nil {
+		return false, err
+	}
+	return red.Read && res.Done, nil
 }
 
-// waitingGate stops a propose while this machine has observations the
-// store lacks.
-func waitingGate(env *archiveEnv) error {
-	if env.settings.Store.Kind == "fs" {
+// Waiting stops a propose while this machine has observations the store
+// lacks.
+func Waiting(env *loop.Env) error {
+	if env.Settings.Store.Kind == "fs" {
 		return nil
 	}
-	n, err := store.Waiting(config.PendingDir(env.home), config.UploadedDir(env.home))
+	n, err := store.Waiting(config.PendingDir(env.Home), config.UploadedDir(env.Home))
 	if err != nil {
 		return err
 	}

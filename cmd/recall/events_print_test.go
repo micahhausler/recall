@@ -19,8 +19,13 @@ import (
 )
 
 var (
-	use  = model.Usage{InputTokens: 1000, OutputTokens: 50}
-	boom = errors.New("boom")
+	use       = model.Usage{InputTokens: 1000, OutputTokens: 50}
+	boom      = errors.New("boom")
+	printHome = "/home/you"
+	printPlan = &learn.Plan{Routes: []learn.Route{
+		{ID: "r1", Proposal: learn.Proposal{Kind: "add", Title: "Run the tests"}},
+		{ID: "r2", Proposal: learn.Proposal{Kind: "add", Title: "Use tabs"}, Skip: "held"},
+	}}
 )
 
 // printEventCases has a line for every Event type.
@@ -60,12 +65,46 @@ var printEventCases = []struct {
 	{ev: loop.DryRunEvidence{Sources: []string{"github", "other"}}, stdout: "observe --dry-run: evidence source(s) github, other would be read, with no model call\n"},
 	{ev: loop.DryRunTotals{Observed: 1, Judged: 2, Cached: 3},
 		stdout: "observe --dry-run: 1 session(s) would be observed and 2 judged against rules they haven't seen; 3 are cached or have no prompts\n"},
+	{ev: loop.NotProposer{Claim: "laptop-b", Host: "laptop-a"},
+		stderr: "recall: note: laptop-b is this store's proposing machine and this machine is laptop-a, so this host didn't write the store ledger; " +
+			"it recorded no proposal the store ledger lacks; if laptop-b is gone, `recall init --claim` moves the claim here\n"},
+	{ev: loop.NotProposer{Claim: "laptop-b", Host: "laptop-a", ReviewsKey: "learn/reviews/laptop-a.json"},
+		stderr: "recall: note: laptop-b is this store's proposing machine and this machine is laptop-a, so this host didn't write the store ledger; " +
+			"proposals recorded by this run were written to learn/reviews/laptop-a.json, and the proposing machine folds them into the shared ledger at its next sync; " +
+			"if laptop-b is gone, `recall init --claim` moves the claim here\n"},
+	{ev: loop.NotProposer{Claim: "laptop-b", Host: "laptop-a", ReviewsErr: boom},
+		stderr: "recall: note: laptop-b is this store's proposing machine and this machine is laptop-a, so this host didn't write the store ledger; " +
+			"writing this run's proposals for the proposing machine failed (boom); they stay on this host's local ledger until a later run writes them; " +
+			"if laptop-b is gone, `recall init --claim` moves the claim here\n"},
+	{ev: loop.ObservedUndated{N: 2},
+		stderr: "recall: warning: 2 session(s) were mapped before observations carried the session's own time, " +
+			"so their evidence is dated by the day they were observed; `recall observe --since all` reads them again\n"},
+	{ev: loop.RulesSynced{Path: printHome + "/.local/state/recall/ledger.json", Rules: 5, Added: 1, Removed: 2, Reworded: 3, Moved: 4},
+		stdout: "ledger ~/.local/state/recall/ledger.json: 5 rule(s), 1 added, 2 removed, 3 reworded, 4 moved\n"},
+	{ev: loop.ClaimUnreadable{Err: boom}, stderr: "recall: warning: couldn't read which machine proposes for this store (boom); proposing anyway\n"},
+	{ev: loop.Reduced{Proposals: printHome + "/runs/proposals.md", Usage: use}, stdout: "proposals: ~/runs/proposals.md (input beside it) (1000 in, 50 out)\n"},
+	{ev: loop.AlreadyApplied{Dir: printHome + "/runs/2026-11-18"}, stdout: "apply: ~/runs/2026-11-18 is already applied\n"},
+	{ev: loop.Planned{Plan: printPlan}, stdout: "apply add: Run the tests\nskip add: Use tabs: held\n"},
+	{ev: loop.WouldStage{Repo: printHome + "/src/app", Branch: "learn-2026-11-18", Worktree: printHome + "/wt/app"},
+		stdout: "would stage ~/src/app on branch learn-2026-11-18 at ~/wt/app\n"},
+	{ev: loop.NothingToApply{}, stdout: "apply: nothing to apply\n"},
+	{ev: loop.LedgerSaveFailed{Err: boom}, stderr: "recall: saving the review ledger: boom\n"},
+	{ev: loop.Applied{Plan: printPlan, Held: map[string]bool{"r2": true}, Result: &learn.ApplyResult{
+		Outcomes: []learn.Outcome{{Kind: "add", Title: "Use tabs", Route: "r2", Detail: "held"}, {Kind: "add", Title: "Run lint", Route: "r3", Detail: "no edit"}},
+		Changes:  []learn.Landed{{Repo: printHome + "/src/app", Where: "https://example.com/pr/1"}, {Repo: printHome + "/src/lib", Error: "push failed"}},
+		Usage:    use,
+	}},
+		stdout: "not applied add: Run lint: no edit\n~/src/app: https://example.com/pr/1\napply: 2 change(s) for review (1000 in, 50 out)\n",
+		stderr: "recall: ~/src/lib: push failed\n"},
+	{ev: loop.ReviewCheckFailed{Err: boom}, stderr: "recall: warning: checking proposals: boom\n"},
+	{ev: loop.ReviewsDecided{N: 2}, stdout: "proposals: 2 decided since the last check\n"},
+	{ev: loop.NoProposals{}, stdout: "run: no proposals this time\n"},
 }
 
 func TestPrintEvent(t *testing.T) {
 	for _, c := range printEventCases {
 		var out, errw bytes.Buffer
-		printEvent(&out, &errw, c.ev)
+		printEvent(&out, &errw, printHome, c.ev)
 		if out.String() != c.stdout || errw.String() != c.stderr {
 			t.Errorf("%T: stdout %q, stderr %q; want %q, %q", c.ev, out.String(), errw.String(), c.stdout, c.stderr)
 		}
@@ -100,7 +139,7 @@ func TestPrintEventCoversEveryEvent(t *testing.T) {
 		t.Fatal("found no event types")
 	}
 	var out, errw bytes.Buffer
-	printEvent(&out, &errw, nil)
+	printEvent(&out, &errw, printHome, nil)
 	if out.String() != "" || errw.String() != "recall: unhandled event <nil>\n" {
 		t.Errorf("unhandled event: stdout %q, stderr %q", out.String(), errw.String())
 	}

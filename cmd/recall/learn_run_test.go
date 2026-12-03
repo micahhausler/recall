@@ -79,7 +79,7 @@ func TestSecondSameDayRunAppliesFreshDir(t *testing.T) {
 	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
 		t.Fatalf("learn map = %d", code)
 	}
-	code, done := learnRun(ctx, f.env, runner, "", reduceWindow{}, false)
+	code, done := learnRun(ctx, f.env, runner, "", Window{}, false)
 	if code != 0 || !done {
 		t.Fatalf("learn run = %d, done %v", code, done)
 	}
@@ -140,7 +140,7 @@ func TestLatestRunPrefersNewestUnapplied(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(day, "apply.json"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := latestRun(root)
+	got, err := LatestRun(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestLatestRunPrefersNewestUnapplied(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rerun, "apply.json"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = latestRun(root); err != nil || got != rerun {
+	if got, err = LatestRun(root); err != nil || got != rerun {
 		t.Errorf("latestRun with every run applied = %s, %v; want %s", got, err, rerun)
 	}
 }
@@ -177,7 +177,7 @@ func TestBareApplySkipsStaleOlderUnappliedRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(newest, "apply.json"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := latestRun(root)
+	got, err := LatestRun(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestSecondSameDayReduceNeverOverwritesAnUnappliedRun(t *testing.T) {
 	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
 		t.Fatalf("learn map = %d", code)
 	}
-	if code := learnReduce(ctx, f.env, runner, "", false, reduceWindow{}, false); code != 0 {
+	if code := learnReduce(ctx, f.env, runner, "", false, Window{}, false); code != 0 {
 		t.Fatalf("learn reduce = %d", code)
 	}
 	day := filepath.Join(learnStateRoot(f.env), f.clk.T.Format("2006-01-02"))
@@ -217,7 +217,7 @@ func TestSecondSameDayReduceNeverOverwritesAnUnappliedRun(t *testing.T) {
 	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
 		t.Fatalf("second learn map = %d", code)
 	}
-	if code := learnReduce(ctx, f.env, runner, "", false, reduceWindow{}, false); code != 0 {
+	if code := learnReduce(ctx, f.env, runner, "", false, Window{}, false); code != 0 {
 		t.Fatalf("second learn reduce = %d", code)
 	}
 
@@ -236,7 +236,7 @@ func TestSecondSameDayReduceNeverOverwritesAnUnappliedRun(t *testing.T) {
 	if !strings.Contains(string(first), "go vet") || strings.Contains(string(first), "force push") {
 		t.Errorf("the unapplied morning run was overwritten:\n%s", first)
 	}
-	got, err := latestRun(learnStateRoot(f.env))
+	got, err := LatestRun(learnStateRoot(f.env))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestLearnRunWithoutAnEditorAppliesInTextMode(t *testing.T) {
 	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
 		t.Fatalf("learn map = %d", code)
 	}
-	code, done := learnRun(ctx, f.env, runner, "", reduceWindow{}, false)
+	code, done := learnRun(ctx, f.env, runner, "", Window{}, false)
 	if code != 0 || !done {
 		t.Fatalf("learn run = %d, done %v; want 0, done", code, done)
 	}
@@ -360,10 +360,15 @@ func TestProposeStartsOnlyRunnerCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	taken, err := takenList(ctx, f.env)
+	evs, err := ReadEvents(f.env.loop(), time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	names, err := TakenNames(ctx, f.env.loop(), nil, evs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := names.Taken()
 	if !slices.Contains(taken, "kiro-only") {
 		t.Errorf("taken = %v, want kiro's skill on disk", taken)
 	}
@@ -373,7 +378,7 @@ func TestProposeStartsOnlyRunnerCLI(t *testing.T) {
 	if code := learnMap(ctx, f.env, runner, "30d", 0, false, false, 0); code != 0 {
 		t.Fatalf("learn map = %d", code)
 	}
-	if code, done := learnRun(ctx, f.env, runner, "", reduceWindow{}, false); code != 0 || !done {
+	if code, done := learnRun(ctx, f.env, runner, "", Window{}, false); code != 0 || !done {
 		t.Fatalf("learn run = %d, done %v", code, done)
 	}
 	if got := f.pending(t); got != 1 {
@@ -418,7 +423,12 @@ func TestTakenNamesCodexRunnerOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		taken, err := takenList(context.Background(), f.env)
+		evs, err := ReadEvents(f.env.loop(), time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names, err := TakenNames(context.Background(), f.env.loop(), nil, evs)
+		taken := names.Taken()
 		if got := slices.Contains(calls, "codex"); got != tc.wantCodex {
 			t.Errorf("%q: inventories = %v, codex started %v, want %v", tc.toml, calls, got, tc.wantCodex)
 		}

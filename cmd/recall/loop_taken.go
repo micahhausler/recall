@@ -8,26 +8,28 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/events"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/skills"
 )
 
-// names is what's taken on this machine: the skills the runner's harness
+// Names is what's taken on this machine: the skills the runner's harness
 // reports for a session started in home, the skill directories of each
 // other enabled harness, any extra skill directories, and every slash
 // command the runner's harness accepts. Commands are its startup list plus
 // the built-ins sessions actually ran, since a headless session doesn't
 // list interactive-only commands like /resume.
-type names struct {
-	skills   []skills.Skill
-	commands map[string]bool
+type Names struct {
+	Skills   []skills.Skill
+	Commands map[string]bool
 }
 
-func (n names) taken() []string {
+// Taken is every skill and command name, sorted.
+func (n Names) Taken() []string {
 	set := map[string]bool{}
-	for _, s := range n.skills {
+	for _, s := range n.Skills {
 		set[s.Name] = true
 	}
-	for c := range n.commands {
+	for c := range n.Commands {
 		set[c] = true
 	}
 	out := make([]string, 0, len(set))
@@ -38,53 +40,55 @@ func (n names) taken() []string {
 	return out
 }
 
-func takenNames(ctx context.Context, env *archiveEnv, extra []string, evs []events.Event) (names, error) {
-	n := names{commands: map[string]bool{}}
+// TakenNames reads the names taken on this machine; extra are more skill
+// directories.
+func TakenNames(ctx context.Context, env *loop.Env, extra []string, evs []events.Event) (Names, error) {
+	n := Names{Commands: map[string]bool{}}
 	found, err := skills.Discover(extra)
 	if err != nil {
 		return n, err
 	}
-	n.skills = found
-	for _, h := range env.harnesses {
-		if h.Name() != env.settings.Learn.Runner {
+	n.Skills = found
+	for _, h := range env.Harnesses {
+		if h.Name() != env.Settings.Learn.Runner {
 			// Only the runner's CLI runs; another agent's skills come from disk.
-			if dirs := config.SkillDirs(h.Name(), env.home); len(dirs) > 0 {
+			if dirs := config.SkillDirs(h.Name(), env.Home); len(dirs) > 0 {
 				if found, err := skills.Discover(dirs); err == nil {
-					n.skills = append(n.skills, found...)
+					n.Skills = append(n.Skills, found...)
 				}
 			}
 			continue
 		}
-		inv, err := h.Inventory(ctx, env.home)
+		inv, err := h.Inventory(ctx, env.Home)
 		if err != nil {
 			return n, fmt.Errorf("%s inventory: %w", h.Name(), err)
 		}
 		for _, name := range inv.Skills {
-			n.skills = append(n.skills, skills.Skill{Name: name})
+			n.Skills = append(n.Skills, skills.Skill{Name: name})
 		}
 		for _, c := range inv.Commands {
-			n.commands[c] = true
+			n.Commands[c] = true
 		}
 	}
 	for _, e := range evs {
 		if e.Kind == events.BuiltinCommand && e.Skill != "" {
-			n.commands[e.Skill] = true
+			n.Commands[e.Skill] = true
 		}
 	}
 	return n, nil
 }
 
-// readEvents reads every enabled harness's sessions on this machine, keeping
+// ReadEvents reads every enabled harness's sessions on this machine, keeping
 // events at or after cutoff (all of them for a zero cutoff).
-func readEvents(env *archiveEnv, cutoff time.Time) ([]events.Event, error) {
+func ReadEvents(env *loop.Env, cutoff time.Time) ([]events.Event, error) {
 	var evs []events.Event
-	for _, h := range env.harnesses {
+	for _, h := range env.Harnesses {
 		sessions, err := h.Sessions()
 		if err != nil {
 			return nil, err
 		}
 		for _, s := range sessions {
-			se, err := h.ReadSessionFile(s.Path, env.settings.Host)
+			se, err := h.ReadSessionFile(s.Path, env.Settings.Host)
 			if err != nil {
 				return nil, err
 			}
@@ -101,14 +105,14 @@ func readEvents(env *archiveEnv, cutoff time.Time) ([]events.Event, error) {
 }
 
 // takenList is every skill and command name that already exists.
-func takenList(ctx context.Context, env *archiveEnv) ([]string, error) {
-	evs, err := readEvents(env, time.Time{})
+func takenList(ctx context.Context, env *loop.Env) ([]string, error) {
+	evs, err := ReadEvents(env, time.Time{})
 	if err != nil {
 		return nil, err
 	}
-	n, err := takenNames(ctx, env, nil, evs)
+	n, err := TakenNames(ctx, env, nil, evs)
 	if err != nil {
 		return nil, err
 	}
-	return n.taken(), nil
+	return n.Taken(), nil
 }

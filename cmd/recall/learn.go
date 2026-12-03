@@ -213,23 +213,23 @@ const maxWindowDays = 36500
 
 var windowDaysRE = regexp.MustCompile(`^([0-9]+)d$`)
 
-func parseWindow(s string) (reduceWindow, error) {
+func parseWindow(s string) (Window, error) {
 	if s == "" {
-		return reduceWindow{}, nil
+		return Window{}, nil
 	}
 	if s == "all" {
-		return reduceWindow{all: true}, nil
+		return Window{All: true}, nil
 	}
 	if m := windowDaysRE.FindStringSubmatch(s); m != nil {
 		n, err := strconv.Atoi(m[1])
 		if err != nil || n > maxWindowDays {
-			return reduceWindow{}, fmt.Errorf("--window %q: at most %dd; --window all reads every observation", s, maxWindowDays)
+			return Window{}, fmt.Errorf("--window %q: at most %dd; --window all reads every observation", s, maxWindowDays)
 		}
 		if n > 0 {
-			return reduceWindow{days: n}, nil
+			return Window{Days: n}, nil
 		}
 	}
-	return reduceWindow{}, fmt.Errorf("--window %q: want a day count like 365d, or all", s)
+	return Window{}, fmt.Errorf("--window %q: want a day count like 365d, or all", s)
 }
 
 func noProposeDryRun() int {
@@ -467,13 +467,20 @@ func learnObservations(ctx context.Context, env *archiveEnv, harnessName string)
 	return 0
 }
 
+func learnRulesSync(ctx context.Context, env *archiveEnv) int {
+	if err := RulesSync(ctx, env.loop()); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
 func learnAge(env *archiveEnv) int {
 	ctx := context.Background()
 	st, _, err := openStore(ctx, env)
 	if err != nil {
 		return fail(err)
 	}
-	ledger, window, err := loadLedgerAndHits(ctx, env, st, false)
+	ledger, window, err := LedgerAndHits(ctx, env.loop(), st, false)
 	if err != nil {
 		return fail(err)
 	}
@@ -498,6 +505,22 @@ func learnAge(env *archiveEnv) int {
 	return 0
 }
 
+// learnStateRoot is where reduce runs land, one dated directory each.
+func learnStateRoot(env *archiveEnv) string {
+	return RunRoot(env.home)
+}
+
+// learnCandidates prints the candidates as the reduce would read them. It
+// saves nothing, so new candidates get their ids when a reduce runs.
+func learnCandidates(ctx context.Context, env *archiveEnv) int {
+	text, err := Candidates(ctx, env.loop())
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Print(text)
+	return 0
+}
+
 // learnReport prints what recall noticed over since and the rule report
 // card, from the observations, rule hits, and ledgers it already stores; limit caps the findings shown (0 for all).
 func learnReport(ctx context.Context, env *archiveEnv, since string, limit int) int {
@@ -507,6 +530,15 @@ func learnReport(ctx context.Context, env *archiveEnv, since string, limit int) 
 	}
 	_ = wrapped(os.Stdout, func(w io.Writer) { r.Write(w, limit) })
 	return 0
+}
+
+// buildReport reads what a report over since needs.
+func buildReport(ctx context.Context, env *archiveEnv, since string) (learn.Report, error) {
+	cutoff, err := parseSince(since, env.clk.Now())
+	if err != nil {
+		return learn.Report{}, err
+	}
+	return BuildReport(ctx, env.loop(), cutoff)
 }
 
 // learnReducer prints or moves the store's reduce claim. Without --take it
@@ -550,16 +582,30 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 	return 0
 }
 
-func learnReduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w reduceWindow, force bool) int {
+func learnReduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w Window, force bool) int {
 	if _, _, err := reduce(ctx, env, runner, outDir, dryRun, w, force); err != nil {
 		return fail(err)
 	}
 	return 0
 }
 
+// reduce runs the reduce into outDir and returns that directory; a dry run
+// prints the input and returns "". read reports whether the reduce had any
+// candidates to read.
+func reduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w Window, force bool) (dir string, read bool, err error) {
+	res, err := Reduce(ctx, env.loop(), ReduceOptions{Runner: runner, OutDir: outDir, Window: w, DryRun: dryRun, Force: force})
+	if err != nil {
+		return "", false, err
+	}
+	if dryRun {
+		fmt.Print(res.Input)
+	}
+	return res.Dir, res.Read, nil
+}
+
 func learnApply(ctx context.Context, env *archiveEnv, dir string, dryRun bool) int {
 	if dir == "" {
-		latest, err := latestRun(learnStateRoot(env))
+		latest, err := LatestRun(learnStateRoot(env))
 		if err != nil {
 			return fail(err)
 		}
@@ -569,35 +615,28 @@ func learnApply(ctx context.Context, env *archiveEnv, dir string, dryRun bool) i
 	return code
 }
 
-// printRoutes prints what the plan applies and what it skips, and why.
-func printRoutes(plan *learn.Plan) {
-	for _, r := range plan.Routes {
-		if r.Skip != "" {
-			fmt.Printf("skip %s: %s: %s\n", r.Kind, r.Title, r.Skip)
-		} else {
-			fmt.Printf("apply %s: %s\n", r.Kind, r.Title)
-		}
+// applyRun applies one reduce run; done is ApplyResult.Done.
+func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (code int, done bool) {
+	res, err := Apply(ctx, env.loop(), dir, dryRun)
+	if err != nil {
+		return fail(err), false
 	}
+	if dryRun && !res.Already {
+		fmt.Printf("\n%s", res.Input)
+	}
+	return 0, res.Done
 }
 
 func learnReviews(ctx context.Context, env *archiveEnv) int {
-	st, _, err := openStore(ctx, env)
+	reviews, err := Reviews(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
-	ledger, err := loop.SyncedLedger(ctx, env.loop(), st, false)
-	if err != nil {
-		return fail(err)
-	}
-	refreshReviews(ctx, env, ledger)
-	if err := ledger.Save(config.LedgerPath(env.home)); err != nil {
-		return fail(err)
-	}
-	if len(ledger.Reviews) == 0 {
+	if len(reviews) == 0 {
 		fmt.Println("proposals: none yet; recall propose records what it sends for review")
 		return 0
 	}
-	for _, rv := range ledger.Reviews {
+	for _, rv := range reviews {
 		when := "since " + rv.Proposed
 		if rv.Verdict != review.Pending {
 			when = rv.Decided
@@ -606,6 +645,15 @@ func learnReviews(ctx context.Context, env *archiveEnv) int {
 		fmt.Printf("%-7s %s  %s: %s  (%s)\n", rv.Verdict, when, rv.Kind, rv.Title, rv.Place())
 	}
 	return 0
+}
+
+// learnRun is Run; done reports a settled period.
+func learnRun(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, w Window, force bool) (code int, done bool) {
+	done, err := Run(ctx, env.loop(), ReduceOptions{Runner: runner, OutDir: outDir, Window: w, Force: force})
+	if err != nil {
+		return fail(err), false
+	}
+	return 0, done
 }
 
 func printJSON(v any) error {

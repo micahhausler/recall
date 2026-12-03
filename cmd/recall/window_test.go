@@ -7,12 +7,12 @@ import (
 )
 
 func TestParseWindow(t *testing.T) {
-	for in, want := range map[string]reduceWindow{
+	for in, want := range map[string]Window{
 		"":       {},
-		"all":    {all: true},
-		"365d":   {days: 365},
-		"1d":     {days: 1},
-		"36500d": {days: 36500},
+		"all":    {All: true},
+		"365d":   {Days: 365},
+		"1d":     {Days: 1},
+		"36500d": {Days: 36500},
 	} {
 		got, err := parseWindow(in)
 		if err != nil || got != want {
@@ -65,7 +65,7 @@ func TestReducerTakesTheWindow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, _, err := newReducer(ctx, f.env, st, nil, w)
+		r, _, err := newReducer(ctx, f.env.loop(), st, nil, w)
 		if err != nil {
 			t.Fatal(err)
 		}
