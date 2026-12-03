@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/micahhausler/recall/internal/loop"
 )
 
 // `recall learn reducer --take` moves the store's claim to this host, so a
@@ -16,26 +18,26 @@ func TestLearnReducerTakeMovesClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := claimReducer(ctx, st, "old-laptop"); err != nil {
+	if err := loop.TakeClaim(ctx, st, "old-laptop"); err != nil {
 		t.Fatal(err)
 	}
 	if code := learnReducer(ctx, f.env, false); code != 0 {
 		t.Fatalf("learn reducer = %d", code)
 	}
-	if host, err := storeReducer(ctx, st); err != nil || host != "old-laptop" {
+	if host, err := loop.ReadClaim(ctx, st); err != nil || host != "old-laptop" {
 		t.Fatalf("a status check moved the claim: %q, %v", host, err)
 	}
 	if code := learnReducer(ctx, f.env, true); code != 0 {
 		t.Fatalf("learn reducer --take = %d", code)
 	}
-	if host, err := storeReducer(ctx, st); err != nil || host != "laptop-a" {
+	if host, err := loop.ReadClaim(ctx, st); err != nil || host != "laptop-a" {
 		t.Fatalf("claim after --take = %q, %v; want laptop-a", host, err)
 	}
 	// Taking what this host already holds changes nothing and succeeds.
 	if code := learnReducer(ctx, f.env, true); code != 0 {
 		t.Fatalf("learn reducer --take again = %d", code)
 	}
-	if host, err := storeReducer(ctx, st); err != nil || host != "laptop-a" {
+	if host, err := loop.ReadClaim(ctx, st); err != nil || host != "laptop-a" {
 		t.Fatalf("claim after a second --take = %q, %v; want laptop-a", host, err)
 	}
 }
@@ -50,7 +52,7 @@ func TestReduceRefusesOffTheReducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := claimReducer(ctx, st, "old-laptop"); err != nil {
+	if err := loop.TakeClaim(ctx, st, "old-laptop"); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err = reduce(ctx, f.env, f.runner, "", false, reduceWindow{}, false)

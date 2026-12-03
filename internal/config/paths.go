@@ -25,6 +25,18 @@ func ExpandHome(p, home string) string {
 	})
 }
 
+// Tilde writes a path under home with a leading ~.
+func Tilde(path, home string) string {
+	home = filepath.Clean(home)
+	if path == home {
+		return "~"
+	}
+	if strings.HasPrefix(path, home+"/") {
+		return "~" + path[len(home):]
+	}
+	return path
+}
+
 // checkRepoNotes refuses a repo notes directory under a keep.public path,
 // since repo notes describe other people's repos.
 func (c *Config) checkRepoNotes(s *Settings) error {

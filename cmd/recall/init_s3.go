@@ -18,6 +18,7 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness/adapters"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/prompt"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -143,7 +144,7 @@ func (p *s3Setup) reads() string {
 }
 
 // claimObjects names the claim's objects in the calls init lists.
-const claimObjects = reducerKey + " and " + proposerKey
+const claimObjects = store.ReducerKey + " and " + store.ProposerKey
 
 func profileName(p string) string {
 	if p == "" {
@@ -450,7 +451,7 @@ func (p *s3Setup) readStore(ctx context.Context) error {
 		p.hosts = append(p.hosts, h)
 	}
 	sort.Strings(p.hosts)
-	if p.claim, err = storeReducer(ctx, st); store.CredsFailure(err) {
+	if p.claim, err = loop.ReadClaim(ctx, st); store.CredsFailure(err) {
 		return err
 	} else if err != nil {
 		return fmt.Errorf("the bucket %s didn't read with the profile %s: %s", p.bucket, profileName(p.run), sdkErr(err, p.home))
@@ -564,7 +565,7 @@ func (p *s3Setup) setUp(ctx context.Context, host string) error {
 		return err
 	}
 	say("bucket: the run profile %s wrote and deleted %s\n", profileName(p.run), archive.WriteCheckKey(host))
-	if p.claim, err = storeReducer(ctx, st); store.CredsFailure(err) {
+	if p.claim, err = loop.ReadClaim(ctx, st); store.CredsFailure(err) {
 		return err
 	} else if err != nil {
 		return fmt.Errorf("reading %s with the profile %s: %s", claimObjects, profileName(p.run), sdkErr(err, p.home))

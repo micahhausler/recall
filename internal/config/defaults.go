@@ -210,7 +210,7 @@ func formatDefault(v reflect.Value, home string) string {
 		if v.String() == "" {
 			return Unset
 		}
-		return fmt.Sprintf("%q", tildeHome(v.String(), home))
+		return fmt.Sprintf("%q", Tilde(v.String(), home))
 	case reflect.Bool, reflect.Int, reflect.Int64, reflect.Float64:
 		return fmt.Sprintf("%v", v.Interface())
 	case reflect.Slice:
@@ -236,15 +236,4 @@ func shortDuration(d time.Duration) string {
 		s = strings.TrimSuffix(s, "0m")
 	}
 	return s
-}
-
-func tildeHome(path, home string) string {
-	home = filepath.Clean(home)
-	if path == home {
-		return "~"
-	}
-	if strings.HasPrefix(path, home+"/") {
-		return "~" + path[len(home):]
-	}
-	return path
 }

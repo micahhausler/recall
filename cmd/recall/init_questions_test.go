@@ -245,7 +245,7 @@ var sharedStore = store.NewMem()
 type racingStore struct{ *store.Mem }
 
 func (r racingStore) PutIfAbsent(ctx context.Context, key string, rd io.Reader) error {
-	if key == reducerKey {
+	if key == store.ReducerKey {
 		_ = r.Mem.PutIfAbsent(ctx, key, strings.NewReader("laptop-b\n"))
 	}
 	return r.Mem.PutIfAbsent(ctx, key, rd)
@@ -553,7 +553,7 @@ func init() {
 // claim and the cached observations are read then.
 func TestInitReadsSharedStoreOnlyAfterConfirm(t *testing.T) {
 	recordMem, recordCalls = store.NewMem(), nil
-	if err := recordMem.Put(context.Background(), reducerKey, strings.NewReader("laptop-b\n")); err != nil {
+	if err := recordMem.Put(context.Background(), store.ReducerKey, strings.NewReader("laptop-b\n")); err != nil {
 		t.Fatal(err)
 	}
 	h := newInitHome(t, vetSessions)

@@ -380,7 +380,7 @@ func newSummaryView(w io.Writer, sum *initSummary) *summaryView {
 		cli = s.Learn.Runner
 	}
 	storeName := storeLabel(s, home)
-	claimKey := storeName + reducerKey + " and " + storeName + proposerKey
+	claimKey := storeName + store.ReducerKey + " and " + storeName + store.ProposerKey
 	state := t(hookStateDir(&archiveEnv{home: home})) + "/"
 	est := sum.sessions
 	calls := est.observe + est.judge

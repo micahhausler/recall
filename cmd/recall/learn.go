@@ -24,6 +24,7 @@ import (
 	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/lint"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
@@ -473,7 +474,7 @@ func learnTargets(ctx context.Context, env *archiveEnv) int {
 // age, and reviews only read rules or refresh verdicts, so there a
 // transient store error is a warning and the sync keeps what it read.
 func syncedLedger(ctx context.Context, env *archiveEnv, st store.Store, strict bool) (*learn.Ledger, error) {
-	reducer, err := storeReducer(ctx, st)
+	reducer, err := loop.ReadClaim(ctx, st)
 	if err != nil {
 		return nil, err
 	}
@@ -505,15 +506,15 @@ func publishStoreLedger(ctx context.Context, env *archiveEnv, st store.Store, le
 		return fmt.Errorf("publishing the rule ledger to the store: %w%s", err, grantHint(err))
 	}
 	host := env.settings.Host
-	claim, err := storeReducer(ctx, st)
+	claim, err := loop.ReadClaim(ctx, st)
 	if err != nil {
 		return fail(err)
 	}
 	if claim == "" {
-		if err := claimReducer(ctx, st, host); err != nil {
+		if err := loop.TakeClaim(ctx, st, host); err != nil {
 			return fail(err)
 		}
-		if claim, err = storeReducer(ctx, st); err != nil {
+		if claim, err = loop.ReadClaim(ctx, st); err != nil {
 			return fail(err)
 		}
 	}
@@ -542,12 +543,12 @@ func checkReducerWrites(ctx context.Context, env *archiveEnv, st store.Store) er
 	fail := func(err error) error {
 		return fmt.Errorf("this host reduces for the store but can't write to it: %w%s", err, grantHint(err))
 	}
-	claim, err := storeReducer(ctx, st)
+	claim, err := loop.ReadClaim(ctx, st)
 	if err != nil {
 		return nil // reducerGate already warned; the publish reports it
 	}
 	if claim == "" {
-		if err := claimReducer(ctx, st, env.settings.Host); err != nil {
+		if err := loop.TakeClaim(ctx, st, env.settings.Host); err != nil {
 			return fail(err)
 		}
 		claim = env.settings.Host
@@ -1367,7 +1368,7 @@ func learnAge(env *archiveEnv) int {
 
 // learnStateRoot is where reduce runs land, one dated directory each.
 func learnStateRoot(env *archiveEnv) string {
-	return filepath.Join(env.home, ".local", "state", "recall", "learn")
+	return filepath.Join(config.StateDir(env.home), "learn")
 }
 
 // runDirRE is a reduce run directory's name: the date, with a suffix for a
@@ -1611,7 +1612,7 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 	if err != nil {
 		return fail(err)
 	}
-	claim, err := storeReducer(ctx, st)
+	claim, err := loop.ReadClaim(ctx, st)
 	if err != nil {
 		return fail(err)
 	}
@@ -1632,7 +1633,7 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 		fmt.Printf("reducer: already %s (this machine)\n", host)
 		return 0
 	}
-	if err := moveClaim(ctx, st, host); err != nil {
+	if err := loop.MoveClaim(ctx, st, host); err != nil {
 		return fail(err)
 	}
 	if claim == "" {
@@ -1648,7 +1649,7 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 // learns. An unclaimed store passes, and the reduce claims it; a store that
 // can't be read warns and passes, so an offline sync never wedges.
 func reducerGate(ctx context.Context, env *archiveEnv, st store.Store, force bool) error {
-	claim, err := storeReducer(ctx, st)
+	claim, err := loop.ReadClaim(ctx, st)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "recall: warning: couldn't read which machine proposes for this store (%v); proposing anyway\n", err)
 		return nil

@@ -18,6 +18,15 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 )
 
+// ReducerKey is the store object that records the one host that runs the
+// reduce on that store, so two machines sharing it don't both propose.
+// Every release so far writes it, so it holds the claim while
+// ProposerKey, its new name, is written beside it.
+const ReducerKey = "learn/reducer"
+
+// ProposerKey is ReducerKey's new name; read when ReducerKey is absent.
+const ProposerKey = "learn/proposer"
+
 // ErrExists is returned by PutIfAbsent when the key already holds an object.
 var ErrExists = errors.New("object already exists")
 

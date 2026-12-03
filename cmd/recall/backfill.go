@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/micahhausler/recall/internal/hook"
+	"github.com/micahhausler/recall/internal/loop"
 )
 
 // initBackfill observes window's sessions, prints the report, and with
@@ -85,5 +86,5 @@ func storeClaim(ctx context.Context, env *archiveEnv) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return storeReducer(ctx, st)
+	return loop.ReadClaim(ctx, st)
 }

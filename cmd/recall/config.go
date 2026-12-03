@@ -292,13 +292,4 @@ func plainValue(v any) string {
 	return fmt.Sprintf("%v", v)
 }
 
-func tilde(path, home string) string {
-	home = filepath.Clean(home)
-	if path == home {
-		return "~"
-	}
-	if strings.HasPrefix(path, home+"/") {
-		return "~" + path[len(home):]
-	}
-	return path
-}
+func tilde(path, home string) string { return config.Tilde(path, home) }

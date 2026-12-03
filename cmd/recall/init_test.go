@@ -13,6 +13,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/store"
 )
 
@@ -75,28 +76,28 @@ func TestOneReducerPerStore(t *testing.T) {
 
 	// Machine a: nothing has claimed the store, so init turns the reduce on
 	// and claims it.
-	host, err := storeReducer(ctx, st)
+	host, err := loop.ReadClaim(ctx, st)
 	if err != nil || host != "" {
 		t.Fatalf("fresh store reducer = %q, %v", host, err)
 	}
-	if err := claimReducer(ctx, st, "laptop-a"); err != nil {
+	if err := loop.TakeClaim(ctx, st, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
 
 	// Machine b: the claim holds, and a race for it changes nothing.
-	host, err = storeReducer(ctx, st)
+	host, err = loop.ReadClaim(ctx, st)
 	if err != nil || host != "laptop-a" {
 		t.Fatalf("claimed store reducer = %q, %v", host, err)
 	}
-	if err := claimReducer(ctx, st, "laptop-b"); err != nil {
+	if err := loop.TakeClaim(ctx, st, "laptop-b"); err != nil {
 		t.Fatalf("a second claim should be a no-op: %v", err)
 	}
-	if host, _ = storeReducer(ctx, st); host != "laptop-a" {
+	if host, _ = loop.ReadClaim(ctx, st); host != "laptop-a" {
 		t.Errorf("reducer = %q, want the first claim kept", host)
 	}
 
 	// Re-running init on the reducer is also a no-op.
-	if err := claimReducer(ctx, st, "laptop-a"); err != nil {
+	if err := loop.TakeClaim(ctx, st, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
 }

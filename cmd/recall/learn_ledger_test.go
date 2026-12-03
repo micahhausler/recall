@@ -9,6 +9,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/loop"
 )
 
 // A reduce claims the store and publishes the rule ledger as its newest
@@ -46,7 +47,7 @@ func TestReducePublishesLedgerAndARunRestoresIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if host, err := storeReducer(ctx, st); err != nil || host != "laptop-a" {
+	if host, err := loop.ReadClaim(ctx, st); err != nil || host != "laptop-a" {
 		t.Fatalf("reducer claim = %q, %v; the reduce should claim an unclaimed store", host, err)
 	}
 	keys, err := st.List(ctx, "ledger/")
@@ -82,7 +83,7 @@ func TestReducerRestoredFromBackupAdoptsStoreLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := claimReducer(ctx, st, "laptop-a"); err != nil {
+	if err := loop.TakeClaim(ctx, st, "laptop-a"); err != nil {
 		t.Fatal(err)
 	}
 	target := filepath.Join(f.home, ".claude", "CLAUDE.md")
