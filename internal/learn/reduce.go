@@ -299,7 +299,7 @@ func (r *Reducer) Run(ctx context.Context, window []SessionObservations, outDir 
 	r.Candidates.Cite(props, date)
 	// A proposal may start a repo's notes the input didn't list; the
 	// checks below judge it as the apply will.
-	r.addProposedRepoNotes(props, func(p string) string { return review.Resolve(normTarget(p, r.Home)) })
+	r.addProposedRepoNotes(props, r.norm)
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return "", usage, err
 	}
@@ -310,25 +310,25 @@ func (r *Reducer) Run(ctx context.Context, window []SessionObservations, outDir 
 	if err := evidence.save(outDir); err != nil {
 		return "", usage, err
 	}
-	out, flagged := r.annotate(out, props, evidence)
+	out, held := r.annotate(out, props, evidence)
 	if r.Replay != nil {
 		// Replay each add that is still going ahead: the moment that earned
 		// it, with and without the rule. Then the ablation: each rule earned
 		// only on models no recent session ran is replayed without it, and
 		// one the current model follows unprompted gets a retire proposal.
-		recs := r.Replay.AddReplays(ctx, props, open, flagged, r.Home)
+		recs := r.Replay.AddReplays(ctx, props, open, held, r.norm)
 		blocks, abl := r.Replay.Ablation(ctx, r.Ledger.Outgrown(WindowModels(window, r.Clock.Now())), window)
 		recs = append(recs, abl...)
-		var held []string
+		var lines []string
 		for _, rec := range recs {
 			if rec.Held != "" {
-				held = append(held, fmt.Sprintf("- %q: %s; the apply holds it back.", rec.Title, rec.Held))
+				lines = append(lines, fmt.Sprintf("- %q: %s; the apply holds it back.", rec.Title, rec.Held))
 			}
 		}
-		if len(held) > 0 {
-			out += "\n## Replay\n\n" + strings.Join(held, "\n") + "\n"
+		if len(lines) > 0 {
+			out += "\n## Replay\n\n" + strings.Join(lines, "\n") + "\n"
 			if r.Out != nil {
-				fmt.Fprintf(r.Out, "warning: %d proposal(s) held back by replay\n", len(held))
+				fmt.Fprintf(r.Out, "warning: %d proposal(s) held back by replay\n", len(lines))
 			}
 		}
 		if len(blocks) > 0 {
@@ -378,229 +378,76 @@ func (rr ReduceRecord) save(dir string) error {
 	return os.WriteFile(filepath.Join(dir, reduceFile), append(data, '\n'), 0o644)
 }
 
-// A reduceFinding is one proposal a post-model check holds back: the title
-// the replay and later checks skip, and the line its section shows. An
-// empty title renders a line without holding anything back.
-type reduceFinding struct {
-	title string
-	line  string
+// reduceSection is one heading in proposals.md, its stderr warning, and an
+// optional line under the heading.
+type reduceSection struct{ name, warn, intro string }
+
+// reduceSections are the headings annotate lists held proposals under, in
+// the order they print, with the stderr warning for each.
+var reduceSections = []reduceSection{
+	{name: "Already in review", warn: "%d proposal(s) are already reviewed"},
+	{name: "Unsupported proposals", warn: "%d proposal(s) cite no owner-typed evidence"},
+	{name: "Name collisions", warn: "proposed skill name(s) already taken: %s"},
+	{name: "Scope problems", warn: "%d proposal(s) sit where their evidence says they don't belong"},
+	{name: "Off-target proposals", warn: "%d proposal(s) target files outside learn.targets and learn.repos"},
+	{name: "Malformed proposals", warn: "%d proposal(s) can't be applied as written",
+		intro: "The model wrote these in a form recall can't apply, so they're held back; each line says what's wrong."},
+	{name: "Over budget", warn: "%d proposal(s) would put a target over its budget"},
 }
 
-// A reduceCheck is one post-model check: the "## " heading its findings
-// render under, the findings themselves, and the stderr warning when it
-// fires.
-type reduceCheck struct {
-	section string
-	run     func(flagged map[string]bool) []reduceFinding
-	warn    func(fs []reduceFinding) string
-}
-
-// annotate runs the post-model checks over the parsed proposals, appends
-// one section per check that found something, and returns the output with
-// the titles held back. The checks run in apply.Plan's order — the budget
-// last, over only the proposals no earlier check flagged — so a proposal
-// flagged here is one the apply would also hold back, and a replay is
-// never spent on a proposal that can't go ahead anyway.
-func (r *Reducer) annotate(out string, props []Proposal, evidence RunEvidence) (string, map[string]bool) {
-	flagged := map[string]bool{}
-	for _, c := range r.checks(out, props, evidence) {
-		fs := c.run(flagged)
-		if len(fs) == 0 {
+// annotate runs the shared gates over the parsed proposals, as the apply
+// runs them, and appends one section per heading that holds something. It
+// returns, by proposal index, which proposals are held back, so a replay is
+// never spent on one that can't go ahead anyway.
+func (r *Reducer) annotate(out string, props []Proposal, evidence RunEvidence) (string, []bool) {
+	holds, held := r.holdAll(props, evidence)
+	for _, sec := range reduceSections {
+		var lines, names []string
+		for i, h := range holds {
+			if held[i] && h.Section == sec.name {
+				lines = append(lines, holdLine(props[i], h))
+				names = append(names, props[i].Name)
+			}
+		}
+		if len(lines) == 0 {
 			continue
 		}
-		var lines []string
-		for _, f := range fs {
-			if f.title != "" {
-				flagged[f.title] = true
-			}
-			lines = append(lines, f.line)
+		out += "\n## " + sec.name + "\n\n"
+		if sec.intro != "" {
+			out += sec.intro + "\n\n"
 		}
-		out += "\n## " + c.section + "\n\n" + strings.Join(lines, "\n") + "\n"
-		if r.Out != nil {
-			fmt.Fprintf(r.Out, "warning: %s\n", c.warn(fs))
-		}
-	}
-	return out, flagged
-}
-
-// checks is the post-model check table; a new check is one more row.
-func (r *Reducer) checks(out string, props []Proposal, evidence RunEvidence) []reduceCheck {
-	count := func(format string) func([]reduceFinding) string {
-		return func(fs []reduceFinding) string { return fmt.Sprintf(format, len(fs)) }
-	}
-	targets := append([]string{}, r.Targets...)
-	for _, repo := range r.Repos {
-		for _, f := range repo.Files {
-			targets = append(targets, f.Path)
-		}
-	}
-	clashes := NameCollisions(out, r.Taken)
-	return []reduceCheck{{
-		section: "Already in review",
-		warn:    count("%d proposal(s) are already reviewed"),
-		run: func(map[string]bool) []reduceFinding {
-			var fs []reduceFinding
-			for _, p := range props {
-				if why := r.reviewed(p); why != "" {
-					fs = append(fs, reduceFinding{title: p.Title,
-						line: fmt.Sprintf("- %q: %s; the apply skips it.", p.Title, why)})
-				}
-			}
-			return fs
-		},
-	}, {
-		section: "Unsupported proposals",
-		warn:    count("%d proposal(s) cite no owner-typed evidence"),
-		run: func(map[string]bool) []reduceFinding {
-			var fs []reduceFinding
-			for _, p := range props {
-				if r.unsupported(p, evidence) {
-					fs = append(fs, reduceFinding{title: p.Title,
-						line: fmt.Sprintf("- %q cites no observation the owner typed, only what a tool or model reported; "+
-							"the apply holds it back.", p.Title)})
-				}
-			}
-			return fs
-		},
-	}, {
-		section: "Name collisions",
-		warn: func([]reduceFinding) string {
-			return "proposed skill name(s) already taken: " + strings.Join(clashes, ", ")
-		},
-		run: func(map[string]bool) []reduceFinding {
-			// A clash names a skill, not a title, so it flags nothing: the
-			// budget and the replay never touch a skill anyway.
-			var fs []reduceFinding
-			for _, name := range clashes {
-				fs = append(fs, reduceFinding{
-					line: fmt.Sprintf("- `/%s` is already a skill or command; rename this proposal before applying it.", name)})
-			}
-			return fs
-		},
-	}, {
-		section: "Scope problems",
-		warn:    count("%d proposal(s) sit where their evidence says they don't belong"),
-		run: func(map[string]bool) []reduceFinding {
-			var fs []reduceFinding
-			for _, p := range props {
-				target := normTarget(p.Target, r.Home)
-				if why := r.scopeProblem(p, target, evidence); why != "" {
-					fs = append(fs, reduceFinding{title: p.Title,
-						line: fmt.Sprintf("- %q: %s; the apply holds it back.", p.Title, why)})
-				} else if repo := r.narrowScope(p, target, evidence); repo != nil {
-					fs = append(fs, reduceFinding{title: p.Title,
-						line: fmt.Sprintf("- %q targets a global file, and every session behind it ran in %s; "+
-							"it belongs in %s, and the apply holds it back.", p.Title, repo.Name(r.Home), repo.home())})
-				} else if why := r.harnessScope(p, target, evidence); why != "" {
-					fs = append(fs, reduceFinding{title: p.Title,
-						line: fmt.Sprintf("- %q: %s; the apply holds it back.", p.Title, why)})
-				}
-			}
-			return fs
-		},
-	}, {
-		section: "Off-target proposals",
-		warn:    count("%d proposal(s) target files outside learn.targets and learn.repos"),
-		run: func(map[string]bool) []reduceFinding {
-			var fs []reduceFinding
-			for _, o := range OffTargets(out, targets, r.Home) {
-				fs = append(fs, reduceFinding{title: o.Title,
-					line: fmt.Sprintf("- %q targets %s, which isn't in learn.targets or a learn.repos checkout; move it to a target or drop it.", o.Title, o.Target)})
-			}
-			return fs
-		},
-	}, {
-		section: "Over budget",
-		warn:    count("%d proposal(s) would put a target over its budget"),
-		run: func(flagged map[string]bool) []reduceFinding {
-			budget := r.budgetCheck()
-			var fs []reduceFinding
-			for _, p := range props {
-				if why := budget(p, normTarget(p.Target, r.Home), flagged[p.Title]); why != "" {
-					fs = append(fs, reduceFinding{title: p.Title,
-						line: fmt.Sprintf("- %q: %s; the apply holds it back.", p.Title, why)})
-				}
-			}
-			return fs
-		},
-	}}
-}
-
-// NameCollisions returns the names of proposed new skills in a reduce
-// output that are already taken, in the order proposed. The model is told
-// the taken names; this checks it listened.
-func NameCollisions(proposals string, taken []string) []string {
-	set := map[string]bool{}
-	for _, t := range taken {
-		set[strings.ToLower(t)] = true
-	}
-	var out []string
-	inSkill := false
-	for _, line := range strings.Split(proposals, "\n") {
-		if rest, ok := strings.CutPrefix(line, "### "); ok {
-			inSkill = strings.HasPrefix(strings.TrimSpace(rest), "skill")
+		out += strings.Join(lines, "\n") + "\n"
+		if r.Out == nil {
 			continue
 		}
-		name, ok := strings.CutPrefix(strings.TrimSpace(line), "- name:")
-		if !inSkill || !ok {
-			continue
-		}
-		name = strings.TrimPrefix(strings.Trim(strings.TrimSpace(name), "`"), "/")
-		if name != "" && set[strings.ToLower(name)] {
-			out = append(out, name)
+		if sec.name == "Name collisions" {
+			fmt.Fprintf(r.Out, "warning: "+sec.warn+"\n", strings.Join(names, ", "))
+		} else {
+			fmt.Fprintf(r.Out, "warning: "+sec.warn+"\n", len(lines))
 		}
 	}
-	return out
+	return out, held
 }
 
-// normTarget is a proposal's target as a path to compare: backticks
-// dropped and a leading ~ expanded against home.
-func normTarget(p, home string) string {
-	p = strings.Trim(strings.TrimSpace(p), "`")
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
-	}
-	return filepath.Clean(p)
-}
-
-// OffTarget is a proposal whose target isn't a configured target.
-type OffTarget struct {
-	Title, Target string
-}
-
-// OffTargets returns the add, reword, and retire proposals in a reduce
-// output whose target isn't one of targets. A ~ in either expands against
-// home. Skill and graduate proposals name a skill or a script instead, so
-// they aren't checked. With no targets configured, nothing is flagged.
-func OffTargets(proposals string, targets []string, home string) []OffTarget {
-	if len(targets) == 0 {
-		return nil
-	}
-	norm := func(p string) string { return normTarget(p, home) }
-	allowed := map[string]bool{}
-	for _, t := range targets {
-		allowed[norm(t)] = true
-	}
-	var out []OffTarget
-	title, checked := "", false
-	for _, line := range strings.Split(proposals, "\n") {
-		if rest, ok := strings.CutPrefix(line, "### "); ok {
-			kind, t, _ := strings.Cut(rest, ":")
-			kind = strings.TrimSpace(kind)
-			checked = kind == "add" || kind == "reword" || kind == "retire"
-			title = strings.TrimSpace(t)
-			continue
+// holdLine is a held proposal's line in proposals.md.
+func holdLine(p Proposal, h Hold) string {
+	switch h.gate {
+	case gateReviewed:
+		return fmt.Sprintf("- %q: %s; the apply skips it.", p.Title, h.Why)
+	case gateUnsupported:
+		return fmt.Sprintf("- %q cites no observation the owner typed, only what a tool or model reported; "+
+			"the apply holds it back.", p.Title)
+	case gateTaken:
+		return fmt.Sprintf("- `/%s` is already a skill or command; rename this proposal before applying it.", p.Name)
+	case gateNarrow:
+		return fmt.Sprintf("- %q %s, and the apply holds it back.", p.Title, h.place)
+	case gateOffTarget:
+		if p.Target == "" {
+			return fmt.Sprintf("- %q names no target; the apply holds it back.", p.Title)
 		}
-		target, ok := strings.CutPrefix(strings.TrimSpace(line), "- target:")
-		if !checked || !ok {
-			continue
-		}
-		checked = false // one target per proposal
-		if !allowed[norm(target)] {
-			out = append(out, OffTarget{Title: title, Target: strings.TrimSpace(target)})
-		}
+		return fmt.Sprintf("- %q targets %s, which isn't in learn.targets or a learn.repos checkout; move it to a target or drop it.", p.Title, p.Target)
 	}
-	return out
+	return fmt.Sprintf("- %q: %s; the apply holds it back.", p.Title, h.Why)
 }
 
 // loadedBy names the harnesses that load a global target, when more than

@@ -281,14 +281,14 @@ func momentOf(ev Evidence, load SessionLoader) (moment, bool) {
 // earned it: once with the target file as it is and once with the proposed
 // rule added. An add whose replay shows the rule changing nothing is held
 // back, with the reason in the record; a replay that fails blocks nothing.
-func (rp *Replayer) AddReplays(ctx context.Context, proposals []Proposal, clusters []Cluster, flagged map[string]bool, home string) []ReplayRecord {
+func (rp *Replayer) AddReplays(ctx context.Context, proposals []Proposal, clusters []Cluster, held []bool, norm func(string) string) []ReplayRecord {
 	byID := map[string]Cluster{}
 	for _, k := range clusters {
 		byID[k.ID] = k
 	}
 	var recs []ReplayRecord
-	for _, p := range proposals {
-		if p.Kind != "add" || flagged[p.Title] {
+	for i, p := range proposals {
+		if p.Kind != "add" || held[i] {
 			continue
 		}
 		rec := ReplayRecord{Kind: p.Kind, Title: p.Title, Model: rp.Model, Effort: rp.Effort}
@@ -312,7 +312,7 @@ func (rp *Replayer) AddReplays(ctx context.Context, proposals []Proposal, cluste
 		default:
 			rec.Harness, rec.Session = m.harness, m.session
 			rendered := sessionText(m.prefix, "", rp.Redact)
-			rules := targetText(normTarget(p.Target, home))
+			rules := targetText(norm(p.Target))
 			mistake := rp.mistake(m)
 			var err error
 			rec.Without, err = rp.run(ctx, &rec, replayInput(rendered, rules, mistake))
