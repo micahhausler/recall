@@ -661,3 +661,169 @@ func TestStatusUploadStep(t *testing.T) {
 	out = newStatusFixture(t, s3+"[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n").run(t)
 	wantLines(t, out, "upload:    timer job recall-sync (0 12 * * 1), never run")
 }
+
+func TestStatusFactsWrite(t *testing.T) {
+	const home = "/h"
+	base := statusFacts{
+		base:    home + "/.config/recall/config.toml",
+		host:    "laptop-a",
+		store:   storeFacts{kind: "fs", path: home + "/recall-store"},
+		timer:   timerFacts{scheduler: "cron"},
+		imports: []importFacts{{name: "notes"}},
+	}
+	tests := []struct {
+		name string
+		edit func(*statusFacts)
+		want []string
+	}{
+		{
+			name: "store down",
+			edit: func(f *statusFacts) {
+				f.store.err = errors.New("connection refused")
+				f.steps = []stepFacts{{step: "propose"}}
+				f.pending = 2
+			},
+			want: []string{
+				"store:     fs, ~/recall-store; unreachable: connection refused",
+				"proposing: unknown; the store is unreachable",
+				"propose:   off; `recall init` offers the timer",
+				"           notes: unknown; the store is unreachable",
+				"proposals: 2 pending in this machine's copy; the store is unreachable",
+			},
+		},
+		{
+			name: "unclaimed",
+			edit: func(f *statusFacts) {
+				f.claimKnown = true
+				f.steps = []stepFacts{{step: "propose", notHere: true}}
+			},
+			want: []string{
+				"store:     fs, ~/recall-store",
+				"proposing: none yet; `recall init --claim` makes this machine the proposing one",
+				"propose:   no machine proposes for this store yet; `recall init --claim` makes this one the proposing machine",
+				"           notes: skipped here; no machine proposes for this store yet, and `recall init --claim` makes this one the proposing machine",
+				"proposals: none pending",
+			},
+		},
+		{
+			name: "claimed elsewhere",
+			edit: func(f *statusFacts) {
+				f.claimKnown, f.claim = true, "laptop-b"
+				f.steps = []stepFacts{{step: "propose", notHere: true}}
+				f.pending = 1
+			},
+			want: []string{
+				"store:     fs, ~/recall-store",
+				"proposing: laptop-b, not this machine",
+				"propose:   not this machine; laptop-b proposes",
+				"           notes: run by laptop-b, skipped here",
+				"proposals: 1 pending; `recall proposals` lists them",
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := base
+			tc.edit(&f)
+			var b strings.Builder
+			f.write(&b, home, time.UTC, 0)
+			want := strings.Join([]string{
+				"config:    ~/.config/recall/config.toml",
+				"host:      laptop-a",
+				tc.want[0],
+				"agents:    none enabled",
+				tc.want[1],
+				"timer:     none",
+				tc.want[2],
+				"sync:      never run; `recall sync` runs each step that's due",
+				"imports:   run by `recall sync` on the proposing machine",
+				tc.want[3],
+				tc.want[4],
+			}, "\n") + "\n"
+			if got := b.String(); got != want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestStatusFactsWriteSections(t *testing.T) {
+	const home = "/h"
+	tests := []struct {
+		name string
+		f    statusFacts
+		want []string
+	}{
+		{
+			name: "jobs and uploads",
+			f: statusFacts{
+				base:  home + "/.config/recall/config.toml",
+				host:  "laptop-a",
+				store: storeFacts{kind: "fs", path: home + "/recall-store"},
+				uploads: []uploadFacts{
+					{harness: "claude", weeks: 3, last: "2026-W46"},
+					{harness: "codex", err: errors.New("access denied")},
+				},
+				agents:     []string{"claude", "codex"},
+				claim:      "laptop-a",
+				claimKnown: true, proposesHere: true,
+				timer: timerFacts{scheduler: "cron", err: errors.New("crontab: bad line"), unreadable: true},
+				steps: []stepFacts{{
+					step:     "observe",
+					jobs:     []stepJob{{name: "sync", also: []string{"propose"}}, {name: "observe"}},
+					schedule: "0 * * * *",
+					last:     runFacts{ran: true, when: statusNow, note: ", exit 0"},
+				}},
+			},
+			want: []string{
+				"config:    ~/.config/recall/config.toml",
+				"host:      laptop-a",
+				"store:     fs, ~/recall-store",
+				"agents:    claude, codex",
+				"           off: `recall config set harness.<name>.enabled false`",
+				"           claude uploads: 3 weeks from laptop-a, the last 2026-W46",
+				"           codex uploads: access denied",
+				"proposing: this machine",
+				"timer:     cron, unreadable: crontab: bad line",
+				"observe:   timer job sync (0 * * * *), last run 2026-11-19 12:00, exit 0",
+				"           off: `recall config set recur.jobs.sync.enabled false`, `recall config set recur.jobs.observe.enabled false`, then `recall recur sync`",
+				"           turning off job sync also turns off propose",
+				"sync:      never run; `recall sync` runs each step that's due",
+				"proposals: none pending",
+			},
+		},
+		{
+			name: "s3 with an aws config error",
+			f: statusFacts{
+				base:       home + "/.config/recall/config.toml",
+				host:       "laptop-a",
+				store:      storeFacts{kind: "s3", bucket: "recall-example", aws: &awsFacts{err: errors.New("load: " + home + "/.aws/config: bad section")}},
+				agents:     []string{"claude"},
+				claimKnown: true,
+				timer:      timerFacts{scheduler: "cron", err: errors.New("no crontab command")},
+			},
+			want: []string{
+				"config:    ~/.config/recall/config.toml",
+				"host:      laptop-a",
+				"store:     s3, s3://recall-example",
+				"           profile: the default credential chain",
+				"           aws config: load: ~/.aws/config: bad section",
+				"agents:    claude",
+				"           off: `recall config set harness.claude.enabled false`",
+				"proposing: none yet; `recall init --claim` makes this machine the proposing one",
+				"timer:     cron: no crontab command",
+				"sync:      never run; `recall sync` runs each step that's due",
+				"proposals: none pending",
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var b strings.Builder
+			tc.f.write(&b, home, time.UTC, 0)
+			if got, want := b.String(), strings.Join(tc.want, "\n")+"\n"; got != want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}

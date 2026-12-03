@@ -77,216 +77,406 @@ func cmdStatus() int {
 	return 0
 }
 
+// statusFacts is everything status prints, read once.
+type statusFacts struct {
+	base, missing string
+	host          string
+	store         storeFacts
+	agents        []string
+	uploads       []uploadFacts
+	claim         string // "" for none
+	claimKnown    bool   // false when the store is down
+	proposesHere  bool   // claimKnown && claim != "" && claim == host
+	timer         timerFacts
+	timerOff      bool
+	steps         []stepFacts
+	sync          runFacts
+	imports       []importFacts
+	pending       int
+	pendingErr    error
+	waitingErr    error
+}
+
+type storeFacts struct {
+	kind, path, bucket, region, profile string
+	missing                             bool  // fs store not created yet
+	err                                 error // unreachable
+	aws                                 *awsFacts
+}
+
+// awsFacts is the s3 store's AWS config; nil when not loaded.
+type awsFacts struct {
+	err     error
+	region  string
+	account string
+	named   bool // the config names the account
+}
+
+type uploadFacts struct {
+	harness string
+	weeks   int
+	last    string
+	err     error
+}
+
+type timerFacts struct {
+	scheduler  string
+	err        error
+	unreadable bool // the scheduler answered, but its jobs couldn't be read
+	changes    []recur.Change
+	stale      bool
+	jobs       int
+}
+
+type stepFacts struct {
+	step     string
+	notHere  bool // propose, on a machine that doesn't
+	jobs     []stepJob
+	schedule string
+	last     runFacts
+}
+
+// stepJob is a job that runs a step, and the other steps it runs.
+type stepJob struct {
+	name string
+	also []string
+}
+
+type runFacts struct {
+	ran  bool
+	when time.Time
+	note string
+}
+
+type importFacts struct {
+	name string
+	last runFacts
+}
+
 // writeStatus prints the report; every failure is a line, never a stop.
 func writeStatus(ctx context.Context, w io.Writer, env *archiveEnv, d statusDeps) {
-	s := env.settings
-	width := stdoutWidth()
-	line := func(label, format string, a ...any) {
-		row := fmt.Sprintf("%-10s %s", label, fmt.Sprintf(format, a...))
-		fmt.Fprintln(w, wrap.Hang(row, max(len(label), 10)+1, width))
-	}
-	more := func(format string, a ...any) { line("", format, a...) }
-	clean := func(err error) string {
-		return scrubStatus(firstLine(err), env.home)
-	}
+	gatherStatus(ctx, env, d).write(w, env.home, d.loc, stdoutWidth())
+}
 
-	line("config:", "%s%s", tilde(d.base, env.home), missingNote(d.base))
-	line("host:", "%s", s.Host)
+// gatherStatus reads everything status prints, in print order.
+func gatherStatus(ctx context.Context, env *archiveEnv, d statusDeps) statusFacts {
+	s := env.settings
+	f := statusFacts{base: d.base, missing: missingNote(d.base), host: s.Host, agents: env.harnessNames()}
+	f.store = storeFacts{
+		kind:    s.Store.Kind,
+		path:    s.Store.Path,
+		bucket:  s.Store.S3.Bucket,
+		region:  s.Store.S3.Region,
+		profile: s.Store.S3.Profile,
+	}
 
 	// The first store read decides reachability; after a failure nothing
 	// else asks the store.
 	var st store.Store
-	var reducer, storeDown string
-	where := tilde(s.Store.Path, env.home)
-	if s.Store.Kind == "s3" {
-		where = "s3://" + s.Store.S3.Bucket
-		if r := s.Store.S3.Region; r != "" {
-			where += " (" + r + ")"
-		}
-	}
 	var err error
 	if d.openStore != nil {
 		st, err = d.openStore(ctx, env)
 	}
 	if err == nil && st != nil {
-		reducer, err = loop.ReadClaim(ctx, st)
+		f.claim, err = loop.ReadClaim(ctx, st)
 	}
 	switch {
 	case err != nil:
-		st, storeDown = nil, "unreachable"
-		where += "; unreachable: " + clean(err)
+		st, f.store.err = nil, err
 	case st == nil && s.Store.Kind == "fs":
-		where += " (not created yet)"
+		f.store.missing = true
 	}
-	line("store:", "%s, %s", s.Store.Kind, where)
-	if s.Store.Kind == "s3" {
-		more("profile: %s", orBlank(s.Store.S3.Profile, "the default credential chain"))
-		if d.loadAWS != nil {
-			cfg, err := d.loadAWS(ctx, s.Store.S3)
-			switch {
-			case err != nil:
-				more("aws config: %s", scrubStatus(archive.SDKLine(err), env.home))
-			case cfg.Region == "" && s.Store.S3.Region == "":
-				more("region: none; `recall config set store.s3.region <region>`")
-			}
-			if err == nil {
-				if account, ok := archive.ConfigAccount(cfg, s.Store.S3.Profile); ok {
-					more("account: %s, from the config; `recall config doctor` checks the credentials can write", account)
-				} else {
-					more("account: not named in the config or environment; `recall config doctor` checks the credentials can write")
-				}
-			}
+	f.claimKnown = f.store.err == nil
+	f.proposesHere = f.claimKnown && f.claim != "" && f.claim == s.Host
+	if s.Store.Kind == "s3" && d.loadAWS != nil {
+		cfg, err := d.loadAWS(ctx, s.Store.S3)
+		f.store.aws = &awsFacts{err: err, region: cfg.Region}
+		if err == nil {
+			f.store.aws.account, f.store.aws.named = archive.ConfigAccount(cfg, s.Store.S3.Profile)
 		}
 	}
 
-	if names := env.harnessNames(); len(names) == 0 {
-		line("agents:", "none enabled")
-	} else {
-		line("agents:", "%s", strings.Join(names, ", "))
-		name := "<name>"
-		if len(names) == 1 {
-			name = names[0]
-		}
-		more("off: `recall config set harness.%s.enabled false`", name)
-	}
-
-	if st != nil && storeDown == "" {
+	if st != nil {
 		for _, h := range env.harnesses {
+			u := uploadFacts{harness: h.Name()}
 			keys, err := st.List(ctx, h.Name()+"/"+s.Host+"/")
-			if err != nil {
-				more("%s uploads: %s", h.Name(), clean(err))
-				continue
-			}
-			var last string
-			n := 0
+			u.err = err
 			for _, k := range keys {
 				if _, _, w, ok := archive.ParseKey(k); ok {
-					n++
-					last = w.String()
+					u.weeks++
+					u.last = w.String()
 				}
 			}
-			if n == 0 {
-				more("%s uploads: none from %s yet", h.Name(), s.Host)
-			} else {
-				more("%s uploads: %d %s from %s, the last %s", h.Name(), n, plural(n, "week", "weeks"), s.Host, last)
-			}
+			f.uploads = append(f.uploads, u)
 		}
-	}
-
-	switch {
-	case storeDown != "":
-		line("proposing:", "unknown; the store is %s", storeDown)
-	case reducer == "":
-		line("proposing:", "none yet; `recall init --claim` makes this machine the proposing one")
-	case reducer == s.Host:
-		line("proposing:", "this machine")
-	default:
-		line("proposing:", "%s, not this machine", reducer)
 	}
 
 	jobs := s.Recur.Jobs
-	if plan, sched, err := recur.PlanSync(s, d.scheduler, d.self, os.Getenv(config.EnvVar), env.home); err != nil && sched == nil {
-		line("timer:", "%s: %s", d.scheduler, clean(err))
-	} else if err != nil {
-		line("timer:", "%s, unreadable: %s", d.scheduler, clean(err))
-	} else if plan.Stale() {
-		does, _ := timerFix(plan.Changes)
-		line("timer:", "%s, out of date; `recall recur sync` %s", d.scheduler, does)
-	} else if len(jobs) == 0 {
-		line("timer:", "none")
-	} else {
-		line("timer:", "%s, %d %s installed", d.scheduler, len(jobs), plural(len(jobs), "job", "jobs"))
+	f.timer = timerFacts{scheduler: d.scheduler, jobs: len(jobs)}
+	plan, sched, err := recur.PlanSync(s, d.scheduler, d.self, os.Getenv(config.EnvVar), env.home)
+	f.timer.err, f.timer.unreadable = err, err != nil && sched != nil
+	if err == nil {
+		f.timer.stale, f.timer.changes = plan.Stale(), plan.Changes
 	}
 
 	// timerOff: the timer is declared and turned off, so plain init won't ask.
-	timerOff := s.Recur.Off[config.SyncJob].Source.File != ""
+	f.timerOff = s.Recur.Off[config.SyncJob].Source.File != ""
 	steps := config.LoopStepsOn(config.SharedStore(s.Store.Kind))
+	// claim != host, as before: an empty host with no claim lists propose.
+	notHere := func(step string) bool { return step == "propose" && f.claimKnown && f.claim != s.Host }
 	for _, step := range steps {
-		label := step + ":"
-		if step == "propose" && storeDown == "" && reducer != s.Host {
-			if reducer == "" {
-				line(label, "no machine proposes for this store yet; `recall init --claim` makes this one the proposing machine")
-			} else {
-				line(label, "not this machine; %s proposes", reducer)
-			}
+		sf := stepFacts{step: step, notHere: notHere(step)}
+		if sf.notHere {
+			f.steps = append(f.steps, sf)
 			continue
 		}
 		names := coveringJobs(jobs, step)
-		if len(names) == 0 {
-			switch {
-			case timerOff:
-				line(label, "off; `recall init --reconfigure` turns the timer back on")
-			default:
-				line(label, "off; `recall init` offers the timer")
+		if len(names) > 0 {
+			sf.schedule = jobs[names[0]].Schedule
+			sf.last = lastRunFacts(env, runSource{job: names[0]})
+		}
+		for _, n := range names {
+			j := stepJob{name: n}
+			for _, other := range steps {
+				if other != step && !notHere(other) && config.RunsStep(jobs[n].Command, other) {
+					j.also = append(j.also, other)
+				}
 			}
+			sf.jobs = append(sf.jobs, j)
+		}
+		f.steps = append(f.steps, sf)
+	}
+
+	f.sync = lastRunFacts(env, runSource{syncStep: syncAll})
+	for _, name := range importNames(env) {
+		i := importFacts{name: name}
+		if f.proposesHere {
+			i.last = lastRunFacts(env, runSource{syncStep: "import " + name})
+		}
+		f.imports = append(f.imports, i)
+	}
+
+	f.pending, f.pendingErr = pendingProposals(ctx, st, config.LedgerPath(env.home), s.Host, f.claim)
+	f.waitingErr = waitingGate(env)
+	return f
+}
+
+func lastRunFacts(env *archiveEnv, src runSource) runFacts {
+	when, note, ran := lastRun(env, src)
+	return runFacts{ran: ran, when: when, note: note}
+}
+
+// statusPrinter writes status lines, each label in a column of ten.
+type statusPrinter struct {
+	w     io.Writer
+	width int
+	home  string
+	loc   *time.Location
+}
+
+func (p statusPrinter) line(label, format string, a ...any) {
+	row := fmt.Sprintf("%-10s %s", label, fmt.Sprintf(format, a...))
+	fmt.Fprintln(p.w, wrap.Hang(row, max(len(label), 10)+1, p.width))
+}
+
+func (p statusPrinter) more(format string, a ...any) { p.line("", format, a...) }
+
+func (p statusPrinter) clean(err error) string { return scrubStatus(firstLine(err), p.home) }
+
+func (p statusPrinter) at(t time.Time) string { return t.In(p.loc).Format("2006-01-02 15:04") }
+
+// write prints the report from f.
+func (f statusFacts) write(w io.Writer, home string, loc *time.Location, width int) {
+	p := statusPrinter{w: w, width: width, home: home, loc: loc}
+	p.line("config:", "%s%s", tilde(f.base, home), f.missing)
+	p.line("host:", "%s", f.host)
+	f.printStore(p)
+	f.printAgents(p)
+	f.printUploads(p)
+	f.printProposing(p)
+	f.printTimer(p)
+	f.printSteps(p)
+	f.printSync(p)
+	f.printImports(p)
+	f.printProposals(p)
+	f.printWaiting(p)
+}
+
+func (f statusFacts) printStore(p statusPrinter) {
+	s := f.store
+	where := tilde(s.path, p.home)
+	if s.kind == "s3" {
+		where = "s3://" + s.bucket
+		if s.region != "" {
+			where += " (" + s.region + ")"
+		}
+	}
+	switch {
+	case s.err != nil:
+		where += "; unreachable: " + p.clean(s.err)
+	case s.missing:
+		where += " (not created yet)"
+	}
+	p.line("store:", "%s, %s", s.kind, where)
+	if s.kind != "s3" {
+		return
+	}
+	p.more("profile: %s", orBlank(s.profile, "the default credential chain"))
+	if s.aws == nil {
+		return
+	}
+	switch {
+	case s.aws.err != nil:
+		p.more("aws config: %s", scrubStatus(archive.SDKLine(s.aws.err), p.home))
+		return
+	case s.aws.region == "" && s.region == "":
+		p.more("region: none; `recall config set store.s3.region <region>`")
+	}
+	if s.aws.named {
+		p.more("account: %s, from the config; `recall config doctor` checks the credentials can write", s.aws.account)
+	} else {
+		p.more("account: not named in the config or environment; `recall config doctor` checks the credentials can write")
+	}
+}
+
+func (f statusFacts) printAgents(p statusPrinter) {
+	if len(f.agents) == 0 {
+		p.line("agents:", "none enabled")
+		return
+	}
+	p.line("agents:", "%s", strings.Join(f.agents, ", "))
+	name := "<name>"
+	if len(f.agents) == 1 {
+		name = f.agents[0]
+	}
+	p.more("off: `recall config set harness.%s.enabled false`", name)
+}
+
+func (f statusFacts) printUploads(p statusPrinter) {
+	for _, u := range f.uploads {
+		switch {
+		case u.err != nil:
+			p.more("%s uploads: %s", u.harness, p.clean(u.err))
+		case u.weeks == 0:
+			p.more("%s uploads: none from %s yet", u.harness, f.host)
+		default:
+			p.more("%s uploads: %d %s from %s, the last %s", u.harness, u.weeks, plural(u.weeks, "week", "weeks"), f.host, u.last)
+		}
+	}
+}
+
+func (f statusFacts) printProposing(p statusPrinter) {
+	switch {
+	case !f.claimKnown:
+		p.line("proposing:", "unknown; the store is unreachable")
+	case f.claim == "":
+		p.line("proposing:", "none yet; `recall init --claim` makes this machine the proposing one")
+	case f.proposesHere:
+		p.line("proposing:", "this machine")
+	default:
+		p.line("proposing:", "%s, not this machine", f.claim)
+	}
+}
+
+func (f statusFacts) printTimer(p statusPrinter) {
+	t := f.timer
+	switch {
+	case t.err != nil && !t.unreadable:
+		p.line("timer:", "%s: %s", t.scheduler, p.clean(t.err))
+	case t.err != nil:
+		p.line("timer:", "%s, unreadable: %s", t.scheduler, p.clean(t.err))
+	case t.stale:
+		does, _ := timerFix(t.changes)
+		p.line("timer:", "%s, out of date; `recall recur sync` %s", t.scheduler, does)
+	case t.jobs == 0:
+		p.line("timer:", "none")
+	default:
+		p.line("timer:", "%s, %d %s installed", t.scheduler, t.jobs, plural(t.jobs, "job", "jobs"))
+	}
+}
+
+func (f statusFacts) printSteps(p statusPrinter) {
+	for _, sf := range f.steps {
+		label := sf.step + ":"
+		switch {
+		case sf.notHere && f.claim == "":
+			p.line(label, "no machine proposes for this store yet; `recall init --claim` makes this one the proposing machine")
+			continue
+		case sf.notHere:
+			p.line(label, "not this machine; %s proposes", f.claim)
+			continue
+		case len(sf.jobs) == 0 && f.timerOff:
+			p.line(label, "off; `recall init --reconfigure` turns the timer back on")
+			continue
+		case len(sf.jobs) == 0:
+			p.line(label, "off; `recall init` offers the timer")
 			continue
 		}
 		last := "never run"
-		if when, note, ran := lastRun(env, runSource{job: names[0]}); ran {
-			last = "last run " + when.In(d.loc).Format("2006-01-02 15:04") + note
+		if sf.last.ran {
+			last = "last run " + p.at(sf.last.when) + sf.last.note
 		}
-		line(label, "timer job %s (%s), %s", names[0], jobs[names[0]].Schedule, last)
+		p.line(label, "timer job %s (%s), %s", sf.jobs[0].name, sf.schedule, last)
 		var off []string
-		for _, n := range names {
-			off = append(off, "`recall config set recur.jobs."+n+".enabled false`")
+		for _, j := range sf.jobs {
+			off = append(off, "`recall config set recur.jobs."+j.name+".enabled false`")
 		}
-		more("off: %s, then `recall recur sync`", strings.Join(off, ", "))
-		for _, n := range names {
-			var also []string
-			for _, other := range steps {
-				if other == "propose" && storeDown == "" && reducer != s.Host {
-					continue
-				}
-				if other != step && config.RunsStep(jobs[n].Command, other) {
-					also = append(also, other)
-				}
-			}
-			if len(also) > 0 {
-				more("turning off job %s also turns off %s", n, strings.Join(also, " and "))
+		p.more("off: %s, then `recall recur sync`", strings.Join(off, ", "))
+		for _, j := range sf.jobs {
+			if len(j.also) > 0 {
+				p.more("turning off job %s also turns off %s", j.name, strings.Join(j.also, " and "))
 			}
 		}
 	}
+}
 
-	if when, note, ran := lastRun(env, runSource{syncStep: syncAll}); ran {
-		line("sync:", "last run %s%s", when.In(d.loc).Format("2006-01-02 15:04"), note)
+func (f statusFacts) printSync(p statusPrinter) {
+	if f.sync.ran {
+		p.line("sync:", "last run %s%s", p.at(f.sync.when), f.sync.note)
 	} else {
-		line("sync:", "never run; `recall sync` runs each step that's due")
+		p.line("sync:", "never run; `recall sync` runs each step that's due")
 	}
-	if names := importNames(env); len(names) > 0 {
-		line("imports:", "run by `recall sync` on the proposing machine")
-		for _, name := range names {
-			switch {
-			case storeDown != "":
-				more("%s: unknown; the store is %s", name, storeDown)
-			case reducer == "":
-				more("%s: skipped here; no machine proposes for this store yet, and `recall init --claim` makes this one the proposing machine", name)
-			case reducer != s.Host:
-				more("%s: run by %s, skipped here", name, reducer)
-			default:
-				if when, note, ran := lastRun(env, runSource{syncStep: "import " + name}); ran {
-					more("%s: last run %s%s", name, when.In(d.loc).Format("2006-01-02 15:04"), note)
-				} else {
-					more("%s: never run by `recall sync`", name)
-				}
-			}
+}
+
+func (f statusFacts) printImports(p statusPrinter) {
+	if len(f.imports) == 0 {
+		return
+	}
+	p.line("imports:", "run by `recall sync` on the proposing machine")
+	for _, i := range f.imports {
+		switch {
+		case !f.claimKnown:
+			p.more("%s: unknown; the store is unreachable", i.name)
+		case f.claim == "":
+			p.more("%s: skipped here; no machine proposes for this store yet, and `recall init --claim` makes this one the proposing machine", i.name)
+		case !f.proposesHere:
+			p.more("%s: run by %s, skipped here", i.name, f.claim)
+		case i.last.ran:
+			p.more("%s: last run %s%s", i.name, p.at(i.last.when), i.last.note)
+		default:
+			p.more("%s: never run by `recall sync`", i.name)
 		}
 	}
+}
 
-	n, err := pendingProposals(ctx, st, config.LedgerPath(env.home), s.Host, reducer)
+func (f statusFacts) printProposals(p statusPrinter) {
 	switch {
-	case err != nil:
-		line("proposals:", "unknown: %s", clean(err))
-	case storeDown != "" && n == 0:
-		line("proposals:", "unknown; the store is %s", storeDown)
-	case storeDown != "":
-		line("proposals:", "%d pending in this machine's copy; the store is %s", n, storeDown)
-	case n == 0:
-		line("proposals:", "none pending")
+	case f.pendingErr != nil:
+		p.line("proposals:", "unknown: %s", p.clean(f.pendingErr))
+	case !f.claimKnown && f.pending == 0:
+		p.line("proposals:", "unknown; the store is unreachable")
+	case !f.claimKnown:
+		p.line("proposals:", "%d pending in this machine's copy; the store is unreachable", f.pending)
+	case f.pending == 0:
+		p.line("proposals:", "none pending")
 	default:
-		line("proposals:", "%d pending; `recall proposals` lists them", n)
+		p.line("proposals:", "%d pending; `recall proposals` lists them", f.pending)
 	}
-	if err := waitingGate(env); err != nil {
-		line("waiting:", "%s", clean(err))
+}
+
+func (f statusFacts) printWaiting(p statusPrinter) {
+	if f.waitingErr != nil {
+		p.line("waiting:", "%s", p.clean(f.waitingErr))
 	}
 }
 
