@@ -75,7 +75,7 @@ func loadFile(t *testing.T, path string) *Config {
 }
 
 func inSchema(key string) bool {
-	for _, p := range schema {
+	for _, p := range Patterns() {
 		if matches(p, key) {
 			return true
 		}
@@ -148,7 +148,7 @@ func TestReferenceKeysInSchema(t *testing.T) {
 
 func TestReferenceNamesEverySchemaKey(t *testing.T) {
 	keys := referenceKeys(t)
-	for _, p := range schema {
+	for _, p := range Patterns() {
 		found := false
 		for _, k := range keys {
 			if matches(p, k) {
@@ -281,7 +281,7 @@ func TestReferenceDocumentsAdvancedInit(t *testing.T) {
 	}
 	for _, kv := range plan {
 		found := false
-		for _, p := range schema {
+		for _, p := range Patterns() {
 			if !matches(p, kv.Key) {
 				continue
 			}

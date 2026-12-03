@@ -64,7 +64,7 @@ func Defaults(c *Config, home, hostname string) ([]Default, error) {
 	}
 	probes := map[string]*Settings{}
 	out := make([]Default, 0, len(schema))
-	for _, p := range schema {
+	for _, p := range Patterns() {
 		segs := strings.Split(p, ".")
 		s := loaded
 		if i := slices.Index(segs, "*"); i >= 0 {

@@ -101,12 +101,12 @@ func (c *Config) importSettings(name string, h HarnessSettings, home string) (*I
 	}
 	list, ok := cv.([]any)
 	if !ok {
-		return nil, c.typeErr(key+".command", "an array of strings: the program, then its arguments", cv)
+		return nil, c.typeErr(key+".command", cv)
 	}
 	for i, e := range list {
 		s, ok := e.(string)
 		if !ok {
-			return nil, c.typeErr(key+".command", "an array of strings", e)
+			return nil, c.elemErr(key+".command", e)
 		}
 		if i == 0 {
 			s = ExpandHome(s, home)
@@ -122,7 +122,7 @@ func (c *Config) importSettings(name string, h HarnessSettings, home string) (*I
 		s, sok := tv.(string)
 		d, perr := time.ParseDuration(s)
 		if !sok {
-			return nil, c.typeErr(key+".timeout", "a duration string like \"10m\"", tv)
+			return nil, c.typeErr(key+".timeout", tv)
 		}
 		if perr != nil || d <= 0 {
 			return nil, fmt.Errorf("%s: %s.timeout %q isn't a positive duration like \"10m\"", to, key, s)

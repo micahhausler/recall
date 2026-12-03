@@ -368,8 +368,8 @@ func (f *fresh) store() {
 		if f.set("store.path") {
 			f.add(KV{"store.kind", `"fs"`, "keep archives and observations in store.path, a local directory"})
 		} else {
-			f.add(KV{"store.kind", `"fs"`, "keep archives and observations in ~/recall-store, a local directory"},
-				KV{"store.path", `"~/recall-store"`, "the store's directory"})
+			f.add(KV{"store.kind", `"fs"`, "keep archives and observations in ~/" + DefaultStoreDir + ", a local directory"},
+				KV{"store.path", strconv.Quote("~/" + DefaultStoreDir), "the store's directory"})
 		}
 	}
 	if f.set("store.kind") && (a.Store == "" || kind == a.Store) && !(a.Store == "s3" && a.Reconfigure) {
@@ -704,7 +704,7 @@ func (c *Config) harnessOn(name, home string) bool {
 func (c *Config) With(plan []KV) *Config {
 	values := copyTree(c.values)
 	for _, kv := range plan {
-		setLeaf(values, strings.Split(kv.Key, "."), parseValue(kv.Value))
+		setLeaf(values, strings.Split(kv.Key, "."), parseValue(kv.Key, kv.Value))
 	}
 	return &Config{Base: c.Base, values: values, origin: c.origin, tables: c.tables}
 }

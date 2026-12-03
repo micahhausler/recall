@@ -103,6 +103,9 @@ func (q *initQuestions) askStore() error {
 	}
 	// The default keeps a configured shared store.
 	def, shared := answerOnly, false
+	if config.DefaultAnswers().Store != "fs" {
+		def = answerFirst
+	}
 	if _, set := q.c.Get("store.kind"); set && q.env.settings.Store.Kind != "fs" {
 		shared, def = true, answerFirst
 		if q.f.claim != "" && q.f.claim != q.env.settings.Host {
@@ -155,7 +158,8 @@ func (q *initQuestions) askReview() error {
 	if ghErr != nil {
 		pr.Unavailable = ghErr.Error()
 	}
-	def := 0
+	reviews := []string{"branch", "pr"}
+	def := slices.Index(reviews, config.DefaultAnswers().Review)
 	current := q.env.settings.Learn.Review
 	if _, set := q.c.Get("learn.review"); ghErr == nil && current == "pr" && (set || q.f.existing) {
 		def = 1 // what this machine already uses
@@ -165,7 +169,7 @@ func (q *initQuestions) askReview() error {
 	if err != nil {
 		return err
 	}
-	q.ch.answers.Review = []string{"branch", "pr"}[i]
+	q.ch.answers.Review = reviews[i]
 	return nil
 }
 

@@ -42,6 +42,9 @@ func (q *initQuestions) askTimer() error {
 		what = "archives, observes, and proposes"
 	}
 	def := 0
+	if !config.DefaultAnswers().Schedule {
+		def = 1
+	}
 	if on, ok := c.Get("recur.jobs." + config.SyncJob + ".enabled"); ok && on == false {
 		def = 1
 	}

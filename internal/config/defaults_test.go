@@ -67,8 +67,8 @@ func TestDefaultsListEverySchemaPattern(t *testing.T) {
 			t.Errorf("%s = %s names the home directory; want ~", d.Key, d.Value)
 		}
 	}
-	if !reflect.DeepEqual(patterns, schema) {
-		t.Errorf("Defaults lists patterns\n%v\nwant the schema\n%v", patterns, schema)
+	if !reflect.DeepEqual(patterns, Patterns()) {
+		t.Errorf("Defaults lists patterns\n%v\nwant the schema\n%v", patterns, Patterns())
 	}
 }
 
@@ -151,7 +151,7 @@ func TestDefaultsHomeWithTrailingSlash(t *testing.T) {
 
 // TestDefaultsSchemaHasFields catches a renamed Settings field the walk would stop finding.
 func TestDefaultsSchemaHasFields(t *testing.T) {
-	for _, p := range schema {
+	for _, p := range Patterns() {
 		if _, ok := wildcardDefaults[p]; ok {
 			continue
 		}

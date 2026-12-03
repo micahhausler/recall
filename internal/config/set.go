@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,8 +22,9 @@ const setHeader = `# Managed by recall: written by 'recall config set'.
 
 // Set writes one dotted key to the tool-owned drop-in next to base, leaving
 // every other file untouched. The raw value is decoded as a TOML value
-// (so true, 42, 0.5, and ["a"] keep their types); anything that doesn't
-// parse as one is a string.
+// (so true, 42, 0.5, and ["a"] keep their types), except that a number or
+// bool for a key that takes a string or path is its raw text; anything that
+// doesn't parse as a TOML value is a string.
 func Set(base, key, raw string) (string, error) {
 	return SetAll(base, []KV{{Key: key, Value: raw}})
 }
@@ -59,7 +59,7 @@ func SetAll(base string, kvs []KV) (string, error) {
 	}
 
 	for _, kv := range kvs {
-		setLeaf(tree, strings.Split(kv.Key, "."), parseValue(kv.Value))
+		setLeaf(tree, strings.Split(kv.Key, "."), parseValue(kv.Key, kv.Value))
 	}
 	// Validate the would-be merged config before writing anything.
 	seen := map[string]bool{}
@@ -77,7 +77,7 @@ func SetAll(base string, kvs []KV) (string, error) {
 		return "", err
 	}
 	data := append([]byte(setHeader), out...)
-	if err := checkTypes(base, target, data, kvs); err != nil {
+	if err := checkTypes(base, target, data); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -126,28 +126,12 @@ func checkKey(key string) error {
 
 // checkTypes refuses a wrong-typed value in the merged config with data as
 // the drop-in; other problems wait for the next load.
-func checkTypes(base, target string, data []byte, kvs []KV) error {
+func checkTypes(base, target string, data []byte) error {
 	c, err := load(base, map[string][]byte{target: data})
 	if err != nil {
 		return nil
 	}
-	_, err = c.Settings("", "")
-	var te *TypeError
-	if !errors.As(err, &te) {
-		return nil
-	}
-	if strings.HasPrefix(te.Want, "a string") {
-		for _, kv := range kvs {
-			if kv.Key != te.Key {
-				continue
-			}
-			switch te.Got.(type) {
-			case int64, float64, bool:
-				return fmt.Errorf("%w; quote it: recall config set %s '\"%s\"'", te, kv.Key, kv.Value)
-			}
-		}
-	}
-	return te
+	return c.checkKinds()
 }
 
 func setLeaf(tree map[string]any, path []string, value any) {
@@ -163,14 +147,21 @@ func setLeaf(tree map[string]any, path []string, value any) {
 	setLeaf(sub, path[1:], value)
 }
 
-// parseValue decodes raw as a TOML value; a raw that isn't one is a string.
-func parseValue(raw string) any {
+// parseValue decodes raw as a TOML value; a raw that isn't one, or that is
+// a number or bool for a String or Path key, is a string.
+func parseValue(key, raw string) any {
 	var doc map[string]any
 	if err := toml.Unmarshal([]byte("v = "+raw+"\n"), &doc); err == nil {
 		if v, ok := doc["v"]; ok {
-			if _, isTable := v.(map[string]any); !isTable {
-				return v
+			switch v.(type) {
+			case map[string]any:
+				return raw
+			case int64, float64, bool:
+				if k, ok := KindOf(key); ok && (k == String || k == Path) {
+					return raw
+				}
 			}
+			return v
 		}
 	}
 	return raw

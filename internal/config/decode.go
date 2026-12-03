@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/micahhausler/recall/internal/credential"
 )
 
 // Settings decodes the merged config into the typed view. home expands ~ in
@@ -14,10 +16,9 @@ import (
 func (c *Config) Settings(home, hostname string) (*Settings, error) {
 	s := defaultSettings(home, hostname)
 	d := &decoder{c: c, home: home}
+	d.scalars(s)
 	d.store(s)
-	d.flag("archive-chats.redact", &s.Archive.Redact)
-	d.str("recur.cron_tz", &s.Recur.CronTZ)
-	d.list("lint.ignore", "an array of strings", "an array of strings", func(_ int, v string) bool {
+	d.list("lint.ignore", func(_ int, v string) bool {
 		s.Lint.Ignore = append(s.Lint.Ignore, ExpandHome(v, home))
 		return true
 	})
@@ -25,7 +26,7 @@ func (c *Config) Settings(home, hostname string) (*Settings, error) {
 	d.review(s)
 	d.keep(s)
 	d.learnPaths(s)
-	d.list("recur.env", "an array of strings", "an array of strings", func(_ int, v string) bool {
+	d.list("recur.env", func(_ int, v string) bool {
 		s.Recur.Env = append(s.Recur.Env, v)
 		return true
 	})
@@ -46,14 +47,13 @@ func defaultSettings(home, hostname string) *Settings {
 		Host: hostname,
 		Store: StoreSettings{
 			Kind: "fs",
-			Path: filepath.Join(home, "recall-store"),
+			Path: DefaultStorePath(home),
 		},
 		Archive:   ArchiveSettings{Redact: true},
 		Harnesses: map[string]HarnessSettings{},
 		Keep:      KeepSettings{Bin: filepath.Join(home, "bin")},
 		Recur:     RecurSettings{Jobs: map[string]Job{}, Off: map[string]Job{}},
-		// The credential package's DefaultTimeout.
-		Review: ReviewSettings{Credentials: CredentialSettings{Timeout: 30 * time.Second}},
+		Review:    ReviewSettings{Credentials: CredentialSettings{Timeout: credential.DefaultTimeout}},
 		// The runner, models, targets, skills, and evidence trailer follow
 		// the enabled harnesses, so harnessDefaults fills them in.
 		Learn: LearnSettings{
@@ -64,6 +64,12 @@ func defaultSettings(home, hostname string) *Settings {
 		},
 	}
 }
+
+// DefaultStoreDir is the fs store's directory under home.
+const DefaultStoreDir = "recall-store"
+
+// DefaultStorePath is the fs store's directory when store.path is unset.
+func DefaultStorePath(home string) string { return filepath.Join(home, DefaultStoreDir) }
 
 // decoder reads typed keys; err is the first failure, after which it
 // reads nothing more.
@@ -77,7 +83,7 @@ func (d *decoder) str(key string, dst *string) {
 	if v, ok := d.c.Get(key); ok && d.err == nil {
 		sv, ok := v.(string)
 		if !ok {
-			d.err = d.c.typeErr(key, "a string", v)
+			d.err = d.c.typeErr(key, v)
 			return
 		}
 		*dst = sv
@@ -88,7 +94,7 @@ func (d *decoder) num(key string, dst *int) {
 	if v, ok := d.c.Get(key); ok && d.err == nil {
 		iv, ok := v.(int64)
 		if !ok {
-			d.err = d.c.typeErr(key, "an integer", v)
+			d.err = d.c.typeErr(key, v)
 			return
 		}
 		*dst = int(iv)
@@ -102,23 +108,39 @@ func (d *decoder) path(key string, dst *string) {
 
 func (d *decoder) flag(key string, dst *bool) { d.c.boolKey(key, dst, &d.err) }
 
-// list reads key as an array of strings, want naming the array and
-// eachWant an element in a type error, and passes each element to add,
+// scalars decodes every key whose row names a field.
+func (d *decoder) scalars(s *Settings) {
+	for _, k := range schema {
+		switch dst := k.field; {
+		case dst == nil:
+		case k.kind == Int:
+			d.num(k.pattern, dst(s).(*int))
+		case k.kind == Bool:
+			d.flag(k.pattern, dst(s).(*bool))
+		case k.kind == Path:
+			d.path(k.pattern, dst(s).(*string))
+		default:
+			d.str(k.pattern, dst(s).(*string))
+		}
+	}
+}
+
+// list reads key as an array of strings and passes each element to add,
 // which returns false to stop.
-func (d *decoder) list(key, want, eachWant string, add func(i int, v string) bool) {
+func (d *decoder) list(key string, add func(i int, v string) bool) {
 	v, ok := d.c.Get(key)
 	if !ok || d.err != nil {
 		return
 	}
 	l, lok := v.([]any)
 	if !lok {
-		d.err = d.c.typeErr(key, want, v)
+		d.err = d.c.typeErr(key, v)
 		return
 	}
 	for i, e := range l {
 		ev, sok := e.(string)
 		if !sok {
-			d.err = d.c.typeErr(key, eachWant, e)
+			d.err = d.c.elemErr(key, e)
 			return
 		}
 		if !add(i, ev) {
@@ -134,13 +156,6 @@ func (d *decoder) fail(key, format string, args ...any) {
 }
 
 func (d *decoder) store(s *Settings) {
-	d.str("host", &s.Host)
-	d.str("store.kind", &s.Store.Kind)
-	d.path("store.path", &s.Store.Path)
-	d.str("store.s3.profile", &s.Store.S3.Profile)
-	d.str("store.s3.region", &s.Store.S3.Region)
-	d.str("store.s3.bucket", &s.Store.S3.Bucket)
-	d.str("store.s3.endpoint", &s.Store.S3.Endpoint)
 	if d.err == nil && s.Store.Kind == "s3" && s.Store.S3.Bucket == "" {
 		d.fail("store.kind", "store.kind is \"s3\" and store.s3.bucket is unset; name the bucket with recall config set store.s3.bucket <name>")
 	}
@@ -148,31 +163,12 @@ func (d *decoder) store(s *Settings) {
 
 func (d *decoder) learn(s *Settings) {
 	l := &s.Learn
-	d.str("learn.runner", &l.Runner)
-	d.str("learn.observe_model", &l.ObserveModel)
-	d.str("learn.propose_model", &l.ProposeModel)
-	d.str("learn.observe_effort", &l.ObserveEffort)
-	d.str("learn.propose_effort", &l.ProposeEffort)
-	d.str("learn.apply_effort", &l.ApplyEffort)
-	d.path("learn.repo_notes", &l.RepoNotes)
-	d.num("learn.retire_days", &l.RetireDays)
-	d.num("learn.budget", &l.Budget)
-	d.num("learn.observe_workers", &l.ObserveWorkers)
-	d.str("learn.apply_model", &l.ApplyModel)
-	d.path("learn.skills", &l.Skills)
-	d.path("learn.bin", &l.Bin)
-	d.path("learn.settings", &l.Settings)
-	d.str("learn.review", &l.Review)
 	if d.err == nil && l.Review == "inbox" {
 		// This review channel was removed; branch reviews locally too, and
 		// needs no remote and no gh.
 		d.fail("learn.review", "learn.review %q was removed; use \"branch\" for a local branch with no remote, or \"pr\"", l.Review)
 	}
-	d.str("learn.check", &l.Check)
-	d.str("learn.evidence_trailer", &l.EvidenceTrailer)
-	d.num("learn.repeat_evidence_sessions", &l.RepeatEvidenceSessions)
-	d.flag("learn.replay", &l.Replay)
-	d.list("learn.evidence", "an array of strings", "an array of strings", func(_ int, v string) bool {
+	d.list("learn.evidence", func(_ int, v string) bool {
 		l.Evidence = append(l.Evidence, v)
 		return true
 	})
@@ -180,7 +176,7 @@ func (d *decoder) learn(s *Settings) {
 
 func (d *decoder) review(s *Settings) {
 	r := &s.Review
-	d.list("review.assignees", "an array of strings: the logins to assign", "an array of strings", func(_ int, v string) bool {
+	d.list("review.assignees", func(_ int, v string) bool {
 		if v == "" || strings.ContainsAny(v, " \t@") {
 			d.fail("review.assignees", "review.assignees %q isn't a login; write it bare, like \"you\"", v)
 			return false
@@ -189,7 +185,7 @@ func (d *decoder) review(s *Settings) {
 		return true
 	})
 	const command = "review.credentials.command"
-	d.list(command, "an array of strings: the program, then its arguments", "an array of strings", func(i int, v string) bool {
+	d.list(command, func(i int, v string) bool {
 		if i == 0 {
 			v = ExpandHome(v, d.home)
 		}
@@ -202,7 +198,7 @@ func (d *decoder) review(s *Settings) {
 	if v, ok := d.c.Get("review.credentials.timeout"); ok && d.err == nil {
 		tv, sok := v.(string)
 		if !sok {
-			d.err = d.c.typeErr("review.credentials.timeout", "a duration string like \"30s\"", v)
+			d.err = d.c.typeErr("review.credentials.timeout", v)
 		} else if t, perr := time.ParseDuration(tv); perr != nil || t <= 0 {
 			d.fail("review.credentials.timeout", "review.credentials.timeout %q isn't a positive duration like \"30s\"", tv)
 		} else {
@@ -212,12 +208,11 @@ func (d *decoder) review(s *Settings) {
 }
 
 func (d *decoder) keep(s *Settings) {
-	d.path("keep.bin", &s.Keep.Bin)
-	d.list("keep.targets", "an array of strings", "an array of strings", func(_ int, v string) bool {
+	d.list("keep.targets", func(_ int, v string) bool {
 		s.Keep.Targets = append(s.Keep.Targets, v)
 		return true
 	})
-	d.list("keep.public", "an array of strings", "an array of strings", func(_ int, v string) bool {
+	d.list("keep.public", func(_ int, v string) bool {
 		s.Keep.Public = append(s.Keep.Public, ExpandHome(v, d.home))
 		return true
 	})
@@ -230,11 +225,11 @@ func (d *decoder) learnPaths(s *Settings) {
 	if d.err == nil && (l.ObserveWorkers < MinObserveWorkers || l.ObserveWorkers > MaxObserveWorkers) {
 		d.fail("learn.observe_workers", "learn.observe_workers must be %d to %d, got %d", MinObserveWorkers, MaxObserveWorkers, l.ObserveWorkers)
 	}
-	d.list("learn.targets", "an array of strings", "an array of strings", func(_ int, v string) bool {
+	d.list("learn.targets", func(_ int, v string) bool {
 		l.Targets = append(l.Targets, ExpandHome(v, d.home))
 		return true
 	})
-	d.list("learn.repos", "an array of strings", "an array of strings", func(_ int, v string) bool {
+	d.list("learn.repos", func(_ int, v string) bool {
 		l.Repos = append(l.Repos, ExpandHome(v, d.home))
 		return true
 	})
@@ -251,7 +246,7 @@ func (d *decoder) extensions(s *Settings) {
 				s.Extensions = map[string][]string{}
 			}
 		}
-		d.list(key, "an array of file paths", "an array of file paths", func(_ int, v string) bool {
+		d.list(key, func(_ int, v string) bool {
 			s.Extensions[name] = append(s.Extensions[name], ExpandHome(v, d.home))
 			return true
 		})
@@ -305,7 +300,7 @@ func (c *Config) boolKey(key string, dst *bool, err *error) {
 	if v, ok := c.Get(key); ok && *err == nil {
 		bv, bok := v.(bool)
 		if !bok {
-			*err = c.typeErr(key, "a bool", v)
+			*err = c.typeErr(key, v)
 			return
 		}
 		*dst = bv
@@ -323,9 +318,61 @@ func (e *TypeError) Error() string {
 	return fmt.Sprintf("%s: %s wants %s, got %T", e.Origin, e.Key, e.Want, e.Got)
 }
 
-func (c *Config) typeErr(key, want string, got any) error {
+// typeErr is key holding got, which isn't the kind its row names.
+func (c *Config) typeErr(key string, got any) error {
+	want, _ := wants(key)
 	o, _ := c.Origin(key)
 	return &TypeError{Origin: o, Key: key, Want: want, Got: got}
+}
+
+// elemErr is an element of the array at key that isn't a string.
+func (c *Config) elemErr(key string, got any) error {
+	_, each := wants(key)
+	o, _ := c.Origin(key)
+	return &TypeError{Origin: o, Key: key, Want: each, Got: got}
+}
+
+// checkKinds returns the first merged leaf, by key, whose value isn't the
+// kind its row names.
+func (c *Config) checkKinds() error {
+	var nodes []node
+	walk(c.values, nil, &nodes)
+	keys := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		if !n.table {
+			keys = append(keys, strings.Join(n.segs, "."))
+		}
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		k, ok := specOf(key)
+		if !ok {
+			continue
+		}
+		v, _ := c.Get(key)
+		switch k.kind {
+		case Int:
+			_, ok = v.(int64)
+		case Bool:
+			_, ok = v.(bool)
+		case Strings, Paths, Command:
+			l, lok := v.([]any)
+			if !lok {
+				return c.typeErr(key, v)
+			}
+			for _, e := range l {
+				if _, sok := e.(string); !sok {
+					return c.elemErr(key, e)
+				}
+			}
+		default:
+			_, ok = v.(string)
+		}
+		if !ok {
+			return c.typeErr(key, v)
+		}
+	}
+	return nil
 }
 
 func (c *Config) tableNames(prefix string) []string {

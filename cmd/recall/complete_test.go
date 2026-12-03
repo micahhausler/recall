@@ -112,6 +112,31 @@ func TestCompleteValues(t *testing.T) {
 	}
 }
 
+// Bool keys complete true and false, and path keys as files, exactly as
+// the schema's kinds say.
+func TestCompleteValuesFollowKinds(t *testing.T) {
+	c := loadComplete(t, completeTOML)
+	var bools, paths []string
+	for _, p := range config.Patterns() {
+		got, dir := completeValues(c, "", strings.ReplaceAll(p, "*", "x"))
+		if slices.Equal(got, []string{"true", "false"}) {
+			bools = append(bools, p)
+		}
+		if dir == cobra.ShellCompDirectiveDefault {
+			paths = append(paths, p)
+		}
+	}
+	wantBools := []string{"archive-chats.redact", "harness.*.enabled", "recur.jobs.*.enabled", "learn.replay"}
+	wantPaths := []string{"store.path", "harness.*.source", "learn.targets", "learn.repos", "learn.repo_notes",
+		"learn.skills", "learn.bin", "learn.settings", "lint.ignore", "keep.targets", "keep.bin", "keep.public", "extensions.*"}
+	if !slices.Equal(bools, wantBools) {
+		t.Errorf("bool keys = %v, want %v", bools, wantBools)
+	}
+	if !slices.Equal(paths, wantPaths) {
+		t.Errorf("path keys = %v, want %v", paths, wantPaths)
+	}
+}
+
 // Each key the value table names is a schema pattern.
 func TestValuePatternsInSchema(t *testing.T) {
 	schema := config.Patterns()
