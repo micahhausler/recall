@@ -26,6 +26,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/model"
@@ -42,6 +44,10 @@ func New() model.Runner { return &Runner{} }
 type Runner struct {
 	// Command is the Codex CLI binary, default config.DefaultCLI's.
 	Command string
+
+	mu           sync.Mutex
+	listed       bool
+	off, servers []string
 }
 
 func (c *Runner) command() string {
@@ -105,21 +111,43 @@ func (c *Runner) Run(ctx context.Context, call model.Call, input string) (string
 	}
 	defer cleanup()
 	command := c.command()
-	off, err := knownOff(ctx, command, dir)
+	off, servers, err := c.lists(ctx, command)
 	if err != nil {
-		return "", model.Usage{}, fmt.Errorf("%s features list: %w", command, err)
-	}
-	servers, err := mcpServers(ctx, command, dir, off)
-	if err != nil {
-		return "", model.Usage{}, fmt.Errorf("%s mcp list: %w", command, err)
+		return "", model.Usage{}, err
 	}
 	stdout, stderr, runErr := model.Cmd{Command: command, Args: args(call, off, servers), Dir: dir, Input: input}.Run(ctx)
 	return parseStream(stdout).result(command, stderr, runErr)
 }
 
+// lists reads the features to turn off and the MCP servers once per
+// Runner, from their own scratch dir; a failure is asked again next run.
+func (c *Runner) lists(ctx context.Context, command string) (off, servers []string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.listed {
+		return c.off, c.servers, nil
+	}
+	dir, cleanup, err := model.ScratchDir()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer cleanup()
+	if off, err = knownOff(ctx, command, dir); err != nil {
+		return nil, nil, fmt.Errorf("%s features list: %w", command, err)
+	}
+	if servers, err = mcpServers(ctx, command, dir, off); err != nil {
+		return nil, nil, fmt.Errorf("%s mcp list: %w", command, err)
+	}
+	c.listed, c.off, c.servers = true, off, servers
+	return off, servers, nil
+}
+
+// listWait bounds one listing call.
+const listWait = 30 * time.Second
+
 // list runs one of codex's listing commands in dir.
 func list(ctx context.Context, command, dir string, a ...string) ([]byte, error) {
-	out, stderr, err := model.Cmd{Command: command, Args: a, Dir: dir}.Run(ctx)
+	out, stderr, err := model.Cmd{Command: command, Args: a, Dir: dir, Timeout: listWait}.Run(ctx)
 	if err != nil {
 		if stderr != "" {
 			return nil, errors.New(stderr)

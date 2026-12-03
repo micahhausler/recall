@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
+	"time"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness"
-	"github.com/micahhausler/recall/internal/hook"
+	"github.com/micahhausler/recall/internal/model"
 )
 
 // cli is the Kiro CLI binary the inventory runs.
@@ -23,32 +23,38 @@ var cli = config.DefaultCLI(config.HarnessKiro)
 // the turn starts and deletes the session, so it never shows up as a
 // transcript.
 func (k *adapter) Inventory(ctx context.Context, dir string) (harness.Inventory, error) {
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(runCtx, cli, "chat", "--no-interactive",
-		"--output-format", "stream-json", "--trust-tools=", "reply ok")
-	cmd.Dir = dir
-	// The same guard model calls carry (model.HookGuard): this run is
-	// recall's own, and recall's session hooks must leave it alone.
-	cmd.Env = append(os.Environ(), hook.Guard)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return harness.Inventory{}, err
-	}
-	if err := cmd.Start(); err != nil {
-		return harness.Inventory{}, fmt.Errorf("%s: %w", cli, err)
-	}
-	inv, session, perr := parseCommands(stdout)
-	cancel()
-	_ = cmd.Wait() // killed on purpose once the commands are read
+	var inv harness.Inventory
+	var session string
+	timedOut, err := harness.Probe{CLI: cli, Dir: dir, Args: []string{"chat", "--no-interactive",
+		"--output-format", "stream-json", "--trust-tools=", "reply ok"}}.Run(ctx, func(r io.Reader) (err error) {
+		if inv, session, err = parseCommands(r); err != nil {
+			return fmt.Errorf("%s chat: %w", cli, err)
+		}
+		return nil
+	})
 	if session != "" {
-		_ = exec.CommandContext(ctx, cli, "chat", "--delete-session", session).Run()
+		deleteSession(ctx, cli, session)
 	}
-	if perr != nil {
-		return harness.Inventory{}, fmt.Errorf("%s chat: %w", cli, perr)
+	switch {
+	case timedOut && err != nil:
+		return harness.Inventory{}, fmt.Errorf("%s chat: no commands after %s", cli, harness.ProbeTimeout)
+	case err != nil:
+		return harness.Inventory{}, err
 	}
 	return inv, nil
 }
+
+// deleteSession removes a session, bounded even when ctx has ended.
+func deleteSession(ctx context.Context, cli, session string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deleteWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, cli, "chat", "--delete-session", session)
+	cmd.WaitDelay = model.WaitDelay
+	_ = cmd.Run()
+}
+
+// deleteWait bounds one session delete.
+const deleteWait = 15 * time.Second
 
 // streamLine is one stream-json line: an ACP session update, or the
 // run's start, finish, or error.

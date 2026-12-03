@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,46 +26,128 @@ const setHeader = `# Managed by recall: written by 'recall config set'.
 // (so true, 42, 0.5, and ["a"] keep their types); anything that doesn't
 // parse as one is a string.
 func Set(base, key, raw string) (string, error) {
-	if key == "" || strings.HasPrefix(key, ".") || strings.HasSuffix(key, ".") || strings.Contains(key, "..") {
-		return "", fmt.Errorf("bad key %q", key)
-	}
-	for _, part := range strings.Split(key, ".") {
-		if part == "" || strings.ContainsAny(part, " \t=#[]\"'") {
-			return "", fmt.Errorf("bad key %q", key)
+	return SetAll(base, []KV{{Key: key, Value: raw}})
+}
+
+// SetAll writes every key to the drop-in in one write, after checking
+// each key's name and the merged config's value types.
+func SetAll(base string, kvs []KV) (string, error) {
+	for _, kv := range kvs {
+		if err := checkKey(kv.Key); err != nil {
+			return "", err
 		}
 	}
 	target := filepath.Join(filepath.Dir(base), "config.d", SetFile)
 	tree := map[string]any{}
-	if data, err := os.ReadFile(target); err == nil {
+	var mode os.FileMode = 0o644
+	// A linked drop-in stays a link, even one whose target is missing.
+	file, err := linkTarget(target)
+	if err != nil {
+		return "", err
+	}
+	if data, err := os.ReadFile(file); err == nil {
 		if err := toml.Unmarshal(data, &tree); err != nil {
 			return "", fmt.Errorf("%s: %w (fix or remove it; recall owns this file)", target, err)
 		}
+		fi, err := os.Stat(file)
+		if err != nil {
+			return "", err
+		}
+		mode = fi.Mode().Perm()
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
 
-	setLeaf(tree, strings.Split(key, "."), parseValue(raw))
-
+	for _, kv := range kvs {
+		setLeaf(tree, strings.Split(kv.Key, "."), parseValue(kv.Value))
+	}
 	// Validate the would-be merged config before writing anything.
-	if err := validateTree(tree, target, key); err != nil {
-		return "", err
+	seen := map[string]bool{}
+	for _, kv := range kvs {
+		if seen[kv.Key] {
+			continue
+		}
+		seen[kv.Key] = true
+		if err := validateTree(tree, target, kv.Key); err != nil {
+			return "", err
+		}
 	}
 	out, err := toml.Marshal(tree)
 	if err != nil {
 		return "", err
 	}
+	data := append([]byte(setHeader), out...)
+	if err := checkTypes(base, target, data, kvs); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return "", err
 	}
-	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, append([]byte(setHeader), out...), 0o644); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		os.Remove(tmp)
+	if err := replaceFile(file, data, mode); err != nil {
 		return "", err
 	}
 	return target, nil
+}
+
+// linkTarget follows path's symlinks to the file they name, which may not
+// exist yet.
+func linkTarget(path string) (string, error) {
+	for range 40 {
+		fi, err := os.Lstat(path)
+		if os.IsNotExist(err) || (err == nil && fi.Mode()&os.ModeSymlink == 0) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		to, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(path), to)
+		}
+		path = to
+	}
+	return "", fmt.Errorf("%s: too many links", path)
+}
+
+func checkKey(key string) error {
+	if key == "" || strings.HasPrefix(key, ".") || strings.HasSuffix(key, ".") || strings.Contains(key, "..") {
+		return fmt.Errorf("bad key %q", key)
+	}
+	for _, part := range strings.Split(key, ".") {
+		if part == "" || strings.ContainsAny(part, " \t=#[]\"'") {
+			return fmt.Errorf("bad key %q", key)
+		}
+	}
+	return nil
+}
+
+// checkTypes refuses a wrong-typed value in the merged config with data as
+// the drop-in; other problems wait for the next load.
+func checkTypes(base, target string, data []byte, kvs []KV) error {
+	c, err := load(base, map[string][]byte{target: data})
+	if err != nil {
+		return nil
+	}
+	_, err = c.Settings("", "")
+	var te *TypeError
+	if !errors.As(err, &te) {
+		return nil
+	}
+	if strings.HasPrefix(te.Want, "a string") {
+		for _, kv := range kvs {
+			if kv.Key != te.Key {
+				continue
+			}
+			switch te.Got.(type) {
+			case int64, float64, bool:
+				return fmt.Errorf("%w; quote it: recall config set %s '\"%s\"'", te, kv.Key, kv.Value)
+			}
+		}
+	}
+	return te
 }
 
 func setLeaf(tree map[string]any, path []string, value any) {

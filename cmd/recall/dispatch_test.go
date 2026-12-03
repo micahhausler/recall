@@ -223,8 +223,29 @@ func TestExitCodesPassThrough(t *testing.T) {
 // config set parses no flags, so a value may start with a dash.
 func TestConfigSetTakesDashValue(t *testing.T) {
 	tempHome(t, "")
-	code, _, errText := capture(t, "config", "set", "recur.env", "-x")
+	code, _, errText := capture(t, "config", "set", "learn.bin", "-x")
 	if code != 0 || errText != "" {
-		t.Errorf("config set recur.env -x = %d, %q; want the value taken as a value", code, errText)
+		t.Errorf("config set learn.bin -x = %d, %q; want the value taken as a value", code, errText)
+	}
+}
+
+// A cross-key problem still writes, with a warning.
+func TestConfigSetWarnsCrossKey(t *testing.T) {
+	tempHome(t, "")
+	if code, _, errText := capture(t, "config", "set", "learn.retire_days", "abc"); code != 2 || !strings.Contains(errText, "wants an integer") {
+		t.Errorf("config set learn.retire_days abc = %d, %q; want a refusal", code, errText)
+	}
+	code, out, errText := capture(t, "config", "set", "store.kind", `"s3"`)
+	if code != 0 || !strings.Contains(out, "wrote store.kind") || !strings.HasPrefix(errText, "recall: warning: ") {
+		t.Errorf("config set store.kind s3 = %d, %q, %q; want a write and a warning", code, out, errText)
+	}
+}
+
+// A config that won't load after the write fails the set.
+func TestConfigSetFailsUnloadable(t *testing.T) {
+	tempHome(t, "host = \n")
+	code, out, errText := capture(t, "config", "set", "learn.retire_days", "8")
+	if code != 2 || !strings.Contains(out, "wrote learn.retire_days") || !strings.Contains(errText, "config.toml") {
+		t.Errorf("config set on a broken config = %d, %q, %q; want the write and a failure", code, out, errText)
 	}
 }

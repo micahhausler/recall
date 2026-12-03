@@ -180,17 +180,22 @@ func configGet(base, key string) int {
 	return 0
 }
 
-// configSet writes one key, then reloads so a bad value fails now, not
-// on the next run.
+// configSet writes one key, refusing a wrong-typed value, then fails on a
+// config that won't load and warns about any other problem.
 func configSet(base, home, key, value string) int {
 	target, err := config.Set(base, key, value)
 	if err != nil {
 		return fail(err)
 	}
-	if _, err := loadConfig(base); err != nil {
+	fmt.Printf("wrote %s to %s\n", key, tilde(target, home))
+	c, err := loadConfig(base)
+	if err != nil {
 		return fail(err)
 	}
-	fmt.Printf("wrote %s to %s\n", key, tilde(target, home))
+	h, _ := osHostname()
+	if _, err := c.Settings(home, shortHost(h)); err != nil {
+		fmt.Fprintf(os.Stderr, "recall: warning: %s\n", scrubOut(err.Error()))
+	}
 	return 0
 }
 

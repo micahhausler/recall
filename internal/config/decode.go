@@ -312,9 +312,20 @@ func (c *Config) boolKey(key string, dst *bool, err *error) {
 	}
 }
 
+// TypeError is a key whose value has the wrong type.
+type TypeError struct {
+	Origin    Origin
+	Key, Want string
+	Got       any
+}
+
+func (e *TypeError) Error() string {
+	return fmt.Sprintf("%s: %s wants %s, got %T", e.Origin, e.Key, e.Want, e.Got)
+}
+
 func (c *Config) typeErr(key, want string, got any) error {
 	o, _ := c.Origin(key)
-	return fmt.Errorf("%s: %s wants %s, got %T", o, key, want, got)
+	return &TypeError{Origin: o, Key: key, Want: want, Got: got}
 }
 
 func (c *Config) tableNames(prefix string) []string {

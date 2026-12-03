@@ -360,12 +360,10 @@ func (r *initRun) s3Confirmed() (code int, done bool) {
 
 // writeConfig writes the plan to the drop-in.
 func (r *initRun) writeConfig() error {
-	for _, kv := range r.plan {
-		if _, err := config.Set(r.base, kv.Key, kv.Value); err != nil {
+	if len(r.plan) > 0 {
+		if _, err := config.SetAll(r.base, r.plan); err != nil {
 			return err
 		}
-	}
-	if len(r.plan) > 0 {
 		say("config: set %d key(s) in %s\n", len(r.plan), tilde(filepath.Join(filepath.Dir(r.base), "config.d", config.SetFile), r.env.home))
 	}
 	return nil
