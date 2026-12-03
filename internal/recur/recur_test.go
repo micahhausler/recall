@@ -360,7 +360,7 @@ func TestLaunchdLifecycle(t *testing.T) {
 	home := t.TempDir()
 	s := testSetup(home)
 	plan, _ := syncLaunchd(t, s, jobs("a"), false)
-	if !reflect.DeepEqual(plan, []Action{{"add", "test.prefix.a"}}) {
+	if !reflect.DeepEqual(plan, []Action{{"add", "test.prefix.a", "a"}}) {
 		t.Fatalf("plan = %v", plan)
 	}
 	path := filepath.Join(AgentsDir(home), "test.prefix.a.plist")
@@ -387,7 +387,7 @@ func TestLaunchdLifecycle(t *testing.T) {
 
 	os.Remove(filepath.Join(loaded, "test.prefix.a")) // booted out by hand
 	plan, _ = syncLaunchd(t, s, jobs("a"), false)
-	if !reflect.DeepEqual(plan, []Action{{"load", "test.prefix.a"}}) {
+	if !reflect.DeepEqual(plan, []Action{{"load", "test.prefix.a", "a"}}) {
 		t.Errorf("plan = %v, want a load", plan)
 	}
 
@@ -396,7 +396,7 @@ func TestLaunchdLifecycle(t *testing.T) {
 	a.Schedule = "0 13 * * 1"
 	j["a"] = a
 	plan, _ = syncLaunchd(t, s, j, false)
-	if !reflect.DeepEqual(plan, []Action{{"update", "test.prefix.a"}}) {
+	if !reflect.DeepEqual(plan, []Action{{"update", "test.prefix.a", "a"}}) {
 		t.Errorf("plan = %v, want an update", plan)
 	}
 	data, _ = os.ReadFile(path)
@@ -405,7 +405,7 @@ func TestLaunchdLifecycle(t *testing.T) {
 	}
 
 	plan, _ = syncLaunchd(t, s, nil, false)
-	if !reflect.DeepEqual(plan, []Action{{"remove", "test.prefix.a"}}) {
+	if !reflect.DeepEqual(plan, []Action{{"remove", "test.prefix.a", "a"}}) {
 		t.Errorf("plan = %v, want a remove", plan)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -469,7 +469,7 @@ func TestLaunchdCheckChangesNothing(t *testing.T) {
 	fakeLaunchctl(t, false)
 	home := t.TempDir()
 	plan, _ := syncLaunchd(t, testSetup(home), jobs("a"), true)
-	if !reflect.DeepEqual(plan, []Action{{"add", "test.prefix.a"}}) {
+	if !reflect.DeepEqual(plan, []Action{{"add", "test.prefix.a", "a"}}) {
 		t.Fatalf("plan = %v", plan)
 	}
 	if _, err := os.Stat(AgentsDir(home)); !os.IsNotExist(err) {

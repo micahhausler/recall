@@ -138,50 +138,24 @@ func planSchedule(home string, after *config.Settings) (changes []schedChange, s
 	if err != nil {
 		return nil, false, err
 	}
-	setup, err := recur.LoadSetup(after, self, os.Getenv(config.EnvVar), home)
+	plan, _, err := recur.PlanSync(after, initScheduler, self, os.Getenv(config.EnvVar), home)
 	if err != nil {
 		return nil, false, err
 	}
-	sched, err := recur.New(initScheduler, setup)
-	if err != nil {
-		return nil, false, err
-	}
-	actions, err := sched.Sync(after.Recur.Jobs, true, io.Discard)
-	if err != nil {
-		return nil, false, err
-	}
-	re := replaced(actions)
 	var out []schedChange
 	// tz is listed only when it's the only change.
-	tz := schedChange{}
-	for _, a := range actions {
-		if v, ok := strings.CutPrefix(a.What, "CRON_TZ="); ok {
-			if tz.op = "timezone"; a.Op != "remove" {
-				tz.job = v
-			}
+	var tz *schedChange
+	for _, c := range plan.Changes {
+		if c.Op == "timezone" {
+			tz = &schedChange{op: c.Op, job: c.TZ}
 			continue
 		}
-		if a.Op == "rewrite" {
-			out = append(out, schedChange{op: "rewrite"})
-			continue
-		}
-		job := actionJob(a)
-		if job == "" || (re[job] && a.Op == "remove") {
-			continue
-		}
-		op := a.Op
-		switch {
-		case re[job]:
-			op = "update"
-		case op == "load":
-			op = "add"
-		}
-		out = append(out, schedChange{op: op, job: job})
+		out = append(out, schedChange{op: c.Op, job: c.Job})
 	}
-	if tz.op != "" && len(out) == 0 {
-		out = append(out, tz)
+	if tz != nil && len(out) == 0 {
+		out = append(out, *tz)
 	}
-	return out, len(actions) > 0, nil
+	return out, plan.Stale(), nil
 }
 
 // storeLabel names the store as the summary does: its directory, or its

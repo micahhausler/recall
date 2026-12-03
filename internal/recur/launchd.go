@@ -58,6 +58,9 @@ func (l *launchd) plist(j config.Job) (label string, data []byte, err error) {
 	return label, marshalPlist(d), nil
 }
 
+// job is the job a label belongs to.
+func (l *launchd) job(label string) string { return strings.TrimPrefix(label, l.Prefix+".") }
+
 func (l *launchd) domain() string {
 	return fmt.Sprintf("gui/%d", os.Getuid())
 }
@@ -121,9 +124,9 @@ func (l *launchd) Sync(jobs map[string]config.Job, check bool, out io.Writer) ([
 			if current != nil {
 				op = "update"
 			}
-			plan = append(plan, step{Action{op, label}, path, want[label]})
+			plan = append(plan, step{Action{op, label, l.job(label)}, path, want[label]})
 		case !loaded:
-			plan = append(plan, step{Action{"load", label}, path, want[label]})
+			plan = append(plan, step{Action{"load", label, l.job(label)}, path, want[label]})
 		case check:
 			fmt.Fprintf(out, "ok     %s  %s  (loaded, %s)\n", label, sched[label], config.Tilde(path, l.Home))
 		}
@@ -136,7 +139,7 @@ func (l *launchd) Sync(jobs map[string]config.Job, check bool, out io.Writer) ([
 	}
 	sort.Strings(removes)
 	for _, label := range removes {
-		plan = append(plan, step{Action{"remove", label}, have[label], nil})
+		plan = append(plan, step{Action{"remove", label, l.job(label)}, have[label], nil})
 	}
 
 	var actions []Action

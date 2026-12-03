@@ -575,13 +575,35 @@ func TestStatusDoctorUnreadableCrontab(t *testing.T) {
 	if out := f.run(t); !strings.Contains(out, "crontab -l: crontab: Permission denied") {
 		t.Errorf("status:\n%s", out)
 	}
-	c, err := config.Load(f.deps.base)
+	got := doctorTimer(f.env, doctorDeps{home: f.home, scheduler: "cron", self: statusSelf}, false)
+	if len(got) != 1 || !strings.Contains(got[0].problem, "crontab -l: crontab: Permission denied") ||
+		got[0].fix != "recall changes the crontab only once `crontab -l` succeeds: fix what it says; only if `crontab -l` says you have none, `crontab /dev/null` creates an empty one" {
+		t.Errorf("doctor = %+v", got)
+	}
+}
+
+// A changed launchd job reads as an update in doctor.
+func TestDoctorTimerLaunchdUpdate(t *testing.T) {
+	f := newStatusFixture(t, doctorTimerTOML)
+	dir := t.TempDir()
+	script := "#!/bin/sh\nD=\"$(dirname \"$0\")\"\nl() { b=\"${1##*/}\"; echo \"${b%.plist}\"; }\ncase \"$1\" in\nprint) [ -e \"$D/$(l \"$2\").on\" ] || exit 113 ;;\nbootout) rm -f \"$D/$(l \"$2\").on\" ;;\nbootstrap) touch \"$D/$(l \"$3\").on\" ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(dir, "launchctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, sched, err := recur.PlanSync(f.env.settings, "launchd", statusSelf, "", f.home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := doctorTimer(c, f.env, doctorDeps{home: f.home, scheduler: "cron", self: statusSelf}, false)
-	if len(got) != 1 || !strings.Contains(got[0].problem, "crontab -l: crontab: Permission denied") ||
-		got[0].fix != "recall changes the crontab only once `crontab -l` succeeds: fix what it says; only if `crontab -l` says you have none, `crontab /dev/null` creates an empty one" {
+	if _, err := sched.Sync(f.env.settings.Recur.Jobs, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	j := f.env.settings.Recur.Jobs[config.SyncJob]
+	j.Schedule = "0 13 * * 1"
+	f.env.settings.Recur.Jobs[config.SyncJob] = j
+	got := doctorTimer(f.env, doctorDeps{home: f.home, scheduler: "launchd", self: statusSelf}, true)
+	if len(got) != 1 || got[0].fix != "doctor updates the timer" || got[0].ask != "Update the timer?" ||
+		len(got[0].detail) != 1 || got[0].detail[0] != "installed, out of date: "+config.RecurPrefix+"."+config.SyncJob {
 		t.Errorf("doctor = %+v", got)
 	}
 }

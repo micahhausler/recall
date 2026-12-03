@@ -27,9 +27,9 @@ type Setup struct {
 }
 
 // Action is one planned change; Op is add, update, load, remove, or rewrite.
+// Job is the job it is about, "" for CRON_TZ and the layout rewrite.
 type Action struct {
-	Op   string
-	What string
+	Op, What, Job string
 }
 
 // Scheduler reconciles declared jobs with one platform's actual state.
