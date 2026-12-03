@@ -99,6 +99,7 @@ func gates(env *Env, repos []learn.Repo, taken []string, ledger *learn.Ledger) l
 	return learn.Gates{
 		Readers: readers, Own: own,
 		Targets: l.Targets, Repos: repos, Home: env.Home, RepoNotes: RepoNotesDir(env.Settings),
+		Layout:        RepoLayout(),
 		NoteHarnesses: config.RepoNoteHarnesses(env.Settings.Harnesses),
 		Skills:        l.Skills, Bin: l.Bin, Settings: l.Settings,
 		Taken: taken, Budget: l.Budget, Public: env.Settings.Keep.Public,

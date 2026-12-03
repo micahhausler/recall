@@ -12,6 +12,12 @@ import (
 	"github.com/micahhausler/recall/internal/store"
 )
 
+// RepoLayout is where the known harnesses look inside a repo.
+func RepoLayout() learn.RepoLayout {
+	root, rules, nested, settings := config.RepoLayout()
+	return learn.RepoLayout{Root: root, Rules: rules, Nested: nested, Settings: settings}
+}
+
 // Repos finds the context files of each learn.repos checkout, then the
 // repo notes under learn.repo_notes. An entry that isn't a git checkout is an
 // error, not a skip: a typo here would silently send a repo's lessons to
@@ -28,7 +34,7 @@ func Repos(ctx context.Context, env *Env) ([]learn.Repo, error) {
 			continue
 		}
 		seen[root] = true
-		repo, err := learn.DiscoverRepo(root)
+		repo, err := learn.DiscoverRepo(root, RepoLayout())
 		if err != nil {
 			return nil, fmt.Errorf("learn.repos: %s: %w", config.Tilde(path, env.Home), err)
 		}

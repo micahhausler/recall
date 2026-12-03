@@ -6,7 +6,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/store"
 )
 
@@ -18,7 +17,7 @@ func ReadClaim(ctx context.Context, st store.Store) (string, error) {
 		return claim, err
 	}
 	claim, err = readKey(ctx, st, store.ProposerKey)
-	if archive.IsDenied(err) {
+	if store.IsDenied(err) {
 		return "", nil
 	}
 	return claim, err
@@ -66,7 +65,7 @@ func MoveClaim(ctx context.Context, st store.Store, host string) error {
 // passDenied drops a refused write of ProposerKey, which a run policy from
 // an older release doesn't grant.
 func passDenied(err error) error {
-	if archive.IsDenied(err) || errors.Is(err, store.ErrExists) {
+	if store.IsDenied(err) || errors.Is(err, store.ErrExists) {
 		return nil
 	}
 	return err

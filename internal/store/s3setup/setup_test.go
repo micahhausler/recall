@@ -1,4 +1,4 @@
-package archive
+package s3setup
 
 import (
 	"bytes"
@@ -238,10 +238,10 @@ func TestWriteCheck(t *testing.T) {
 // An AssumeRole 403 while getting credentials isn't a refused S3 call.
 func TestIsDeniedSkipsCredsFailures(t *testing.T) {
 	sts := errors.New("operation error S3: PutObject, get identity: get credentials: failed to refresh cached credentials, operation error STS: AssumeRole, https response error StatusCode: 403, api error AccessDenied: not authorized")
-	if IsDenied(sts) || IsDenied(store.CredsError("recall-run", sts)) {
+	if store.IsDenied(sts) || store.IsDenied(store.CredsError("recall-run", sts)) {
 		t.Error("a credentials failure reads as a refusal")
 	}
-	if !IsDenied(errors.New("operation error S3: PutObject, https response error StatusCode: 403, api error AccessDenied: Access Denied")) {
+	if !store.IsDenied(errors.New("operation error S3: PutObject, https response error StatusCode: 403, api error AccessDenied: Access Denied")) {
 		t.Error("an S3 refusal doesn't read as one")
 	}
 }

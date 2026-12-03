@@ -14,7 +14,7 @@ import (
 
 	"github.com/micahhausler/recall"
 	"github.com/micahhausler/recall/internal/config"
-	"github.com/micahhausler/recall/internal/harness/kiro"
+	"github.com/micahhausler/recall/internal/kiropower"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/model/runners"
 )
@@ -112,7 +112,7 @@ func initKiroPower(ctx context.Context, w io.Writer, s *config.Settings) bool {
 		return false
 	}
 	power := recall.KiroPower()
-	names, err := kiro.PowerSkills(power)
+	names, err := kiropower.PowerSkills(power)
 	if err != nil {
 		fmt.Fprintf(w, "warning: couldn't read the Kiro power built into recall: %v\n", err)
 		return false
@@ -122,7 +122,7 @@ func initKiroPower(ctx context.Context, w io.Writer, s *config.Settings) bool {
 		fmt.Fprintf(w, "warning: %s isn't on PATH, so Kiro doesn't have the %s; rerun `recall init` once it is\n", kiroPowerCLI, skills)
 		return false
 	}
-	line, err := kiro.InstallPower(ctx, kiroPowerCLI, power)
+	line, err := kiropower.InstallPower(ctx, kiroPowerCLI, power)
 	if err != nil {
 		fmt.Fprintf(w, "warning: couldn't install the %s into Kiro: %v\n", skills, err)
 		return false

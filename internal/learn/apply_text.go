@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -157,8 +158,14 @@ func (a *Applier) textFiles(plan *Plan, m mapping) *textFiles {
 			}
 		}
 	}
+	var names []string
+	for _, f := range a.Layout.Root {
+		names = append(names, filepath.Base(f))
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
 	for _, w := range m.wts {
-		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		for _, name := range names {
 			add(filepath.Join(w.Dir, name), w, false)
 		}
 	}

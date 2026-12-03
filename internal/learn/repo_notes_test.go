@@ -162,7 +162,7 @@ func TestRepoNoteEndToEnd(t *testing.T) {
 	base := review.Resolve(t.TempDir())
 	notes := liveRepo(t, base, "notes", map[string]string{"CLAUDE.md": "# Notes\n", "repo-notes/README.md": "Repo notes.\n"})
 	upstream := liveRepo(t, base, "upstream", map[string]string{"CLAUDE.md": "# Upstream\n", "main.go": "package main\n"})
-	repo, err := DiscoverRepo(notes)
+	repo, err := DiscoverRepo(notes, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestRepoNoteEndToEnd(t *testing.T) {
 	before := snapshot(t, upstream)
 	editor := &model.FakeEditor{Apply: fakeApply("- Quote separators.")}
 	pub := &review.Fake{}
-	a := &Applier{Gates: Gates{Targets: []string{global}, Repos: []Repo{repo}, Home: base, RepoNotes: noteDir, NoteHarnesses: []string{"claude"}, Ledger: &Ledger{}},
+	a := &Applier{Gates: Gates{Layout: testLayout, Targets: []string{global}, Repos: []Repo{repo}, Home: base, RepoNotes: noteDir, NoteHarnesses: []string{"claude"}, Ledger: &Ledger{}},
 		Editor: editor, Model: "sonnet", Publisher: pub, Clock: fakeClock}
 	plan, err := a.Plan(ctx, dir)
 	if err != nil {

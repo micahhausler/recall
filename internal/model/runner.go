@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	"github.com/micahhausler/recall/internal/config"
-	"github.com/micahhausler/recall/internal/hook"
 )
 
 // Usage is what one call cost. The harness CLI reports it, so there's no
@@ -121,11 +120,6 @@ type Editor interface {
 	// final text and what the call cost.
 	Edit(ctx context.Context, call Call, input string, dirs []string) (string, Usage, error)
 }
-
-// HookGuard is set in the environment of every harness run recall starts.
-// The harness fires its session hooks for a headless run too, and recall's
-// own hooks (internal/hook) do nothing when they see it.
-const HookGuard = hook.Guard
 
 // ErrRefusal is a run the model or its safeguards declined; the input, not
 // the runner, is the problem, so a smaller input may still go through.

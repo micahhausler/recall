@@ -395,7 +395,7 @@ func TestRepoGraduateWritesRepoSettings(t *testing.T) {
 		"CLAUDE.md": "# Project\n\n- Ask before a push.\n- Never force-push.\n",
 	})
 	kit := liveRepo(t, base, "kit", map[string]string{"bin/README.md": "scripts\n"})
-	repo, err := DiscoverRepo(project)
+	repo, err := DiscoverRepo(project, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,6 +428,7 @@ func TestRepoGraduateWritesRepoSettings(t *testing.T) {
 			"Applied[graduate]: Block force pushes -- " + script, nil
 	}}
 	a := &Applier{
+		Layout: testLayout,
 		Editor: editor, Model: "sonnet", Publisher: pub,
 		Repos: []Repo{repo}, Home: base, Clock: fakeClock, RequireOwnerEvidence: true,
 		Bin: filepath.Join(kit, "bin"), Skills: filepath.Join(kit, "skills"),

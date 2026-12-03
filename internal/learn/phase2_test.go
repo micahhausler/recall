@@ -24,11 +24,11 @@ func TestPhase2GateRepoLessonEndToEnd(t *testing.T) {
 	base := review.Resolve(t.TempDir())
 	alpha := liveRepo(t, base, "alpha", map[string]string{"CLAUDE.md": "# Alpha\n\n- one\n"})
 	beta := liveRepo(t, base, "beta", map[string]string{"CLAUDE.md": "# Beta\n\n- two\n"})
-	repoA, err := DiscoverRepo(alpha)
+	repoA, err := DiscoverRepo(alpha, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	repoB, err := DiscoverRepo(beta)
+	repoB, err := DiscoverRepo(beta, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestPhase2GateRepoLessonEndToEnd(t *testing.T) {
 		}
 		return "Applied[add]: Quote separators -- " + at, nil
 	}}
-	a := &Applier{Editor: editor, Model: "sonnet", Publisher: review.Branch{},
+	a := &Applier{Layout: testLayout, Editor: editor, Model: "sonnet", Publisher: review.Branch{},
 		Repos: []Repo{repoA, repoB}, Home: base, Clock: fakeClock, RequireOwnerEvidence: true}
 	plan, err := a.Plan(ctx, dir)
 	if err != nil {

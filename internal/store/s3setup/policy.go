@@ -1,4 +1,4 @@
-package archive
+package s3setup
 
 import (
 	"context"
@@ -118,7 +118,7 @@ func WriteCheck(ctx context.Context, w ObjectWriter, bucket, region, host string
 		if store.CredsFailure(err) {
 			return err
 		}
-		if IsDenied(err) {
+		if store.IsDenied(err) {
 			return fmt.Errorf("writing %s was refused; the run profile needs %s", key, grant("s3:PutObject"))
 		}
 		return fmt.Errorf("writing %s: %s", key, SDKLine(err))
@@ -127,7 +127,7 @@ func WriteCheck(ctx context.Context, w ObjectWriter, bucket, region, host string
 		if store.CredsFailure(err) {
 			return err
 		}
-		if IsDenied(err) {
+		if store.IsDenied(err) {
 			return fmt.Errorf("deleting %s was refused; the run profile needs %s", key, grant("s3:DeleteObject"))
 		}
 		return fmt.Errorf("deleting %s: %s", key, SDKLine(err))

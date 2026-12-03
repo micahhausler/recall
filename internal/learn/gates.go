@@ -18,6 +18,8 @@ type Gates struct {
 	Targets []string
 	Repos   []Repo
 	Home    string
+	// Layout is where the harnesses look inside a repo.
+	Layout RepoLayout
 	// Repo notes is the directory of the owner's files of rules for repos
 	// recall doesn't change (learn.repo_notes); empty offers none. Repos
 	// holds the repo notes that exist, and the reduce and apply add the ones

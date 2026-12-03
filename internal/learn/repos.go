@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -65,23 +66,33 @@ type RepoFile struct {
 	New bool
 }
 
-// rootFiles are the context files a harness loads for a whole repo, in the
-// order a harness prefers them.
-var rootFiles = []string{"CLAUDE.md", filepath.Join(".claude", "CLAUDE.md"), "AGENTS.md"}
+// RepoLayout is where the harnesses look inside a repo, as slash paths
+// relative to its root.
+type RepoLayout struct {
+	// Root are the context files a harness loads for the whole repo, in
+	// the order a harness prefers them.
+	Root []string
+	// Rules is the directory of path-scoped rules files.
+	Rules string
+	// Nested are the names of a directory's own context file.
+	Nested []string
+	// Settings is the repo's harness settings file.
+	Settings string
+}
 
 // nestedDepth is how far below the root a directory's own CLAUDE.md or
 // AGENTS.md is looked for.
 const nestedDepth = 3
 
 // DiscoverRepo finds a checkout's tracked context files: the root files a
-// harness loads at launch, path-scoped rules under .claude/rules, and a
-// directory's own CLAUDE.md or AGENTS.md a few levels down. Only files git
+// harness loads at launch, path-scoped rules under the rules directory,
+// and a directory's own context file a few levels down. Only files git
 // tracks count: review stages edits in a worktree, where an untracked or
 // ignored file doesn't exist, and a checkout at ~ would otherwise pull in
 // every context file under the home directory. Two names for one file,
 // such as a symlink, count once. A repo with no root file offers a new
-// CLAUDE.md, unless an untracked file already sits there.
-func DiscoverRepo(root string) (Repo, error) {
+// first root file, unless an untracked file already sits there.
+func DiscoverRepo(root string, layout RepoLayout) (Repo, error) {
 	root = review.Resolve(root)
 	repo := Repo{Root: root}
 	if _, remote := LocateCheckout("")(root); remote != "" {
@@ -104,20 +115,21 @@ func DiscoverRepo(root string) (Repo, error) {
 	for _, rel := range tracked {
 		isTracked[rel] = true
 	}
-	for _, name := range rootFiles {
+	for _, name := range layout.Root {
+		name = filepath.FromSlash(name)
 		path := filepath.Join(root, name)
 		if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() && isTracked[name] {
 			add(path, nil)
 		}
 	}
-	if len(repo.Files) == 0 {
-		path := filepath.Join(root, rootFiles[0])
+	if len(repo.Files) == 0 && len(layout.Root) > 0 {
+		path := filepath.Join(root, filepath.FromSlash(layout.Root[0]))
 		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 			repo.Files = append(repo.Files, RepoFile{Path: path, New: true})
 		}
 	}
 
-	rules := filepath.Join(".claude", "rules") + string(filepath.Separator)
+	rules := filepath.FromSlash(layout.Rules) + string(filepath.Separator)
 	var scoped, nested []string
 	for _, rel := range tracked {
 		path := filepath.Join(root, rel)
@@ -125,9 +137,9 @@ func DiscoverRepo(root string) (Repo, error) {
 			continue
 		}
 		switch {
-		case strings.HasPrefix(rel, rules) && strings.HasSuffix(rel, ".md"):
+		case layout.Rules != "" && strings.HasPrefix(rel, rules) && strings.HasSuffix(rel, ".md"):
 			scoped = append(scoped, path)
-		case nestedContextFile(rel):
+		case nestedContextFile(rel, layout.Nested):
 			nested = append(nested, path)
 		}
 	}
@@ -143,11 +155,10 @@ func DiscoverRepo(root string) (Repo, error) {
 }
 
 // nestedContextFile says whether rel, a tracked path, is a directory's own
-// CLAUDE.md or AGENTS.md below the root: no deeper than nestedDepth
+// context file, one of names, below the root: no deeper than nestedDepth
 // directories, and outside hidden, node_modules, and vendor directories.
-func nestedContextFile(rel string) bool {
-	name := filepath.Base(rel)
-	if name != "CLAUDE.md" && name != "AGENTS.md" {
+func nestedContextFile(rel string, names []string) bool {
+	if !slices.Contains(names, filepath.Base(rel)) {
 		return false
 	}
 	dirs := strings.Split(filepath.Dir(rel), string(filepath.Separator))

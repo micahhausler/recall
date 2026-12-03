@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/micahhausler/recall/internal/hook"
 )
 
 // ScratchDir is an empty directory for a run that needs no files, and the
@@ -43,7 +45,7 @@ type Cmd struct {
 	Timeout time.Duration
 }
 
-// Run runs c with Input on stdin and HookGuard set, and returns its
+// Run runs c with Input on stdin and hook.Guard set, and returns its
 // stdout, its trimmed stderr, and its exit error.
 func (c Cmd) Run(ctx context.Context) ([]byte, string, error) {
 	timeout := c.Timeout
@@ -58,7 +60,7 @@ func (c Cmd) Run(ctx context.Context) ([]byte, string, error) {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.Contains(c.Unset, name)
 	})
-	cmd.Env = append(env, HookGuard)
+	cmd.Env = append(env, hook.Guard)
 	cmd.Stdin = strings.NewReader(c.Input)
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out

@@ -344,7 +344,7 @@ func (a *Applier) routeGraduate(r *Route, rootOf func(string) string, ignoredAt 
 		// a global rule's needs learn.settings.
 		switch {
 		case repo != nil:
-			settings = review.Resolve(filepath.Join(repo.Root, ".claude", "settings.json"))
+			settings = review.Resolve(filepath.Join(repo.Root, filepath.FromSlash(a.Layout.Settings)))
 		case a.Settings == "":
 			r.Skip = "learn.settings isn't set, so there is no settings file to put a " + e.Kind + " in"
 		case ignoredAt(review.Resolve(a.Settings)):

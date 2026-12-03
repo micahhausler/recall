@@ -115,7 +115,7 @@ func TestPhase4GateReplayRetiresRuleCurrentModelFollowsUnprompted(t *testing.T) 
 		}
 		return "Applied[retire]: " + title + " -- " + at, nil
 	}}
-	a := &Applier{Editor: editor, Model: "sonnet", Publisher: review.Branch{},
+	a := &Applier{Layout: testLayout, Editor: editor, Model: "sonnet", Publisher: review.Branch{},
 		Targets: []string{target}, Home: base, Clock: fakeClock, Ledger: ledger}
 	plan, err := a.Plan(ctx, dir)
 	if err != nil {

@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/loop"
+	"github.com/micahhausler/recall/internal/state"
 )
 
 // initBackfill observes window's sessions, prints the report, and with
@@ -35,7 +35,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 	}
 	// One pass at a time: a sync takes the same lock.
 	dir := hookStateDir(env)
-	release, ok := hook.Lock(filepath.Join(dir, "hook.lock"), workerStale, env.clk.Now())
+	release, ok := state.Lock(filepath.Join(dir, "hook.lock"), workerStale, env.clk.Now())
 	if !ok {
 		say("backfill: a sync is running; it observes these sessions instead\n")
 		return false

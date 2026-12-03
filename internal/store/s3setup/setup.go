@@ -1,4 +1,6 @@
-package archive
+// Package s3setup is init's S3 setup: the bucket, the IAM policies its
+// profiles need, the write check, and the account credentials name.
+package s3setup
 
 import (
 	"context"
@@ -10,7 +12,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"github.com/aws/smithy-go"
 	"github.com/micahhausler/aws-iam-policy/policy"
 
 	"github.com/micahhausler/recall/internal/store"
@@ -76,9 +77,9 @@ func (b *Bucket) Exists(ctx context.Context) (bool, error) {
 		return true, nil
 	case store.CredsFailure(err):
 		return false, err
-	case IsNotFound(err):
+	case store.IsNotFound(err):
 		return false, nil
-	case IsDenied(err):
+	case store.IsDenied(err):
 		return false, fmt.Errorf("HeadBucket on %s was refused: the name is another account's, or the setup profile lacks s3:ListBucket on %s", b.Name, BucketARN(b.Name, b.Region))
 	}
 	return false, fmt.Errorf("HeadBucket on %s: %s", b.Name, SDKLine(err))
@@ -138,7 +139,7 @@ func callErr(call, grant string, err error) error {
 	if store.CredsFailure(err) {
 		return err
 	}
-	if IsDenied(err) {
+	if store.IsDenied(err) {
 		return fmt.Errorf("%s was refused; the setup profile needs %s", call, grant)
 	}
 	return fmt.Errorf("%s: %s", call, SDKLine(err))
@@ -154,34 +155,6 @@ func checkHost(host string) error {
 		return fmt.Errorf("host %q can't name a write-check key: it is empty or holds /, \\, or ..", host)
 	}
 	return nil
-}
-
-// IsDenied reports a 403 or AccessDenied from S3; a failure to get
-// credentials, such as an AssumeRole 403, isn't one.
-func IsDenied(err error) bool {
-	if err == nil || store.CredsFailure(err) || store.Safe(err, "") != err {
-		return false
-	}
-	var ae smithy.APIError
-	if errors.As(err, &ae) && (ae.ErrorCode() == "AccessDenied" || ae.ErrorCode() == "Forbidden") {
-		return true
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "AccessDenied") || strings.Contains(msg, "StatusCode: 403") || strings.Contains(msg, "Forbidden")
-}
-
-// IsNotFound reports a 404, NotFound, or NoSuchBucket.
-func IsNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	var nf *types.NotFound
-	var nb *types.NoSuchBucket
-	if errors.As(err, &nf) || errors.As(err, &nb) {
-		return true
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "StatusCode: 404") || strings.Contains(msg, "NotFound") || strings.Contains(msg, "NoSuchBucket")
 }
 
 // LastLine is an error's last line.
