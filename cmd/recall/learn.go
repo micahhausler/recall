@@ -12,16 +12,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
-	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/events"
-	"github.com/micahhausler/recall/internal/evidence"
 	"github.com/micahhausler/recall/internal/extension"
-	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/lint"
 	"github.com/micahhausler/recall/internal/loop"
@@ -346,78 +342,6 @@ func execLearn(cmd string, o learnOpts) int {
 	}
 }
 
-// loadRepos finds the context files of each learn.repos checkout, then the
-// repo notes under learn.repo_notes. An entry that isn't a git checkout is an
-// error, not a skip: a typo here would silently send a repo's lessons to
-// the global files.
-func loadRepos(ctx context.Context, env *archiveEnv) ([]learn.Repo, error) {
-	var repos []learn.Repo
-	seen := map[string]bool{}
-	for _, path := range env.settings.Learn.Repos {
-		root, ok := review.RepoRoot(ctx, path)
-		if !ok {
-			return nil, fmt.Errorf("learn.repos: %s isn't in a git checkout", tilde(path, env.home))
-		}
-		if seen[root] {
-			continue
-		}
-		seen[root] = true
-		repo, err := learn.DiscoverRepo(root)
-		if err != nil {
-			return nil, fmt.Errorf("learn.repos: %s: %w", tilde(path, env.home), err)
-		}
-		repos = append(repos, repo)
-	}
-	dir := repoNotesDir(env)
-	if dir == "" {
-		return repos, nil
-	}
-	if _, ok := review.RepoRoot(ctx, existingAncestor(dir)); !ok {
-		return nil, fmt.Errorf("learn.repo_notes: %s isn't in a git checkout, so no review could stage a change to it", tilde(dir, env.home))
-	}
-	notes, err := learn.DiscoverRepoNotes(dir)
-	if err != nil {
-		return nil, fmt.Errorf("learn.repo_notes: %w", err)
-	}
-	return append(repos, notes...), nil
-}
-
-// existingAncestor is dir or its nearest parent that exists, so a repo
-// notes directory not made yet still finds its checkout.
-func existingAncestor(dir string) string {
-	for {
-		if _, err := os.Stat(dir); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return dir
-		}
-		dir = parent
-	}
-}
-
-// repoNotesDir is learn.repo_notes with symlinks resolved; "" when off.
-func repoNotesDir(env *archiveEnv) string {
-	dir := env.settings.Learn.RepoNotes
-	if dir == "" {
-		return ""
-	}
-	return review.Resolve(dir)
-}
-
-// evidenceRepos are the repositories an evidence source scans: the origins
-// of the learn.repos checkouts, the only repos the loop may read.
-func evidenceRepos(repos []learn.Repo) []string {
-	var slugs []string
-	for _, r := range repos {
-		if r.Remote != "" && !r.RepoNote {
-			slugs = append(slugs, r.Remote)
-		}
-	}
-	return slugs
-}
-
 // ledgerTargets are the files whose bullets are rules: the global targets
 // and every existing context file of the listed repos.
 func ledgerTargets(env *archiveEnv, repos []learn.Repo) []string {
@@ -429,7 +353,7 @@ func ledgerTargets(env *archiveEnv, repos []learn.Repo) []string {
 }
 
 func learnTargets(ctx context.Context, env *archiveEnv) int {
-	repos, err := loadRepos(ctx, env)
+	repos, err := Repos(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
@@ -453,43 +377,12 @@ func learnTargets(ctx context.Context, env *archiveEnv) int {
 			fmt.Printf("%-9s  %s%s  [%s]\n", kind, tilde(f.Path, env.home), note, name)
 		}
 	}
-	if dir := repoNotesDir(env); dir != "" {
+	if dir := RepoNotesDir(env.settings); dir != "" {
 		fmt.Printf("%-9s  %s  (new repo notes go here, one file per repo)\n", "notes", tilde(dir, env.home)+string(filepath.Separator))
 	} else {
 		fmt.Printf("%-9s  off (learn.repo_notes)\n", "notes")
 	}
 	return 0
-}
-
-// syncedLedger loads the rule ledger against the store's newest version
-// (docs/learning.md): on the reducer the local file is authoritative and is
-// restored from the store when it is gone; on every other host it is a cache
-// of the store's copy, so the rule ids this host shows the model are the
-// reducer's.
-//
-// strict says a failure folding other hosts' review objects fails the run.
-// The reduce and apply paths set it: both hold a proposal back when a
-// pending review matches it, so a review missed there re-proposes or
-// re-publishes a change that is still open for review. Map, rules sync,
-// age, and reviews only read rules or refresh verdicts, so there a
-// transient store error is a warning and the sync keeps what it read.
-func syncedLedger(ctx context.Context, env *archiveEnv, st store.Store, strict bool) (*learn.Ledger, error) {
-	reducer, err := loop.ReadClaim(ctx, st)
-	if err != nil {
-		return nil, err
-	}
-	return learn.SyncLedger(ctx, st, config.LedgerPath(env.home), env.settings.Host, reducer, strict, os.Stderr)
-}
-
-// observeLedger is the synced ledger, or this machine's copy when the
-// store can't answer, so observe and report still run.
-func observeLedger(ctx context.Context, env *archiveEnv, st store.Store, pending *store.Pending) (*learn.Ledger, error) {
-	ledger, err := syncedLedger(ctx, env, st, false)
-	if err == nil || pending == nil {
-		return ledger, err
-	}
-	fmt.Fprintf(os.Stderr, "recall: warning: couldn't read the rule ledger from the store (%s); using this machine's copy\n", scrubOut(err.Error()))
-	return learn.LoadLedger(config.LedgerPath(env.home))
 }
 
 // publishStoreLedger writes the ledger to the store as its newest version,
@@ -574,7 +467,7 @@ func grantHint(err error) string {
 // loadLedgerAndHits loads the synced ledger with every harness's rule hits
 // applied, and returns the observations it read alongside it.
 func loadLedgerAndHits(ctx context.Context, env *archiveEnv, st store.Store, strict bool) (*learn.Ledger, []learn.SessionObservations, error) {
-	ledger, err := syncedLedger(ctx, env, st, strict)
+	ledger, err := SyncedLedger(ctx, env.loop(), st, strict)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -609,515 +502,32 @@ func loadLedgerAndHits(ctx context.Context, env *archiveEnv, st store.Store, str
 	return ledger, window, nil
 }
 
-// mapJob is one session waiting for the map step.
-type mapJob struct {
-	m        *learn.Mapper
-	harness  string
-	session  string
-	evs      []events.Event
-	label    string
-	readFrom string // the archive key, for a session read from the store
-}
-
-// mapRun is one observe pass: the counts it reports and the failure
-// streak that stops it. Workers share it under mu.
-type mapRun struct {
-	mu sync.Mutex
-	// mapped sessions were observed; judged ones were only judged against
-	// rules, their observations already cached.
-	mapped, judged, cached, skipped, failed, partial, streak int
-	// chars is the input a dry run's calls would send.
-	chars  int
-	cancel context.CancelFunc
-	// done of total sessions are finished; progress, when set, hears each
-	// one, outside mu.
-	done, total int
-	progress    func(done, total int)
-}
-
-// step is the progress prefix of a session's line: how many of the pass's
-// sessions are finished, this one included. Called under mu.
-func (r *mapRun) step() string {
-	if r.total == 0 {
-		return ""
-	}
-	return fmt.Sprintf("[%d/%d] ", r.done, r.total)
-}
-
-// inWindow reports whether any of a session's events fall at or after
-// cutoff (an RFC 3339 UTC string).
-func inWindow(evs []events.Event, cutoff string) bool {
-	for _, e := range evs {
-		if e.Timestamp >= cutoff {
-			return true
-		}
-	}
-	return false
-}
-
-// datedEvents reports whether any of a session's events carries a
-// timestamp; a session with none can't be placed in a bounded window.
-func datedEvents(evs []events.Event) bool {
-	for _, e := range evs {
-		if e.Timestamp != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// takeSession says whether the map reads a session. One in the window is
-// read. One whose events carry no timestamps falls out of every window,
-// even --since all, if judged by timestamp alone; so an unbounded window
-// (all) takes it, and it maps as undated, while a bounded window skips and
-// counts it for the caller's one warning.
-func takeSession(evs []events.Event, cutoff string, all bool, undatedSkipped *int) bool {
-	if inWindow(evs, cutoff) {
-		return true
-	}
-	if datedEvents(evs) {
-		return false
-	}
-	if all {
-		return true
-	}
-	*undatedSkipped++
-	return false
-}
-
-func newJob(m *learn.Mapper, harnessName, session string, evs []events.Event) mapJob {
-	return mapJob{m: m, harness: harnessName, session: session, evs: evs,
-		label: harnessName + "/" + session + " @" + m.Host}
-}
-
-// dryRun reports what mapping the job would do, without a model call.
-func (r *mapRun) dryRun(ctx context.Context, j mapJob) {
-	observe, judge, chars, err := j.m.WouldSend(ctx, j.harness, j.session, j.evs)
-	r.chars += chars
-	switch {
-	case err != nil:
-		fmt.Fprintf(os.Stderr, "recall: %s: %v (skipped)\n", j.label, err)
-		r.skipped++
-	case observe:
-		fmt.Printf("would map %s (%d events)\n", j.label, len(j.evs))
-		r.mapped++
-	case judge:
-		fmt.Printf("would judge %s against rules it hasn't seen (%d events)\n", j.label, len(j.evs))
-		r.judged++
-	default:
-		r.cached++
-	}
-}
-
-// work maps one job and records the result.
-func (r *mapRun) work(ctx context.Context, j mapJob) {
-	res, err := j.m.MapSession(ctx, j.harness, j.session, j.evs)
-	r.mu.Lock()
-	r.done++
-	done := r.done
-	r.record(ctx, j, res, err)
-	r.mu.Unlock()
-	if r.progress != nil && ctx.Err() == nil {
-		r.progress(done, r.total)
-	}
-}
-
-// record counts and reports one mapped session. Called under mu.
-func (r *mapRun) record(ctx context.Context, j mapJob, res *learn.Mapped, err error) {
-	if err != nil {
-		if ctx.Err() != nil {
-			return // stopped on purpose; not this session's failure
-		}
-		// One session the model can't read doesn't stop the rest; it isn't
-		// cached, so the next run retries it. A run of failures in a row
-		// looks like auth or an outage, so stop rather than spend on it.
-		fmt.Fprintf(os.Stderr, "recall: %v (failed)\n", err) // names the session
-		r.failed++
-		r.streak++
-		if r.streak == maxFailStreak {
-			fmt.Fprintf(os.Stderr, "recall: %d sessions failed in a row; stopping\n", r.streak)
-			r.cancel()
-		}
-		return
-	}
-	r.streak = 0
-	hits := 0
-	if res.Hits != nil {
-		hits = len(res.Hits.Hits)
-	}
-	switch {
-	case res.Observed:
-		r.mapped++
-		note := ""
-		if p := res.Observations.Partial; p != nil {
-			note = fmt.Sprintf("; %s: read the first %d of %d prompts", p.Reason, p.Prompts, p.Of)
-			r.partial++
-		}
-		fmt.Printf("%sobserved %s: %d observation(s), %d rule hit(s) (%s%s)\n",
-			r.step(), j.label, len(res.Observations.Observations), hits, res.Usage, note)
-	case res.Judged:
-		r.judged++
-		fmt.Printf("%sjudged %s: %d rule hit(s) (%s)\n", r.step(), j.label, hits, res.Usage)
-	default:
-		r.cached++
-	}
-}
-
-// runAll maps the jobs with workers running at once, in order, until done
-// or stopped by a failure streak.
-func (r *mapRun) runAll(ctx context.Context, jobs []mapJob, workers int) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	r.cancel = cancel
-	ch := make(chan mapJob)
-	var wg sync.WaitGroup
-	for range max(workers, 1) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := range ch {
-				r.work(ctx, j)
-			}
-		}()
-	}
-feed:
-	for _, j := range jobs {
-		select {
-		case ch <- j:
-		case <-ctx.Done():
-			break feed
-		}
-	}
-	close(ch)
-	wg.Wait()
-}
-
 // learnMap maps the window's sessions and reads the evidence sources.
 func learnMap(ctx context.Context, env *archiveEnv, runner model.Runner, since string, limit int, dryRun, fromArchives bool,
 	idle time.Duration) int {
-	p, err := planMap(ctx, env, runner, since, limit, fromArchives, idle)
+	cutoff, err := parseSince(since, env.clk.Now())
+	if err != nil {
+		return fail(err)
+	}
+	p, err := PlanObserve(ctx, env.loop(), ObserveOptions{Runner: runner, Since: cutoff, Limit: limit, Idle: idle, Archives: fromArchives})
 	if err != nil {
 		return fail(err)
 	}
 	if dryRun {
-		return p.dryRun(ctx)
-	}
-	return p.execute(ctx, nil)
-}
-
-// mapPass is one observe pass, planned: the sessions it would read and
-// what it reads beside them, before any model call.
-type mapPass struct {
-	env          *archiveEnv
-	st           store.Store
-	pending      *store.Pending
-	repos        []learn.Repo
-	run          *mapRun
-	mappers      []*learn.Mapper
-	jobs         []mapJob
-	notes        []harness.Memory
-	noteHarness  map[string]string
-	cutoffTime   time.Time
-	fromArchives bool
-	// syncing leaves out the note on what waits; sync uploads it next.
-	syncing bool
-}
-
-// planMap lists the sessions a map over since would read, calling no model.
-func planMap(ctx context.Context, env *archiveEnv, runner model.Runner, since string, limit int, fromArchives bool,
-	idle time.Duration) (*mapPass, error) {
-	return planMapFrom(ctx, env, func() (store.Store, *store.Pending, *learn.Ledger, error) {
-		st, pending, err := openObserveStore(ctx, env)
-		if err != nil {
-			return nil, nil, nil, err
+		res := p.DryRun(ctx)
+		if n := res.Observed + res.Judged; n > 0 {
+			fmt.Printf("observe --dry-run: %s\n", mapEstimate(env.settings, n, res.Chars, loadedContextChars(env.settings.Learn.Runner, env.home)))
 		}
-		// The store's ledger first, so the rule ids this host shows the model
-		// are the reducer's, whichever host this is. A map only shows rules, so
-		// a failure folding other hosts' reviews degrades to a warning.
-		ledger, err := observeLedger(ctx, env, st, pending)
-		return st, pending, ledger, err
-	}, runner, since, limit, fromArchives, idle)
-}
-
-// planMapFrom is planMap with the store and ledger open supplies.
-func planMapFrom(ctx context.Context, env *archiveEnv, open func() (store.Store, *store.Pending, *learn.Ledger, error), runner model.Runner,
-	since string, limit int, fromArchives bool, idle time.Duration) (*mapPass, error) {
-	cutoffTime, err := parseSince(since, env.clk.Now())
+		return 0
+	}
+	res, err := p.Execute(ctx, nil)
 	if err != nil {
-		return nil, err
-	}
-	l := env.settings.Learn
-	if err := model.Check(runner, model.Call{Model: l.ObserveModel, Effort: l.ObserveEffort}); err != nil {
-		return nil, fmt.Errorf("learn.observe_effort: %w", err)
-	}
-	w := sessionWindow{cutoff: cutoffTime.UTC().Format("2006-01-02T15:04:05Z"), all: cutoffTime.IsZero(), idle: idle}
-	st, pending, ledger, err := open()
-	if err != nil {
-		return nil, err
-	}
-	repos, err := loadRepos(ctx, env)
-	if err != nil {
-		return nil, err
-	}
-	p := &mapPass{env: env, st: st, pending: pending, repos: repos, run: &mapRun{}, cutoffTime: cutoffTime, fromArchives: fromArchives,
-		noteHarness: map[string]string{}}
-	mapper := p.mapperFor(runner, ledger, &learn.Scoping{Repos: repos, Home: env.home})
-	for _, h := range env.harnesses {
-		onDisk, err := p.diskJobs(h, mapper(env.settings.Host, h), &w)
-		if err != nil {
-			return nil, err
-		}
-		if fromArchives {
-			archived, err := archiveJobs(ctx, st, h, cutoffTime, w.cutoff,
-				func(host string) *learn.Mapper { return mapper(host, h) }, onDisk, &w.undated)
-			if err != nil {
-				return nil, err
-			}
-			p.jobs = append(p.jobs, archived...)
-		}
-	}
-	if w.undated > 0 {
-		fmt.Fprintf(os.Stderr, "recall: warning: %d session(s) whose events carry no timestamps were skipped, since a bounded window can't place them; `recall observe --since all` reads them\n", w.undated)
-	}
-	if limit > 0 && len(p.jobs) > limit {
-		p.jobs = p.jobs[:limit]
-	}
-	if err := p.readNotes(); err != nil {
-		return nil, err
-	}
-	return p, nil
-}
-
-// sessionWindow is which sessions a map reads: from cutoff, or all, and
-// none active within idle; undated counts those skipped for no timestamps.
-type sessionWindow struct {
-	cutoff  string
-	all     bool
-	idle    time.Duration
-	undated int
-}
-
-// mapperFor makes the pass's mapper for one host's sessions of a harness.
-func (p *mapPass) mapperFor(runner model.Runner, ledger *learn.Ledger, scoping *learn.Scoping) func(host string, h harness.Harness) *learn.Mapper {
-	env := p.env
-	return func(host string, h harness.Harness) *learn.Mapper {
-		m := &learn.Mapper{
-			Store: p.st, Runner: runner, Model: env.settings.Learn.ObserveModel, Effort: env.settings.Learn.ObserveEffort,
-			Host: host, Rules: ledger.Rules, Clock: env.clk, Out: os.Stdout, Scoping: scoping,
-			Redact: env.settings.Archive.Redact,
-		}
-		if host == env.settings.Host && env.settings.Harnesses[h.Name()].Format != config.FormatEvents {
-			// Only this machine's own sessions name paths that exist here;
-			// an events harness's ran elsewhere.
-			m.Home, m.Locate = env.home, learn.LocateCheckout(env.home)
-		}
-		p.mappers = append(p.mappers, m)
-		return m
-	}
-}
-
-// diskJobs adds a job for each of h's sessions on disk in w, newest
-// first, and returns their session ids.
-func (p *mapPass) diskJobs(h harness.Harness, m *learn.Mapper, w *sessionWindow) (map[string]bool, error) {
-	env := p.env
-	sessions, err := h.Sessions()
-	if err != nil {
-		return nil, err
-	}
-	// Sessions still on disk read from disk; the archives fill in only
-	// this host's sessions that are gone (dedupe by session id).
-	onDisk := map[string]bool{}
-	for _, s := range sessions {
-		if id, ok := h.SessionID(s); ok {
-			onDisk[id] = true
-		}
-	}
-	// Newest first, so --limit spends the budget on recent sessions.
-	mtimes := map[string]int64{}
-	for _, s := range sessions {
-		if st, err := os.Stat(s); err == nil {
-			mtimes[s] = st.ModTime().UnixNano()
-		}
-	}
-	sort.Slice(sessions, func(i, j int) bool { return mtimes[sessions[i]] > mtimes[sessions[j]] })
-	for _, s := range sessions {
-		if w.idle > 0 && time.Duration(env.clk.Now().UnixNano()-mtimes[s]) < w.idle {
-			continue // still going, or just ended and may be picked up again
-		}
-		evs, err := h.ReadSessionFile(s, env.settings.Host)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "recall: %s: %v (skipped)\n", s, err)
-			p.run.skipped++
-			continue
-		}
-		if takeSession(evs, w.cutoff, w.all, &w.undated) {
-			session, _ := h.SessionID(s)
-			p.jobs = append(p.jobs, newJob(m, h.Name(), session, evs))
-		}
-	}
-	return onDisk, nil
-}
-
-// readNotes reads each harness's own memory notes, which are evidence
-// too and call no model.
-func (p *mapPass) readNotes() error {
-	for _, h := range p.env.harnesses {
-		mems, err := h.Memories()
-		if err != nil {
-			return err
-		}
-		for _, m := range mems {
-			p.noteHarness[m.Path] = h.Name()
-		}
-		p.notes = append(p.notes, mems...)
-	}
-	return nil
-}
-
-// calls counts the model calls the pass would make: sessions to observe,
-// and sessions already observed that only need judging against rules, and
-// the input they would send.
-func (p *mapPass) calls(ctx context.Context) (observe, judge, chars int) {
-	for _, j := range p.jobs {
-		o, jd, n, err := j.m.WouldSend(ctx, j.harness, j.session, j.evs)
-		chars += n
-		switch {
-		case err != nil:
-		case o:
-			observe++
-		case jd:
-			judge++
-		}
-	}
-	return observe, judge, chars
-}
-
-// dryRun prints what the pass would do and what it would cost.
-func (p *mapPass) dryRun(ctx context.Context) int {
-	run := p.run
-	for _, j := range p.jobs {
-		run.dryRun(ctx, j)
-	}
-	if len(p.notes) > 0 {
-		fmt.Printf("observe --dry-run: %d native memory note(s) would be read, with no model call\n", len(p.notes))
-	}
-	if srcs := p.env.settings.Learn.Evidence; len(srcs) > 0 {
-		fmt.Printf("observe --dry-run: evidence source(s) %s would be read, with no model call\n", strings.Join(srcs, ", "))
-	}
-	fmt.Printf("observe --dry-run: %d session(s) would be observed and %d judged against rules they haven't seen; %d are cached or have no prompts\n",
-		run.mapped, run.judged, run.cached)
-	if n := run.mapped + run.judged; n > 0 {
-		fmt.Printf("observe --dry-run: %s\n", mapEstimate(p.env.settings, n, run.chars, loadedContextChars(p.env.settings.Learn.Runner, p.env.home)))
-	}
-	return 0
-}
-
-// execute runs the pass. progress, when set, is called after each session
-// with how many of the pass's sessions are done.
-func (p *mapPass) execute(ctx context.Context, progress func(done, total int)) int {
-	env, st, run := p.env, p.st, p.run
-	run.total, run.progress = len(p.jobs), progress
-	run.runAll(ctx, p.jobs, env.settings.Learn.ObserveWorkers)
-	if err := p.putNotes(ctx); err != nil {
 		return fail(err)
 	}
-	if err := p.readEvidence(ctx); err != nil {
-		return fail(err)
-	}
-	p.printTotals()
-	if !p.fromArchives {
-		warnUnobservedHosts(ctx, env, st)
-	}
-	if p.pending != nil {
-		warnRemote(p.pending)
-		if n, err := p.pending.Waiting(); err != nil {
-			return fail(err)
-		} else if n > 0 && !p.syncing {
-			fmt.Printf("observe: %d objects wait; run `recall sync` to upload them\n", n)
-		}
-	}
-	if run.failed > 0 {
+	if res.Failed > 0 {
 		return 1
 	}
 	return 0
-}
-
-// putNotes stores each harness's memory notes.
-func (p *mapPass) putNotes(ctx context.Context) error {
-	env := p.env
-	added := 0
-	for _, h := range env.harnesses {
-		var mine []harness.Memory
-		for _, m := range p.notes {
-			if p.noteHarness[m.Path] == h.Name() {
-				mine = append(mine, m)
-			}
-		}
-		n, err := learn.PutMemories(ctx, p.st, mine, h.Name(), env.settings.Host, env.home, learn.LocateCheckout(env.home), env.clk.Now())
-		if err != nil {
-			return err
-		}
-		added += n
-	}
-	if len(p.notes) > 0 {
-		fmt.Printf("memory: %d native note(s) read, %d new or changed\n", len(p.notes), added)
-	}
-	return nil
-}
-
-// readEvidence reads and stores evidence from outside the chat: review
-// comments and failed checks on agent-authored changes, with no model
-// call. A source that can't answer (gh missing, offline) is a warning,
-// not a failed map.
-func (p *mapPass) readEvidence(ctx context.Context) error {
-	env := p.env
-	for _, name := range env.settings.Learn.Evidence {
-		src, err := evidence.Open(name, evidence.Options{Repos: evidenceRepos(p.repos), Trailer: env.settings.Learn.EvidenceTrailer, Credentials: env.credentials()})
-		if err != nil {
-			return err
-		}
-		// A source may answer partially: items from the repos that worked,
-		// plus an error for the ones that didn't. The items still count.
-		items, err := src.Items(ctx, p.cutoffTime)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "recall: warning: evidence %s: %v\n", name, err)
-			if len(items) == 0 {
-				continue
-			}
-		}
-		n, err := learn.PutEvidence(ctx, p.st, items, src.Name(), env.clk.Now())
-		if err != nil {
-			return err
-		}
-		fmt.Printf("evidence %s: %d item(s) read, %d new or changed pull request(s)\n", name, len(items), n)
-	}
-	return nil
-}
-
-// printTotals prints the observe line: counts and model usage.
-func (p *mapPass) printTotals() {
-	run := p.run
-	var usage model.Usage
-	for _, m := range p.mappers {
-		usage = usage.Add(m.Usage)
-	}
-	fmt.Printf("observe: %d observed, %d cached", run.mapped, run.cached)
-	if run.judged > 0 {
-		fmt.Printf(", %d judged against rules they hadn't seen", run.judged)
-	}
-	if run.skipped > 0 {
-		fmt.Printf(", %d skipped", run.skipped)
-	}
-	if run.partial > 0 {
-		fmt.Printf(", %d partly read after a refusal", run.partial)
-	}
-	if run.failed > 0 {
-		fmt.Printf(", %d failed", run.failed)
-	}
-	if !usage.Zero() {
-		fmt.Printf(" (%s)", usage)
-	}
-	fmt.Println()
 }
 
 // mapCallSeconds is about how long one headless map call takes.
@@ -1178,122 +588,8 @@ func roundTokens(n int) string {
 	return fmt.Sprint(n)
 }
 
-// archiveJobs reads archived sessions from the store, for weeks that overlap
-// the window: other hosts' sessions, and this host's own whose transcripts
-// are gone from disk (onDisk lists the session ids still there, which keep
-// reading from disk). A session archived in more than one week is read from
-// its latest week, which holds the whole file.
-func archiveJobs(ctx context.Context, st store.Store, h harness.Harness, cutoffTime time.Time,
-	cutoff string, mapper func(host string) *learn.Mapper, onDisk map[string]bool, undatedSkipped *int) ([]mapJob, error) {
-	keys, err := st.List(ctx, h.Name()+"/")
-	if err != nil {
-		return nil, err
-	}
-	byHost := map[string][]string{}
-	var hosts []string
-	for _, key := range keys {
-		if strings.HasSuffix(key, ".age") {
-			// Written by the removed client-side encryption feature; name it,
-			// never pass it over in silence.
-			fmt.Fprintf(os.Stderr, "recall: skipping %s: encrypted by a feature recall removed; decrypt it with the age CLI and upload the plain week\n", key)
-			continue
-		}
-		_, host, w, ok := archive.ParseKey(key)
-		if !ok {
-			continue
-		}
-		if _, end := w.Bounds(time.UTC); end.Before(cutoffTime) {
-			continue
-		}
-		if byHost[host] == nil {
-			hosts = append(hosts, host)
-		}
-		byHost[host] = append(byHost[host], key) // List is sorted: oldest week first
-	}
-	var jobs []mapJob
-	for _, host := range hosts {
-		sessions := map[string][]events.Event{}
-		var order []string
-		for _, key := range byHost[host] {
-			fmt.Fprintf(os.Stderr, "recall: reading %s\n", key)
-			r, err := st.Get(ctx, key)
-			if err != nil {
-				return nil, err
-			}
-			evs, err := harness.ReadTarZstFrom(h, r, host)
-			r.Close()
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", key, err)
-			}
-			week := map[string][]events.Event{}
-			for _, e := range evs {
-				week[e.Session] = append(week[e.Session], e)
-			}
-			for s, se := range week {
-				if _, seen := sessions[s]; !seen {
-					order = append(order, s)
-				}
-				sessions[s] = se
-			}
-		}
-		m := mapper(host)
-		for _, s := range order {
-			if !onDisk[s] && takeSession(sessions[s], cutoff, cutoffTime.IsZero(), undatedSkipped) {
-				jobs = append(jobs, newJob(m, h.Name(), s, sessions[s]))
-			}
-		}
-	}
-	return jobs, nil
-}
-
-// unobservedDays is how long a host may archive sessions with no
-// observations from it before learn warns.
-const unobservedDays = 14
-
-// warnUnobservedHosts names hosts whose recent archives have no recent
-// observations: their sessions reach the archive but never the reduce.
-func warnUnobservedHosts(ctx context.Context, env *archiveEnv, st store.Store) {
-	since := env.clk.Now().AddDate(0, 0, -unobservedDays)
-	for _, h := range env.harnesses {
-		keys, err := st.List(ctx, h.Name()+"/")
-		if err != nil {
-			return
-		}
-		archived := map[string]bool{}
-		for _, key := range keys {
-			if _, host, w, ok := archive.ParseKey(key); ok {
-				if _, end := w.Bounds(time.UTC); !end.Before(since) {
-					archived[host] = true
-				}
-			}
-		}
-		obs, err := learn.ListObservations(ctx, st, h.Name())
-		if err != nil {
-			return
-		}
-		for _, so := range obs {
-			if t, err := time.Parse(time.RFC3339, so.ObservedAt); err == nil && !t.Before(since) {
-				delete(archived, so.Host)
-			}
-		}
-		hosts := make([]string, 0, len(archived))
-		for host := range archived {
-			hosts = append(hosts, host)
-		}
-		sort.Strings(hosts)
-		for _, host := range hosts {
-			fmt.Fprintf(os.Stderr, "recall: warning: %s archived %s sessions in the last %d days but has no observations; "+
-				"run `recall observe` there, or `recall observe --archives` here\n", host, h.Name(), unobservedDays)
-		}
-	}
-}
-
-// maxFailStreak is how many sessions in a row may fail to map before the
-// run stops.
-const maxFailStreak = 3
-
 func learnObservations(ctx context.Context, env *archiveEnv, harnessName string) int {
-	st, pending, err := openObserveStore(ctx, env)
+	st, pending, err := ObserveStore(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
@@ -1315,11 +611,11 @@ func learnRulesSync(ctx context.Context, env *archiveEnv) int {
 	if err != nil {
 		return fail(err)
 	}
-	ledger, err := syncedLedger(ctx, env, st, false)
+	ledger, err := SyncedLedger(ctx, env.loop(), st, false)
 	if err != nil {
 		return fail(err)
 	}
-	repos, err := loadRepos(ctx, env)
+	repos, err := Repos(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
@@ -1461,7 +757,7 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 		}
 	}
 	// Strict: a reduce proposes against the pending reviews, so a review
-	// missed here re-proposes a change that is still open (syncedLedger).
+	// missed here re-proposes a change that is still open (SyncedLedger).
 	ledger, window, err := loadLedgerAndHits(ctx, env, st, true)
 	if err != nil {
 		return nil, nil, err
@@ -1471,7 +767,7 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 	if err != nil {
 		return nil, nil, err
 	}
-	repos, err := loadRepos(ctx, env)
+	repos, err := Repos(ctx, env.loop())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1488,7 +784,7 @@ func newReducer(ctx context.Context, env *archiveEnv, st store.Store, runner mod
 			return nil, nil, err
 		}
 	}
-	warnUnobservedHosts(ctx, env, st)
+	UnobservedHosts(ctx, env.loop(), st)
 	r := &learn.Reducer{
 		Gates:  learnGates(env, repos, taken, ledger),
 		Runner: runner, Model: env.settings.Learn.ProposeModel, Effort: env.settings.Learn.ProposeEffort,
@@ -1571,11 +867,11 @@ func buildReport(ctx context.Context, env *archiveEnv, since string) (learn.Repo
 	if !cutoffTime.IsZero() {
 		cutoff = cutoffTime.UTC().Format("2006-01-02")
 	}
-	st, pending, err := openObserveStore(ctx, env)
+	st, pending, err := ObserveStore(ctx, env.loop())
 	if err != nil {
 		return learn.Report{}, err
 	}
-	ledger, err := observeLedger(ctx, env, st, pending)
+	ledger, err := ObserveLedger(ctx, env.loop(), st, pending)
 	if err != nil {
 		return learn.Report{}, err
 	}
@@ -1749,7 +1045,7 @@ func learnGates(env *archiveEnv, repos []learn.Repo, taken []string, ledger *lea
 	}
 	return learn.Gates{
 		Readers: readers, Own: own,
-		Targets: l.Targets, Repos: repos, Home: env.home, RepoNotes: repoNotesDir(env),
+		Targets: l.Targets, Repos: repos, Home: env.home, RepoNotes: RepoNotesDir(env.settings),
 		NoteHarnesses: config.RepoNoteHarnesses(env.settings.Harnesses),
 		Skills:        l.Skills, Bin: l.Bin, Settings: l.Settings,
 		Taken: taken, Budget: l.Budget,
@@ -1768,7 +1064,7 @@ func newApplier(ctx context.Context, env *archiveEnv, ledger *learn.Ledger) (*le
 	if err != nil {
 		return nil, err
 	}
-	repos, err := loadRepos(ctx, env)
+	repos, err := Repos(ctx, env.loop())
 	if err != nil {
 		return nil, err
 	}
@@ -1822,8 +1118,8 @@ func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (co
 		return fail(err), false
 	}
 	// Strict: an apply publishes proposals the pending reviews don't
-	// already cover, so a review missed here re-publishes one (syncedLedger).
-	ledger, err := syncedLedger(ctx, env, st, true)
+	// already cover, so a review missed here re-publishes one (SyncedLedger).
+	ledger, err := SyncedLedger(ctx, env.loop(), st, true)
 	if err != nil {
 		return fail(err), false
 	}
@@ -1936,7 +1232,7 @@ func learnReviews(ctx context.Context, env *archiveEnv) int {
 	if err != nil {
 		return fail(err)
 	}
-	ledger, err := syncedLedger(ctx, env, st, false)
+	ledger, err := SyncedLedger(ctx, env.loop(), st, false)
 	if err != nil {
 		return fail(err)
 	}

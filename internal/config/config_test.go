@@ -518,27 +518,6 @@ func TestArchiveRedactIsOnUnlessOff(t *testing.T) {
 	}
 }
 
-// Client-side encryption of the archive was removed; a config that still
-// sets one of its keys fails with an error that says so, not "unknown key".
-// The key is spelled in two parts so no removed-feature name survives in
-// the tree.
-func TestRemovedEncryptKeysFail(t *testing.T) {
-	for _, line := range []string{
-		"recipients = [\"age1example\"]\n",
-		"identity = \"~/.config/recall/archive-identity.txt\"\n",
-	} {
-		b := base(t)
-		write(t, b, "[store."+"encrypt]\n"+line)
-		_, err := Load(b)
-		if err == nil || !strings.Contains(err.Error(), "removed") {
-			t.Fatalf("Load with %q = %v, want an error saying the feature was removed", line, err)
-		}
-		if !strings.Contains(err.Error(), b) {
-			t.Errorf("err = %v, want it to name the file that set the key", err)
-		}
-	}
-}
-
 func TestJobMissingCommand(t *testing.T) {
 	b := base(t)
 	write(t, b, "[recur.jobs.x]\nschedule = \"0 12 * * 1\"\n")

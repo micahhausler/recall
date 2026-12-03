@@ -231,20 +231,32 @@ func (s *syncRun) observe(ctx context.Context, runner model.Runner, force bool) 
 	if force {
 		idle = 0
 	}
-	p, err := planMap(ctx, s.env, runner, fmt.Sprintf("%dd", mapWindowDays), 0, false, idle)
+	// sync uploads next; no waiting note
+	env := s.env.loop()
+	env.Report = func(ev Event) {
+		if _, ok := ev.(ObjectsWaiting); !ok {
+			printEvent(os.Stdout, os.Stderr, ev)
+		}
+	}
+	cutoff, err := parseSince(fmt.Sprintf("%dd", mapWindowDays), s.env.clk.Now())
+	var p *ObservePass
+	if err == nil {
+		p, err = PlanObserve(ctx, env, ObserveOptions{Runner: runner, Since: cutoff, Idle: idle})
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "recall: observe: %v\n", err)
 		s.record("observe", resultFailed, firstLine(err))
 		return
 	}
-	p.syncing = true
-	code := p.execute(ctx, nil)
-	r := p.run
-	detail := fmt.Sprintf("%d observed, %d cached", r.mapped, r.cached)
+	res, err := p.Execute(ctx, nil)
+	if err != nil {
+		fail(err)
+	}
+	detail := fmt.Sprintf("%d observed, %d cached", res.Observed, res.Cached)
 	switch {
-	case code != 0:
+	case err != nil || res.Failed > 0:
 		s.record("observe", resultFailed, detail)
-	case r.mapped+r.judged == 0:
+	case res.Observed+res.Judged == 0:
 		s.record("observe", resultNothing, detail)
 	default:
 		s.record("observe", resultOK, detail)

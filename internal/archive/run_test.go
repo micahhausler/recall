@@ -231,31 +231,6 @@ func TestRunUploadsOnlyMissingNonemptyWeeks(t *testing.T) {
 	}
 }
 
-// A week stored encrypted by the removed client-side encryption feature is
-// named in the output and not uploaded again, never skipped silently.
-func TestRunNamesEncryptedWeeks(t *testing.T) {
-	tr := newTree(t)
-	touchWeek(tr, Week{2026, 45}, "p/a.jsonl")
-	st := store.NewMem()
-	ctx := context.Background()
-	if err := st.PutIfAbsent(ctx, "claude/box/2026/W45.tar.zst.age", strings.NewReader("sealed")); err != nil {
-		t.Fatal(err)
-	}
-	r, out, _ := runner(t, tr, st)
-	failed, err := r.Run(ctx, 1, false, false)
-	if err != nil || failed != 0 {
-		t.Fatalf("failed=%d err=%v", failed, err)
-	}
-	if !strings.Contains(out.String(), "s3://bkt/claude/box/2026/W45.tar.zst.age") ||
-		!strings.Contains(out.String(), "removed") {
-		t.Errorf("output doesn't name the encrypted week:\n%s", out)
-	}
-	keys, _ := st.List(ctx, "claude/box/")
-	if want := []string{"claude/box/2026/W45.tar.zst.age"}; !equal(keys, want) {
-		t.Errorf("keys = %v, want %v: the encrypted week must not be uploaded again", keys, want)
-	}
-}
-
 func TestRunExistingObjectRace(t *testing.T) {
 	// The week is missing at List time but exists at Put time: not a failure.
 	tr := newTree(t)

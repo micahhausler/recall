@@ -742,21 +742,6 @@ func TestLearnStoreRedacted(t *testing.T) {
 	}
 }
 
-// A record written by the removed client-side encryption feature is an
-// error that names the object, never a silent skip.
-func TestEncryptedRecordIsNamedNotSkipped(t *testing.T) {
-	ctx := context.Background()
-	st := store.NewMem()
-	key := Key("claude", "s0", "deadbeef") + ".age"
-	if err := st.PutIfAbsent(ctx, key, strings.NewReader("age-encryption.org/v1\n")); err != nil {
-		t.Fatal(err)
-	}
-	_, err := ListObservations(ctx, st, "claude")
-	if err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "removed") {
-		t.Fatalf("err = %v, want it to name %s and say the feature was removed", err, key)
-	}
-}
-
 func TestReducerBuildsInputAndWritesProposals(t *testing.T) {
 	ledger := &Ledger{Rules: []Rule{
 		{ID: "r-0001", Target: "/home/you/.claude/CLAUDE.md", Text: "Never push without asking.",

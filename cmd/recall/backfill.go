@@ -24,7 +24,11 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 		say("backfill: %s\n", scrubOut(errText(err)))
 		return false
 	}
-	p, err := planMap(ctx, env, runner, window, 0, false, 0)
+	cutoff, err := parseSince(window, env.clk.Now())
+	var p *ObservePass
+	if err == nil {
+		p, err = PlanObserve(ctx, env.loop(), ObserveOptions{Runner: runner, Since: cutoff})
+	}
 	if err != nil {
 		say("backfill: %s\n", scrubOut(errText(err)))
 		return false
@@ -38,7 +42,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 	}
 	defer release()
 	start := env.clk.Now()
-	observe, judge, _ := p.calls(ctx)
+	observe, judge, _ := p.Calls(ctx)
 	if observe+judge == 0 {
 		say("\nbackfill: no session from %s needs observing\n", windowPhrase(window))
 	} else {
@@ -54,7 +58,10 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 				say("\n")
 			}
 		}
-		if code := p.execute(ctx, halfway); code != 0 {
+		if res, err := p.Execute(ctx, halfway); err != nil || res.Failed > 0 {
+			if err != nil {
+				fail(err)
+			}
 			fmt.Fprintln(os.Stderr, "recall: backfill: the observe didn't finish; the next sync retries what it missed")
 		}
 		say("backfill: done in %s\n\n", env.clk.Now().Sub(start).Round(time.Second))

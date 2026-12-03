@@ -196,12 +196,7 @@ func ListHits(ctx context.Context, st store.Store, harnessName string) ([]Sessio
 
 // getJSON reads one stored JSON object. ok is false for a missing key and
 // for a torn or foreign object, which is skipped rather than failing a run.
-// A record written by the removed client-side encryption feature is an error
-// naming the object, never a silent skip.
 func getJSON[T any](ctx context.Context, st store.Store, key string) (v T, ok bool, err error) {
-	if strings.HasSuffix(key, ".age") {
-		return v, false, fmt.Errorf("%s is encrypted by a feature recall removed; decrypt it with the age CLI and store the plain record beside it", key)
-	}
 	r, err := st.Get(ctx, key)
 	if err != nil {
 		if errors.Is(err, store.ErrNotExist) {

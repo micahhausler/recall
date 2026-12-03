@@ -59,15 +59,6 @@ func (r *Runner) Run(ctx context.Context, lookback int, dryRun, offline bool) (i
 			if have[key] {
 				continue
 			}
-			// A week encrypted by the removed client-side encryption feature
-			// is still that week: name it rather than upload it again.
-			if sealed := key + ".age"; have[sealed] {
-				if r.Quiet {
-					continue
-				}
-				fmt.Fprintf(r.Out, "%s: already in the store as %s, encrypted by a feature recall removed; the age CLI still reads it\n", w, r.Dest(sealed))
-				continue
-			}
 			n, up, err := r.one(ctx, h, w, key, dryRun)
 			switch {
 			case err != nil:

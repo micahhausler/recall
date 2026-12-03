@@ -239,7 +239,11 @@ func surveySessions(ctx context.Context, env *archiveEnv) sessionSurvey {
 	if err != nil {
 		return sessionSurvey{err: err}
 	}
-	p, err := planMapFrom(ctx, env, surveyStores(ctx, env), runner, "all", 0, false, 0)
+	cutoff, err := parseSince("all", env.clk.Now())
+	var p *ObservePass
+	if err == nil {
+		p, err = PlanObserve(ctx, env.loop(), ObserveOptions{Runner: runner, Since: cutoff, Open: surveyStores(ctx, env)})
+	}
 	if err != nil {
 		return sessionSurvey{err: err}
 	}
@@ -282,7 +286,7 @@ func surveyStores(ctx context.Context, env *archiveEnv) func() (store.Store, *st
 
 // tallySurvey counts each window's observe and judge calls, the pace
 // window's owned sessions, and the sessions per repo.
-func tallySurvey(ctx context.Context, env *archiveEnv, p *mapPass) sessionSurvey {
+func tallySurvey(ctx context.Context, env *archiveEnv, p *ObservePass) sessionSurvey {
 	now := env.clk.Now()
 	cutoffs := map[string]string{}
 	for _, w := range initWindows {
@@ -295,9 +299,9 @@ func tallySurvey(ctx context.Context, env *archiveEnv, p *mapPass) sessionSurvey
 	pace := fmt.Sprintf("%dd", mapWindowDays)
 	locate := learn.LocateCheckout(env.home)
 	counts := map[string]int{}
-	for _, j := range p.jobs {
-		in := func(w string) bool { return w == "all" || inWindow(j.evs, cutoffs[w]) }
-		o, jd, n, err := j.m.WouldSend(ctx, j.harness, j.session, j.evs)
+	p.Each(func(s PlannedSession) {
+		in := func(w string) bool { return w == "all" || InWindow(s.Events, cutoffs[w]) }
+		o, jd, n, err := s.Mapper.WouldSend(ctx, s.Harness, s.Session, s.Events)
 		for _, w := range initWindows {
 			if !in(w) {
 				continue
@@ -315,14 +319,14 @@ func tallySurvey(ctx context.Context, env *archiveEnv, p *mapPass) sessionSurvey
 			sv.windows[w] = e
 		}
 		if in(pace) {
-			if owned, chars, err := j.m.Owned(ctx, j.harness, j.session, j.evs); err == nil && owned {
+			if owned, chars, err := s.Mapper.Owned(ctx, s.Harness, s.Session, s.Events); err == nil && owned {
 				e := sv.windows[pace]
 				e.owned++
 				e.ownedChars += chars
 				sv.windows[pace] = e
 			}
 		}
-		for _, e := range j.evs {
+		for _, e := range s.Events {
 			if e.CWD == "" {
 				continue
 			}
@@ -331,7 +335,7 @@ func tallySurvey(ctx context.Context, env *archiveEnv, p *mapPass) sessionSurvey
 			}
 			break
 		}
-	}
+	})
 	for root, n := range counts {
 		sv.repos = append(sv.repos, repoCount{root: root, sessions: n})
 	}

@@ -1,0 +1,109 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/micahhausler/recall/internal/store"
+)
+
+// loop is the Env the loop's steps run with; built per call so tests can
+// keep changing e.
+func (e *archiveEnv) loop() *Env {
+	return &Env{
+		Home: e.home, Settings: e.settings, Harnesses: e.harnesses, Clock: e.clk,
+		OpenStore: func(ctx context.Context) (store.Store, error) {
+			st, _, err := openStore(ctx, e)
+			return st, err
+		},
+		NewRunner: e.newRunner, NewEditor: e.newEditor, Publisher: e.publisher, Credentials: e.credentials,
+		Out: os.Stdout, Log: os.Stderr, Report: func(ev Event) { printEvent(os.Stdout, os.Stderr, ev) }, NoOwnerEvidence: e.noOwnerEvidence,
+	}
+}
+
+// stepPrefix is the [done/total] prefix of a session's line.
+func stepPrefix(done, total int) string {
+	if total == 0 {
+		return ""
+	}
+	return fmt.Sprintf("[%d/%d] ", done, total)
+}
+
+// printEvent prints the line recall shows for ev.
+func printEvent(out, errw io.Writer, ev Event) {
+	switch ev := ev.(type) {
+	case LedgerLocal:
+		fmt.Fprintf(errw, "recall: warning: couldn't read the rule ledger from the store (%s); using this machine's copy\n", scrubOut(ev.Err.Error()))
+	case SessionSkipped:
+		fmt.Fprintf(errw, "recall: %s: %v (skipped)\n", ev.Name, ev.Err)
+	case ArchiveReading:
+		fmt.Fprintf(errw, "recall: reading %s\n", ev.Key)
+	case UndatedSkipped:
+		fmt.Fprintf(errw, "recall: warning: %d session(s) whose events carry no timestamps were skipped, since a bounded window can't place them; `recall observe --since all` reads them\n", ev.N)
+	case SessionObserved:
+		note := ""
+		if p := ev.Partial; p != nil {
+			note = fmt.Sprintf("; %s: read the first %d of %d prompts", p.Reason, p.Prompts, p.Of)
+		}
+		fmt.Fprintf(out, "%sobserved %s: %d observation(s), %d rule hit(s) (%s%s)\n",
+			stepPrefix(ev.Done, ev.Total), ev.Label, ev.Observations, ev.Hits, ev.Usage, note)
+	case SessionJudged:
+		fmt.Fprintf(out, "%sjudged %s: %d rule hit(s) (%s)\n", stepPrefix(ev.Done, ev.Total), ev.Label, ev.Hits, ev.Usage)
+	case SessionFailed:
+		fmt.Fprintf(errw, "recall: %v (failed)\n", ev.Err)
+	case FailStreak:
+		fmt.Fprintf(errw, "recall: %d sessions failed in a row; stopping\n", ev.N)
+	case NotesStored:
+		fmt.Fprintf(out, "memory: %d native note(s) read, %d new or changed\n", ev.Read, ev.Changed)
+	case EvidenceFailed:
+		fmt.Fprintf(errw, "recall: warning: evidence %s: %v\n", ev.Source, ev.Err)
+	case EvidenceStored:
+		fmt.Fprintf(out, "evidence %s: %d item(s) read, %d new or changed pull request(s)\n", ev.Source, ev.Items, ev.Changed)
+	case ObserveTotals:
+		printObserveTotals(out, ev.Result)
+	case HostUnobserved:
+		fmt.Fprintf(errw, "recall: warning: %s archived %s sessions in the last %d days but has no observations; "+
+			"run `recall observe` there, or `recall observe --archives` here\n", ev.Host, ev.Harness, ev.Days)
+	case StoreDown:
+		fmt.Fprintf(errw, "recall: warning: the store didn't answer (%s); read and wrote only this machine's copy\n", scrubOut(ev.Err.Error()))
+	case ObjectsWaiting:
+		fmt.Fprintf(out, "observe: %d objects wait; run `recall sync` to upload them\n", ev.N)
+	case WouldObserve:
+		fmt.Fprintf(out, "would map %s (%d events)\n", ev.Label, ev.Events)
+	case WouldJudge:
+		fmt.Fprintf(out, "would judge %s against rules it hasn't seen (%d events)\n", ev.Label, ev.Events)
+	case DryRunNotes:
+		fmt.Fprintf(out, "observe --dry-run: %d native memory note(s) would be read, with no model call\n", ev.N)
+	case DryRunEvidence:
+		fmt.Fprintf(out, "observe --dry-run: evidence source(s) %s would be read, with no model call\n", strings.Join(ev.Sources, ", "))
+	case DryRunTotals:
+		fmt.Fprintf(out, "observe --dry-run: %d session(s) would be observed and %d judged against rules they haven't seen; %d are cached or have no prompts\n",
+			ev.Observed, ev.Judged, ev.Cached)
+	default:
+		fmt.Fprintf(errw, "recall: unhandled event %T\n", ev)
+	}
+}
+
+// printObserveTotals prints the observe line: counts and model usage.
+func printObserveTotals(out io.Writer, r ObserveResult) {
+	fmt.Fprintf(out, "observe: %d observed, %d cached", r.Observed, r.Cached)
+	if r.Judged > 0 {
+		fmt.Fprintf(out, ", %d judged against rules they hadn't seen", r.Judged)
+	}
+	if r.Skipped > 0 {
+		fmt.Fprintf(out, ", %d skipped", r.Skipped)
+	}
+	if r.Partial > 0 {
+		fmt.Fprintf(out, ", %d partly read after a refusal", r.Partial)
+	}
+	if r.Failed > 0 {
+		fmt.Fprintf(out, ", %d failed", r.Failed)
+	}
+	if !r.Usage.Zero() {
+		fmt.Fprintf(out, " (%s)", r.Usage)
+	}
+	fmt.Fprintln(out)
+}

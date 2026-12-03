@@ -526,19 +526,6 @@ func TestDoctorUnknownKeyInSetFileAndEmptiedTable(t *testing.T) {
 	}
 }
 
-func TestDoctorEncryptKeyStopsTheLoad(t *testing.T) {
-	f := newDoctorFixture(t, "[store.encrypt]\nrecipient = \"age1example\"\n")
-	code, out := f.run(t, doctorOpts{yes: true})
-	if code != 1 {
-		t.Errorf("code = %d", code)
-	}
-	wantIn(t, out, `~/.config/recall/config.toml:2: "store.encrypt.recipient" asks for client-side encryption`,
-		"fix: delete every store.encrypt key from ~/.config/recall/config.toml")
-	if strings.Contains(out, "timer") || strings.Contains(out, "runner") {
-		t.Errorf("doctor checked more than the load:\n%s", out)
-	}
-}
-
 func TestConfigDoctorHelp(t *testing.T) {
 	tempHome(t, "")
 	code, out, _ := capture(t, "config", "doctor", "-h")

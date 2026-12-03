@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/micahhausler/recall/internal/archive"
@@ -273,21 +272,6 @@ func openStore(ctx context.Context, env *archiveEnv) (store.Store, func(string) 
 	return st, dest, nil
 }
 
-// openObserveStore opens the store observe and report read through: on any
-// kind but fs, analysis/ keys land in config.PendingDir first and pending
-// is set.
-func openObserveStore(ctx context.Context, env *archiveEnv) (st store.Store, pending *store.Pending, err error) {
-	st, _, err = openStore(ctx, env)
-	if err != nil || env.settings.Store.Kind == "fs" {
-		return st, nil, err
-	}
-	pending, err = store.NewPending(config.PendingDir(env.home), config.UploadedDir(env.home), st)
-	if err != nil {
-		return nil, nil, err
-	}
-	return pending, pending, nil
-}
-
 // warnRemote says when the store didn't answer and only this machine's
 // copy was read.
 func warnRemote(pending *store.Pending) {
@@ -361,12 +345,6 @@ func archiveBuild(env *archiveEnv, args []string) int {
 	w, err := archive.ParseWeek(args[0])
 	if err != nil {
 		return fail(err)
-	}
-	// The name says what the file is: a tar.zst that zstd and tar read.
-	// Client-side encryption was removed, so an OUT asking for it is an
-	// error, never a plaintext file with a misleading name.
-	if strings.HasSuffix(args[1], ".age") {
-		return fail(fmt.Errorf("%s asks for client-side encryption, a feature recall removed; write a plain .tar.zst and encrypt it yourself if you need to", args[1]))
 	}
 	opts := env.buildOptions()
 	start, end := w.Bounds(time.Local)

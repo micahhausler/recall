@@ -119,20 +119,12 @@ func cmdConfigDoctor(o doctorOpts) int {
 // runDoctor checks, reports, and fixes; every check is a finding, never
 // a stop, except a config that doesn't load and an interrupted question.
 func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int {
-	t := func(p string) string { return tilde(p, d.home) }
 	out := wrapOut(w)
 	defer out.Flush()
 	r := &doctorRun{w: out, d: d, o: o}
 	c, err := config.Load(d.base)
 	if err != nil {
-		f := finding{problem: "the config doesn't load: " + scrubStatus(errText(err), d.home), fix: "fix the file and line it names, then run `recall config doctor` again"}
-		var enc *config.RemovedEncryptError
-		if errors.As(err, &enc) {
-			f.problem = fmt.Sprintf("%s: %q asks for client-side encryption, which recall removed, so nothing loads or uploads", t(enc.Origin.String()), enc.Key)
-			f.detail = []string{"the bucket's own encryption and access policy protect the store"}
-			f.fix = fmt.Sprintf("delete every store.encrypt key from %s, then run `recall config doctor` again", t(enc.Origin.File))
-		}
-		return r.report([]finding{f})
+		return r.report([]finding{{problem: "the config doesn't load: " + scrubStatus(errText(err), d.home), fix: "fix the file and line it names, then run `recall config doctor` again"}})
 	}
 
 	err = r.keys()

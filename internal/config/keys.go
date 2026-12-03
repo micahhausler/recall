@@ -166,8 +166,8 @@ func walk(m map[string]any, prefix []string, out *[]node) {
 }
 
 // validate returns a warning for each merged leaf key, or empty table,
-// the schema doesn't know; the removed encryption keys and a known key in
-// the wrong shape are errors, naming the file and line that set them.
+// the schema doesn't know; a known key in the wrong shape is an error,
+// naming the file and line that set it.
 func (c *Config) validate() ([]Warning, error) {
 	var nodes []node
 	walk(c.values, nil, &nodes)
@@ -180,9 +180,6 @@ func (c *Config) validate() ([]Warning, error) {
 		origin := c.origin[key]
 		if n.table {
 			origin = c.tables[key]
-		}
-		if removedEncryptKey(key) {
-			return nil, &RemovedEncryptError{Key: key, Origin: origin}
 		}
 		if n.table && knownTable(key) {
 			continue

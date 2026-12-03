@@ -20,7 +20,7 @@ recall's config is layered TOML.
 - A renamed key, such as `learn.map_model`, keeps the value that wins by file rank, with an old name counting as its new one and the new name winning within one file.
   In `config.d/90-set.local.toml`, doctor moves the old key to its new name when the new name is unset or set only in a file that drop-in outranks, and deletes it when the new name is set in that drop-in or a later file.
   In any other file, doctor deletes the old key only beside its new name, and otherwise prints the move or the delete to make by hand.
-- The removed `store.encrypt.*` keys, a known key with a bad value or the wrong shape, and `recall config set` of a key the schema doesn't know still fail.
+- A known key with a bad value or the wrong shape, and `recall config set` of a key the schema doesn't know still fail.
 
 ## Keys whose behavior isn't obvious from their name
 
