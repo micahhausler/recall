@@ -72,7 +72,7 @@ func TestEventsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{filepath.Join(src, "s-0001.jsonl")}; !reflect.DeepEqual(got, want) {
+	if want := filepath.Join(src, "s-0001.jsonl"); len(got) != 1 || got[0].Path != want || got[0].Size == 0 {
 		t.Errorf("sessions = %v, want %v", got, want)
 	}
 	for path, want := range map[string]bool{
@@ -85,7 +85,7 @@ func TestEventsSessions(t *testing.T) {
 			t.Errorf("SessionID(%q) ok = %v, want %v", path, ok, want)
 		}
 	}
-	evs, err := h.ReadSessionFile(got[0], "laptop-a")
+	evs, err := h.ReadSessionFile(got[0].Path, "laptop-a")
 	if err != nil || len(evs) != 3 || evs[0].Session != "s-0001" {
 		t.Errorf("ReadSessionFile = %d events, %v", len(evs), err)
 	}

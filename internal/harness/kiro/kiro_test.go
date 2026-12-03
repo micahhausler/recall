@@ -160,13 +160,17 @@ func TestOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{filepath.Join(src, "0f0f", "sess_xyz", "messages.jsonl"), filepath.Join(src, "cli", "abc.jsonl")}
-	if !reflect.DeepEqual(sessions, want) {
+	var paths []string
+	for _, s := range sessions {
+		paths = append(paths, s.Path)
+	}
+	if !reflect.DeepEqual(paths, want) {
 		t.Errorf("sessions = %v", sessions)
 	}
 	for i, cwd := range []string{"/work/b", "/work/a"} {
-		evs, err := h.ReadSessionFile(sessions[i], "laptop-a")
+		evs, err := h.ReadSessionFile(sessions[i].Path, "laptop-a")
 		if err != nil || len(evs) == 0 || evs[0].CWD != cwd {
-			t.Errorf("%s: cwd = %v, %v", sessions[i], evs, err)
+			t.Errorf("%s: cwd = %v, %v", sessions[i].Path, evs, err)
 		}
 	}
 	ctx := h.ContextFiles()

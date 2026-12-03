@@ -49,18 +49,11 @@ func (c *adapter) SessionID(p string) (string, bool) {
 	return m[1], true
 }
 
-func (c *adapter) Sessions() ([]string, error) {
-	files, err := harness.WalkFiles(c.source)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, f := range files {
-		if _, ok := c.SessionID(f.Rel); ok {
-			out = append(out, filepath.Join(c.root(), filepath.FromSlash(f.Rel)))
-		}
-	}
-	return out, nil
+func (c *adapter) Sessions() ([]harness.SessionFile, error) {
+	return harness.SessionsUnder(c.source, c.root(), func(rel string) bool {
+		_, ok := c.SessionID(rel)
+		return ok
+	})
 }
 
 func (c *adapter) ReadSessionFile(p, host string) ([]events.Event, error) {

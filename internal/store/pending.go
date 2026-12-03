@@ -146,7 +146,33 @@ func (p *Pending) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 		}
 		return nil, missing(key)
 	}
-	return rc, err
+	if err != nil {
+		return nil, err
+	}
+	size := int64(-1)
+	if s, ok := rc.(sizer); ok {
+		size = s.Size()
+	}
+	data, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil {
+		if err := p.fault(ctx, err); err != nil {
+			return nil, err
+		}
+		return nil, missing(key)
+	}
+	if size < 0 {
+		if info, err := p.remote.Head(ctx, key); err == nil {
+			size = info.Size
+		}
+	}
+	// Keep a whole copy, marked uploaded; a failure only costs the next read.
+	if len(data) > 0 && int64(len(data)) == size {
+		if err := p.local.PutIfAbsent(ctx, key, bytes.NewReader(data)); err == nil {
+			_ = p.mark(key)
+		}
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
 func (p *Pending) Head(ctx context.Context, key string) (Info, error) {

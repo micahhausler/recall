@@ -35,7 +35,7 @@ func TestFormattedHarness(t *testing.T) {
 	if err != nil || len(sessions) != 1 {
 		t.Fatalf("sessions = %v, %v", sessions, err)
 	}
-	evs, err := h.ReadSessionFile(sessions[0], "laptop-a")
+	evs, err := h.ReadSessionFile(sessions[0].Path, "laptop-a")
 	if err != nil || len(evs) == 0 {
 		t.Fatalf("events = %v, %v", evs, err)
 	}

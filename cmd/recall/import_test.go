@@ -61,7 +61,7 @@ func TestImportStoresAndReads(t *testing.T) {
 		}
 		sessions, _ := h.Sessions()
 		for _, s := range sessions {
-			evs, err := h.ReadSessionFile(s, "laptop-a")
+			evs, err := h.ReadSessionFile(s.Path, "laptop-a")
 			if err != nil {
 				t.Fatal(err)
 			}

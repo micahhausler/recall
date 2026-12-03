@@ -33,7 +33,7 @@ type Harness interface {
 	// a tarball unpacks to recognizable paths like projects/....
 	WeekFiles(start, end time.Time) ([]string, error)
 	// Sessions lists this harness's transcript files on disk.
-	Sessions() ([]string, error)
+	Sessions() ([]SessionFile, error)
 	// SessionID names the session a transcript path holds, on disk or inside
 	// a week's archive; ok is false for a path that isn't a transcript.
 	SessionID(path string) (id string, ok bool)
@@ -133,6 +133,29 @@ func WalkFiles(root string) ([]FileInfo, error) {
 		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Rel < out[j].Rel })
+	return out, nil
+}
+
+// SessionFile is one transcript on disk.
+type SessionFile struct {
+	Path    string
+	ModTime time.Time
+	Size    int64
+}
+
+// SessionsUnder lists the transcripts under root whose path relative to
+// root's parent isSession accepts, as paths joined to base.
+func SessionsUnder(root, base string, isSession func(rel string) bool) ([]SessionFile, error) {
+	files, err := WalkFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []SessionFile
+	for _, f := range files {
+		if isSession(f.Rel) {
+			out = append(out, SessionFile{Path: filepath.Join(base, filepath.FromSlash(f.Rel)), ModTime: f.ModTime, Size: f.Size})
+		}
+	}
 	return out, nil
 }
 

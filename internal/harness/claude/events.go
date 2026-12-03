@@ -59,18 +59,11 @@ var commandNameRE = regexp.MustCompile(`<command-name>\s*/?([^<\s]+)\s*</command
 var commandArgsRE = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
 
 // Sessions lists this harness's transcript files on disk.
-func (c *adapter) Sessions() ([]string, error) {
-	files, err := harness.WalkFiles(c.source)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, f := range files {
-		if _, ok := c.SessionID(f.Rel); ok {
-			out = append(out, filepath.Join(filepath.Dir(c.source), filepath.FromSlash(f.Rel)))
-		}
-	}
-	return out, nil
+func (c *adapter) Sessions() ([]harness.SessionFile, error) {
+	return harness.SessionsUnder(c.source, filepath.Dir(c.source), func(rel string) bool {
+		_, ok := c.SessionID(rel)
+		return ok
+	})
 }
 
 // ReadSessionFile reads one transcript from disk.

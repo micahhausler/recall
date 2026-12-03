@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -38,7 +37,7 @@ func (e *adapter) WeekFiles(start, end time.Time) ([]string, error) {
 }
 
 // Sessions lists the regular *.jsonl files directly in the source.
-func (e *adapter) Sessions() ([]string, error) {
+func (e *adapter) Sessions() ([]harness.SessionFile, error) {
 	entries, err := os.ReadDir(e.source)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -46,13 +45,17 @@ func (e *adapter) Sessions() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	var out []harness.SessionFile
 	for _, d := range entries {
-		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".jsonl") {
-			out = append(out, filepath.Join(e.source, d.Name()))
+		if !d.Type().IsRegular() || !strings.HasSuffix(d.Name(), ".jsonl") {
+			continue
 		}
+		info, err := d.Info()
+		if err != nil {
+			continue // deleted since the read
+		}
+		out = append(out, harness.SessionFile{Path: filepath.Join(e.source, d.Name()), ModTime: info.ModTime(), Size: info.Size()})
 	}
-	sort.Strings(out)
 	return out, nil
 }
 

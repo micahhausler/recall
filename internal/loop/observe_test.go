@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,7 +29,10 @@ import (
 )
 
 // stubHarness keeps each session as <dir>/<id>.jsonl, one events.Event per line.
-type stubHarness struct{ dir string }
+type stubHarness struct {
+	dir   string
+	reads *atomic.Int32
+}
 
 var errStub = errors.New("stubHarness: not implemented")
 
@@ -41,8 +46,15 @@ func (h stubHarness) Inventory(ctx context.Context, dir string) (harness.Invento
 }
 func (h stubHarness) ContextFiles() []string { return nil }
 
-func (h stubHarness) Sessions() ([]string, error) {
-	return filepath.Glob(filepath.Join(h.dir, "*.jsonl"))
+func (h stubHarness) Sessions() ([]harness.SessionFile, error) {
+	paths, err := filepath.Glob(filepath.Join(h.dir, "*.jsonl"))
+	var out []harness.SessionFile
+	for _, p := range paths {
+		if st, err := os.Stat(p); err == nil {
+			out = append(out, harness.SessionFile{Path: p, ModTime: st.ModTime(), Size: st.Size()})
+		}
+	}
+	return out, err
 }
 
 func (h stubHarness) SessionID(path string) (string, bool) {
@@ -50,6 +62,7 @@ func (h stubHarness) SessionID(path string) (string, bool) {
 }
 
 func (h stubHarness) ReadSessionFile(path, host string) ([]events.Event, error) {
+	h.reads.Add(1)
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -97,7 +110,7 @@ func newFixture(t *testing.T, sessions map[string]string) *fixture {
 		t.Fatal(err)
 	}
 	settings.Learn.RepoNotes = ""
-	h := stubHarness{dir: filepath.Join(home, "sessions")}
+	h := stubHarness{dir: filepath.Join(home, "sessions"), reads: new(atomic.Int32)}
 	if err := os.MkdirAll(h.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +206,7 @@ func TestArchivesMapThisHostsSessionsGoneFromDisk(t *testing.T) {
 	cutoff := cutoffTime.UTC().Format("2006-01-02T15:04:05Z")
 	mapperFn := func(host string) *learn.Mapper { return &learn.Mapper{Host: host} }
 	skipped := 0
-	p := &ObservePass{env: f.env, st: f.st, cutoffTime: cutoffTime}
+	p := &ObservePass{env: f.env, st: f.st, cutoffTime: cutoffTime, run: &mapRun{window: &sessionWindow{cutoff: cutoff}}}
 	err = p.archiveJobs(ctx, claude, cutoff, mapperFn, map[string]bool{"sess-on-disk": true}, &skipped)
 	if err != nil {
 		t.Fatal(err)
@@ -219,8 +232,8 @@ func TestObservedSessionCarriesSpend(t *testing.T) {
 		Clock:  &clock.Fake{T: time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)}}
 	evs := []events.Event{{Harness: "claude", Session: "s1", Timestamp: "2026-11-01T00:00:01Z", Kind: events.UserPrompt, Text: "ship it"}}
 	var got []Event
-	r := &mapRun{report: func(ev Event) { got = append(got, ev) }}
-	r.work(context.Background(), newJob(m, "claude", "s1", evs))
+	r := &mapRun{report: func(ev Event) { got = append(got, ev) }, window: &sessionWindow{all: true}}
+	r.work(context.Background(), newJob(m, "claude", "s1", "s1", archived(evs)))
 	want := SessionObserved{Done: 1, Label: "claude/s1 @laptop-a", Observations: 1, Usage: use}
 	if len(got) != 1 {
 		t.Fatalf("events = %v, want one", got)
@@ -264,5 +277,189 @@ func TestExecuteReportsSessionsInOrder(t *testing.T) {
 			t.Errorf("Done = %v, want 1 through 8 in order", done)
 			break
 		}
+	}
+}
+
+// setMtime dates a fixture session's file.
+func (f *fixture) setMtime(t *testing.T, id string, mt time.Time) {
+	t.Helper()
+	if err := os.Chtimes(filepath.Join(f.h.dir, id+".jsonl"), mt, mt); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A file unchanged since before a bounded window is never opened.
+func TestObserveSkipsFilesOlderThanWindow(t *testing.T) {
+	ts := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	for _, tc := range []struct {
+		name  string
+		since time.Time
+		reads int32
+	}{
+		{"30d", time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC), 1},
+		{"all", time.Time{}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, map[string]string{"sess-new": stubSession("new", ts), "sess-old": stubSession("old", ts)})
+			now := f.env.Clock.Now()
+			f.setMtime(t, "sess-new", now.Add(-24*time.Hour))
+			f.setMtime(t, "sess-old", now.AddDate(0, 0, -60))
+			ctx := context.Background()
+			p, err := PlanObserve(ctx, f.env, ObserveOptions{Runner: &model.Fake{Response: "Observation[correction]: Run go vet first.\n"}, Since: tc.since})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.h.reads.Load() != 0 {
+				t.Errorf("planning read %d files, want 0", f.h.reads.Load())
+			}
+			if _, err := p.Execute(ctx, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.h.reads.Load(); got != tc.reads {
+				t.Errorf("files read = %d, want %d", got, tc.reads)
+			}
+		})
+	}
+}
+
+// --limit picks the newest files before any is read.
+func TestObserveLimitReadsOnlyLimitFiles(t *testing.T) {
+	ts := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	sessions := map[string]string{}
+	for i := range 5 {
+		sessions[fmt.Sprintf("sess-%d", i)] = stubSession(fmt.Sprintf("take %d", i), ts)
+	}
+	f := newFixture(t, sessions)
+	now := f.env.Clock.Now()
+	for i := range 5 {
+		f.setMtime(t, fmt.Sprintf("sess-%d", i), now.Add(-time.Duration(i+1)*time.Hour))
+	}
+	ctx := context.Background()
+	fake := &model.Fake{Response: "Observation[correction]: Run go vet first.\n"}
+	p, err := PlanObserve(ctx, f.env, ObserveOptions{Runner: fake, Since: now.AddDate(0, 0, -30), Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := p.Execute(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.h.reads.Load(); got != 2 || res.Observed != 2 {
+		t.Errorf("files read = %d, observed = %d; want 2 and 2", got, res.Observed)
+	}
+	var labels []string
+	for _, ev := range f.got {
+		if o, ok := ev.(SessionObserved); ok {
+			labels = append(labels, o.Label)
+		}
+	}
+	for _, l := range labels {
+		if !strings.HasPrefix(l, "stub/sess-0 ") && !strings.HasPrefix(l, "stub/sess-1 ") {
+			t.Errorf("observed %q, want the two newest", l)
+		}
+	}
+}
+
+// An undated session changed inside a bounded window is counted once,
+// after the workers finish, and still advances progress.
+func TestObserveUndatedSkippedAfterWorkers(t *testing.T) {
+	ts := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	f := newFixture(t, map[string]string{"sess-dated": stubSession("dated", ts), "sess-undated": stubSession("undated", "")})
+	now := f.env.Clock.Now()
+	f.setMtime(t, "sess-dated", now.Add(-2*time.Hour))
+	f.setMtime(t, "sess-undated", now.Add(-time.Hour))
+	ctx := context.Background()
+	fake := &model.Fake{Response: "Observation[correction]: Run go vet first.\n"}
+	p, err := PlanObserve(ctx, f.env, ObserveOptions{Runner: fake, Since: now.AddDate(0, 0, -30)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu         sync.Mutex
+		calls, top int
+		totals     = map[int]bool{}
+	)
+	res, err := p.Execute(ctx, func(done, total int) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		top = max(top, done)
+		totals[total] = true
+	})
+	if err != nil || res.Observed != 1 || res.Skipped != 0 {
+		t.Fatalf("Execute = %+v, %v; want 1 observed, 0 skipped", res, err)
+	}
+	if calls != 2 || top != 2 || len(totals) != 1 || !totals[2] {
+		t.Errorf("progress: %d calls, top done %d, totals %v; want 2 calls reaching 2 of 2", calls, top, totals)
+	}
+	undated, observedAt := 0, -1
+	for i, ev := range f.got {
+		switch e := ev.(type) {
+		case UndatedSkipped:
+			undated++
+			if e.N != 1 {
+				t.Errorf("UndatedSkipped = %d, want 1", e.N)
+			}
+			if observedAt < 0 {
+				t.Error("UndatedSkipped came before the sessions")
+			}
+		case SessionObserved:
+			observedAt = i
+		}
+	}
+	if undated != 1 {
+		t.Errorf("UndatedSkipped emitted %d times, want once", undated)
+	}
+}
+
+// A file changed within the second the window starts is read, as its
+// events are compared to the second.
+func TestObserveCutoffComparesWholeSeconds(t *testing.T) {
+	start := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	f := newFixture(t, map[string]string{"sess-edge": stubSession("edge", start.Format(time.RFC3339))})
+	f.setMtime(t, "sess-edge", start.Add(200*time.Millisecond))
+	ctx := context.Background()
+	fake := &model.Fake{Response: "Observation[correction]: Run go vet first.\n"}
+	p, err := PlanObserve(ctx, f.env, ObserveOptions{Runner: fake, Since: start.Add(500 * time.Millisecond)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := p.Execute(ctx, nil); err != nil || res.Observed != 1 {
+		t.Errorf("Execute = %+v, %v; want 1 observed", res, err)
+	}
+}
+
+// Each reports and counts nothing, so a later Execute counts once.
+func TestEachThenExecuteCountsOnce(t *testing.T) {
+	ts := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	f := newFixture(t, map[string]string{"sess-gone": stubSession("gone", ts), "sess-undated": stubSession("undated", "")})
+	ctx := context.Background()
+	fake := &model.Fake{Response: "Observation[correction]: Run go vet first.\n"}
+	p, err := PlanObserve(ctx, f.env, ObserveOptions{Runner: fake, Since: f.env.Clock.Now().AddDate(0, 0, -30)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.h.dir, "sess-gone.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	p.Each(func(PlannedSession) {})
+	if len(f.got) != 0 {
+		t.Errorf("Each reported %v", f.got)
+	}
+	res, err := p.Execute(ctx, nil)
+	if err != nil || res.Skipped != 1 {
+		t.Errorf("Execute = %+v, %v; want 1 skipped", res, err)
+	}
+	skipped, undated := 0, 0
+	for _, ev := range f.got {
+		switch e := ev.(type) {
+		case SessionSkipped:
+			skipped++
+		case UndatedSkipped:
+			undated += e.N
+		}
+	}
+	if skipped != 1 || undated != 1 {
+		t.Errorf("SessionSkipped %d, UndatedSkipped %d; want 1 and 1", skipped, undated)
 	}
 }

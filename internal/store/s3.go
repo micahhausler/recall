@@ -173,8 +173,19 @@ func (s *S3Store) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, s.safe(err)
 	}
+	if out.ContentLength != nil {
+		return sizedBody{out.Body, *out.ContentLength}, nil
+	}
 	return out.Body, nil
 }
+
+// sizedBody is a Get body carrying the object's size.
+type sizedBody struct {
+	io.ReadCloser
+	size int64
+}
+
+func (b sizedBody) Size() int64 { return b.size }
 
 func (s *S3Store) List(ctx context.Context, prefix string) ([]string, error) {
 	var keys []string
