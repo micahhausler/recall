@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/micahhausler/recall/internal/config"
@@ -182,8 +183,19 @@ func (f *FS) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 }
 
 func (f *FS) List(ctx context.Context, prefix string) ([]string, error) {
+	start := f.root
+	if i := strings.LastIndex(prefix, "/"); i > 0 {
+		dir, err := f.path(prefix[:i])
+		if err != nil {
+			return nil, err
+		}
+		start = dir
+	}
 	var keys []string
-	err := filepath.WalkDir(f.root, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
+		if err != nil && path == start && start != f.root && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)) {
+			return filepath.SkipAll
+		}
 		if err != nil || d.IsDir() {
 			return err
 		}

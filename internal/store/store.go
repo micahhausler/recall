@@ -33,6 +33,9 @@ var ErrExists = errors.New("object already exists")
 // ErrNotExist is returned by Get and Head for a missing key.
 var ErrNotExist = errors.New("object does not exist")
 
+// sizer is a Get body that knows its object's size.
+type sizer interface{ Size() int64 }
+
 // Info describes a stored object.
 type Info struct {
 	Size int64

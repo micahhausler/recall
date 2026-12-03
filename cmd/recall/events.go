@@ -67,7 +67,7 @@ func cmdEvents(since, harnessName string, paths []string) int {
 				return fail(err)
 			}
 			for _, s := range sessions {
-				evs, err := h.ReadSessionFile(s, env.settings.Host)
+				evs, err := h.ReadSessionFile(s.Path, env.settings.Host)
 				if err != nil {
 					return fail(err)
 				}

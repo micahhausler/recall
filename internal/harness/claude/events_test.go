@@ -218,10 +218,10 @@ func TestSessionsAndArchiveReading(t *testing.T) {
 	h := open(t, source)
 
 	sessions, err := h.Sessions()
-	if err != nil || len(sessions) != 1 || !strings.HasSuffix(sessions[0], ".jsonl") {
+	if err != nil || len(sessions) != 1 || !strings.HasSuffix(sessions[0].Path, ".jsonl") {
 		t.Fatalf("sessions = %v, %v", sessions, err)
 	}
-	evs, err := h.ReadSessionFile(sessions[0], "laptop-a")
+	evs, err := h.ReadSessionFile(sessions[0].Path, "laptop-a")
 	if err != nil || len(evs) != 5 {
 		t.Fatalf("events = %d, %v", len(evs), err)
 	}

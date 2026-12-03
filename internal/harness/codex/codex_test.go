@@ -491,7 +491,7 @@ func TestSessionsAndWeekFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := h.Sessions(); err != nil || !slices.Equal(got, []string{rollout}) {
+	if got, err := h.Sessions(); err != nil || len(got) != 1 || got[0].Path != rollout || got[0].ModTime.IsZero() {
 		t.Errorf("Sessions = %v, %v", got, err)
 	}
 	got, err := h.WeekFiles(when.Add(-time.Hour), when.Add(time.Hour))

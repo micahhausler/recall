@@ -370,3 +370,91 @@ func TestOldestWaiting(t *testing.T) {
 		t.Errorf("oldest = %v, %v; want %v", when, err, old)
 	}
 }
+
+// failingStore is a Mem whose reads fail once fail is set.
+type failingStore struct {
+	*Mem
+	fail bool
+}
+
+func (f *failingStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	if f.fail {
+		return nil, errDown
+	}
+	return f.Mem.Get(ctx, key)
+}
+
+func TestPendingKeepsARemoteRead(t *testing.T) {
+	ctx := context.Background()
+	remote := &failingStore{Mem: NewMem()}
+	for _, key := range []string{"analysis/claude/s1.json", "analysis/reviews/laptop-b.json", "claude/laptop-b/2026-W47.tar.zst"} {
+		if err := remote.PutIfAbsent(ctx, key, strings.NewReader("body")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, dir, _ := newTestPending(t, remote)
+	for _, key := range []string{"analysis/claude/s1.json", "analysis/reviews/laptop-b.json", "claude/laptop-b/2026-W47.tar.zst"} {
+		if got := get(t, p, key); got != "body" {
+			t.Errorf("first get %s = %q", key, got)
+		}
+	}
+	remote.fail = true
+	if got := get(t, p, "analysis/claude/s1.json"); got != "body" {
+		t.Errorf("second get = %q, want the kept copy", got)
+	}
+	if n, err := p.Waiting(); err != nil || n != 0 {
+		t.Errorf("Waiting = %d, %v; want 0", n, err)
+	}
+	for _, key := range []string{"analysis/reviews/laptop-b.json", "claude/laptop-b/2026-W47.tar.zst"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(key))); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s kept locally: %v", key, err)
+		}
+	}
+}
+
+// shortStore is a Mem whose Get returns all but the last byte.
+type shortStore struct{ *Mem }
+
+func (s shortStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	data, err := readAll(ctx, s.Mem, key)
+	if err != nil {
+		return nil, err
+	}
+	return io.NopCloser(strings.NewReader(string(data[:len(data)-1]))), nil
+}
+
+func TestPendingKeepsOnlyAWholeRemoteRead(t *testing.T) {
+	ctx := context.Background()
+	remote := shortStore{NewMem()}
+	if err := remote.PutIfAbsent(ctx, "analysis/claude/s1.json", strings.NewReader("body")); err != nil {
+		t.Fatal(err)
+	}
+	p, dir, _ := newTestPending(t, remote)
+	if got := get(t, p, "analysis/claude/s1.json"); got != "bod" {
+		t.Errorf("get = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "analysis", "claude", "s1.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a short read was kept: %v", err)
+	}
+}
+
+// failingBody fails partway through.
+type failingBody struct{ *Mem }
+
+func (failingBody) Get(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(io.MultiReader(strings.NewReader("bo"), iotestErr{})), nil
+}
+
+type iotestErr struct{}
+
+func (iotestErr) Read([]byte) (int, error) { return 0, errDown }
+
+func TestPendingFailedRemoteBodyReadsAsMissing(t *testing.T) {
+	p, _, _ := newTestPending(t, failingBody{NewMem()})
+	if _, err := p.Get(context.Background(), "analysis/claude/s1.json"); !errors.Is(err, ErrNotExist) {
+		t.Errorf("get = %v, want ErrNotExist", err)
+	}
+	if !errors.Is(p.RemoteErr(), errDown) {
+		t.Errorf("RemoteErr = %v", p.RemoteErr())
+	}
+}

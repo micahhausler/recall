@@ -163,7 +163,7 @@ func readEvents(env *archiveEnv, cutoff time.Time) ([]events.Event, error) {
 			return nil, err
 		}
 		for _, s := range sessions {
-			se, err := h.ReadSessionFile(s, env.settings.Host)
+			se, err := h.ReadSessionFile(s.Path, env.settings.Host)
 			if err != nil {
 				return nil, err
 			}

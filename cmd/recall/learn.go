@@ -817,8 +817,8 @@ func sessionLoader(env *archiveEnv) learn.SessionLoader {
 				return nil, false
 			}
 			for _, s := range sessions {
-				if id, ok := h.SessionID(s); ok && id == session {
-					evs, err := h.ReadSessionFile(s, env.settings.Host)
+				if id, ok := h.SessionID(s.Path); ok && id == session {
+					evs, err := h.ReadSessionFile(s.Path, env.settings.Host)
 					if err != nil {
 						return nil, false
 					}

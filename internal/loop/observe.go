@@ -3,7 +3,6 @@ package loop
 import (
 	"context"
 	"fmt"
-	"os"
 	"sort"
 	"sync"
 	"time"
@@ -40,10 +39,12 @@ type ObserveResult struct {
 
 // mapJob is one session waiting for the map step.
 type mapJob struct {
-	m        *learn.Mapper
-	harness  string
-	session  string
-	evs      []events.Event
+	m       *learn.Mapper
+	harness string
+	session string
+	// load reads the session's events; name is what a read error names.
+	load     func() ([]events.Event, error)
+	name     string
 	label    string
 	readFrom string // the archive key, for a session read from the store
 }
@@ -64,6 +65,9 @@ type mapRun struct {
 	progress    func(done, total int)
 	// report hears each session's event, under mu.
 	report func(Event)
+	// window decides which loaded sessions map; its undated count is
+	// guarded by mu.
+	window *sessionWindow
 }
 
 func (r *mapRun) emit(ev Event) {
@@ -113,37 +117,67 @@ func takeSession(evs []events.Event, cutoff string, all bool, undatedSkipped *in
 	return false
 }
 
-func newJob(m *learn.Mapper, harnessName, session string, evs []events.Event) mapJob {
-	return mapJob{m: m, harness: harnessName, session: session, evs: evs,
+func newJob(m *learn.Mapper, harnessName, session, name string, load func() ([]events.Event, error)) mapJob {
+	return mapJob{m: m, harness: harnessName, session: session, load: load, name: name,
 		label: harnessName + "/" + session + " @" + m.Host}
+}
+
+// archived is a load for events already read from an archive.
+func archived(evs []events.Event) func() ([]events.Event, error) {
+	return func() ([]events.Event, error) { return evs, nil }
+}
+
+// read says whether the map reads a job's loaded events: a load error is
+// reported and counted as skipped, and a session with no event in the
+// window is dropped uncounted. Called under mu.
+func (r *mapRun) read(j mapJob, evs []events.Event, err error) bool {
+	if err != nil {
+		r.emit(SessionSkipped{Name: j.name, Err: err})
+		r.skipped++
+		return false
+	}
+	return takeSession(evs, r.window.cutoff, r.window.all, &r.window.undated)
 }
 
 // dryRun reports what mapping the job would do, without a model call.
 func (r *mapRun) dryRun(ctx context.Context, j mapJob) {
-	observe, judge, chars, err := j.m.WouldSend(ctx, j.harness, j.session, j.evs)
+	evs, err := j.load()
+	if !r.read(j, evs, err) {
+		return
+	}
+	observe, judge, chars, err := j.m.WouldSend(ctx, j.harness, j.session, evs)
 	r.chars += chars
 	switch {
 	case err != nil:
 		r.emit(SessionSkipped{Name: j.label, Err: err})
 		r.skipped++
 	case observe:
-		r.emit(WouldObserve{Label: j.label, Events: len(j.evs)})
+		r.emit(WouldObserve{Label: j.label, Events: len(evs)})
 		r.mapped++
 	case judge:
-		r.emit(WouldJudge{Label: j.label, Events: len(j.evs)})
+		r.emit(WouldJudge{Label: j.label, Events: len(evs)})
 		r.judged++
 	default:
 		r.cached++
 	}
 }
 
-// work maps one job and records the result.
+// work reads and maps one job and records the result.
 func (r *mapRun) work(ctx context.Context, j mapJob) {
-	res, err := j.m.MapSession(ctx, j.harness, j.session, j.evs)
+	evs, err := j.load()
+	r.mu.Lock()
+	take := r.read(j, evs, err)
+	r.mu.Unlock()
+	var res *learn.Mapped
+	if take {
+		res, err = j.m.MapSession(ctx, j.harness, j.session, evs)
+	}
 	r.mu.Lock()
 	r.done++
 	done := r.done
-	r.record(ctx, j, res, err)
+	if take {
+		r.record(ctx, j, res, err)
+	}
 	r.mu.Unlock()
 	if r.progress != nil && ctx.Err() == nil {
 		r.progress(done, r.total)
@@ -264,7 +298,7 @@ func PlanObserve(ctx context.Context, env *Env, o ObserveOptions) (*ObservePass,
 	if err != nil {
 		return nil, err
 	}
-	p := &ObservePass{env: env, st: st, pending: pending, repos: repos, run: &mapRun{}, cutoffTime: o.Since,
+	p := &ObservePass{env: env, st: st, pending: pending, repos: repos, run: &mapRun{window: &w}, cutoffTime: o.Since,
 		fromArchives: o.Archives, noteHarness: map[string]string{}}
 	mapper := p.mapperFor(o.Runner, ledger, &learn.Scoping{Repos: repos, Home: env.Home})
 	for _, h := range env.Harnesses {
@@ -278,9 +312,6 @@ func PlanObserve(ctx context.Context, env *Env, o ObserveOptions) (*ObservePass,
 				return nil, err
 			}
 		}
-	}
-	if w.undated > 0 {
-		env.emit(UndatedSkipped{N: w.undated})
 	}
 	if o.Limit > 0 && len(p.jobs) > o.Limit {
 		p.jobs = p.jobs[:o.Limit]
@@ -307,10 +338,24 @@ type PlannedSession struct {
 	Mapper           *learn.Mapper
 }
 
-// Each calls fn with every session in the pass, in job order.
+// Each calls fn with every session in the pass, in job order, reading
+// each one in turn; like Calls, it reports and counts nothing.
 func (p *ObservePass) Each(fn func(PlannedSession)) {
+	w := p.run.window
 	for _, j := range p.jobs {
-		fn(PlannedSession{Harness: j.harness, Session: j.session, Events: j.evs, Mapper: j.m})
+		evs, err := j.load()
+		if err == nil && takeSession(evs, w.cutoff, w.all, new(int)) {
+			fn(PlannedSession{Harness: j.harness, Session: j.session, Events: evs, Mapper: j.m})
+		}
+	}
+}
+
+// emitUndated reports, once, the sessions a bounded window skipped for
+// having no timestamps.
+func (p *ObservePass) emitUndated() {
+	if w := p.run.window; w.undated > 0 {
+		p.env.emit(UndatedSkipped{N: w.undated})
+		w.undated = 0
 	}
 }
 
@@ -345,32 +390,25 @@ func (p *ObservePass) diskJobs(h harness.Harness, m *learn.Mapper, w *sessionWin
 	// this host's sessions that are gone (dedupe by session id).
 	onDisk := map[string]bool{}
 	for _, s := range sessions {
-		if id, ok := h.SessionID(s); ok {
+		if id, ok := h.SessionID(s.Path); ok {
 			onDisk[id] = true
 		}
 	}
 	// Newest first, so --limit spends the budget on recent sessions.
-	mtimes := map[string]int64{}
+	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].ModTime.After(sessions[j].ModTime) })
+	now := env.Clock.Now()
 	for _, s := range sessions {
-		if st, err := os.Stat(s); err == nil {
-			mtimes[s] = st.ModTime().UnixNano()
-		}
-	}
-	sort.Slice(sessions, func(i, j int) bool { return mtimes[sessions[i]] > mtimes[sessions[j]] })
-	for _, s := range sessions {
-		if w.idle > 0 && time.Duration(env.Clock.Now().UnixNano()-mtimes[s]) < w.idle {
+		if w.idle > 0 && now.Sub(s.ModTime) < w.idle {
 			continue // still going, or just ended and may be picked up again
 		}
-		evs, err := h.ReadSessionFile(s, env.Settings.Host)
-		if err != nil {
-			env.emit(SessionSkipped{Name: s, Err: err})
-			p.run.skipped++
-			continue
+		if !w.all && s.ModTime.Before(p.cutoffTime.Truncate(time.Second)) {
+			continue // unchanged since before the window
 		}
-		if takeSession(evs, w.cutoff, w.all, &w.undated) {
-			session, _ := h.SessionID(s)
-			p.jobs = append(p.jobs, newJob(m, h.Name(), session, evs))
-		}
+		session, _ := h.SessionID(s.Path)
+		path, host := s.Path, env.Settings.Host
+		p.jobs = append(p.jobs, newJob(m, h.Name(), session, path, func() ([]events.Event, error) {
+			return h.ReadSessionFile(path, host)
+		}))
 	}
 	return onDisk, nil
 }
@@ -396,7 +434,11 @@ func (p *ObservePass) readNotes() error {
 // the input they would send.
 func (p *ObservePass) Calls(ctx context.Context) (observe, judge, chars int) {
 	for _, j := range p.jobs {
-		o, jd, n, err := j.m.WouldSend(ctx, j.harness, j.session, j.evs)
+		evs, err := j.load()
+		if err != nil || !takeSession(evs, p.run.window.cutoff, p.run.window.all, new(int)) {
+			continue
+		}
+		o, jd, n, err := j.m.WouldSend(ctx, j.harness, j.session, evs)
 		chars += n
 		switch {
 		case err != nil:
@@ -416,6 +458,7 @@ func (p *ObservePass) DryRun(ctx context.Context) ObserveResult {
 	for _, j := range p.jobs {
 		run.dryRun(ctx, j)
 	}
+	p.emitUndated()
 	if len(p.notes) > 0 {
 		env.emit(DryRunNotes{N: len(p.notes)})
 	}
@@ -433,6 +476,7 @@ func (p *ObservePass) Execute(ctx context.Context, progress func(done, total int
 	env, st, run := p.env, p.st, p.run
 	run.total, run.progress, run.report = len(p.jobs), progress, env.emit
 	run.runAll(ctx, p.jobs, env.Settings.Learn.ObserveWorkers)
+	p.emitUndated()
 	if err := p.putNotes(ctx); err != nil {
 		return p.result(), err
 	}
@@ -578,7 +622,7 @@ func (p *ObservePass) archiveJobs(ctx context.Context, h harness.Harness, cutoff
 		m := mapper(host)
 		for _, s := range order {
 			if !onDisk[s] && takeSession(sessions[s], cutoff, cutoffTime.IsZero(), undatedSkipped) {
-				p.jobs = append(p.jobs, newJob(m, h.Name(), s, sessions[s]))
+				p.jobs = append(p.jobs, newJob(m, h.Name(), s, h.Name()+"/"+s, archived(sessions[s])))
 			}
 		}
 	}

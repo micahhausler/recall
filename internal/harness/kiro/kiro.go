@@ -65,18 +65,11 @@ func (k *adapter) SessionID(p string) (string, bool) {
 	return "", false
 }
 
-func (k *adapter) Sessions() ([]string, error) {
-	files, err := harness.WalkFiles(k.source)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, f := range files {
-		if _, ok := k.SessionID(f.Rel); ok {
-			out = append(out, filepath.Join(filepath.Dir(k.source), filepath.FromSlash(f.Rel)))
-		}
-	}
-	return out, nil
+func (k *adapter) Sessions() ([]harness.SessionFile, error) {
+	return harness.SessionsUnder(k.source, filepath.Dir(k.source), func(rel string) bool {
+		_, ok := k.SessionID(rel)
+		return ok
+	})
 }
 
 // ContextFiles is every Markdown file under ~/.kiro/steering, AGENTS.md
