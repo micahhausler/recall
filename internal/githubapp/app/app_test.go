@@ -171,6 +171,22 @@ func TestRepositoriesListsOneInstallation(t *testing.T) {
 	}
 }
 
+func TestRepositoriesRefusesATokenBroaderThanAsked(t *testing.T) {
+	app, g, _ := newApp(t)
+	g.AlsoGrants = map[string]string{"contents": "write"}
+	repos, err := app.Repositories(context.Background(), 99)
+	if err == nil || repos != nil || !strings.Contains(err.Error(), "contents: write, which wasn't asked for") {
+		t.Errorf("repositories = %v, %v; want an error naming contents and no list", repos, err)
+	}
+	if live := g.Live(); len(live) != 0 {
+		t.Errorf("the refused token was left live: %d", len(live))
+	}
+	g.NoRevoke = true
+	if _, err := app.Repositories(context.Background(), 99); err == nil || !strings.Contains(err.Error(), "wasn't asked for") || !strings.Contains(err.Error(), "revoking a token") {
+		t.Errorf("refused and unrevoked: err %v, want both named", err)
+	}
+}
+
 func TestRevokeEndsAToken(t *testing.T) {
 	ctx := context.Background()
 	app, g, _ := newApp(t)

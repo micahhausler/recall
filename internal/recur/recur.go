@@ -43,8 +43,8 @@ type Scheduler interface {
 
 var registry = map[string]func(Setup) Scheduler{}
 
-// Register adds a backend under its name.
-func Register(name string, f func(Setup) Scheduler) {
+// register adds a backend under its name.
+func register(name string, f func(Setup) Scheduler) {
 	registry[name] = f
 }
 

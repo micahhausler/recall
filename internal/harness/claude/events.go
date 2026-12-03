@@ -82,7 +82,7 @@ func (c *adapter) ReadSessionFile(path, host string) ([]events.Event, error) {
 // session can have a torn last line.
 func (c *adapter) ReadSession(r io.Reader, session, host string) ([]events.Event, error) {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 1024*1024), 32*1024*1024)
+	sc.Buffer(make([]byte, 0, 1024*1024), harness.MaxLine)
 	var out []events.Event
 	toolNames := map[string]toolCall{} // tool_use id -> the call
 	pending := -1                      // the slash command whose kind the next lines settle

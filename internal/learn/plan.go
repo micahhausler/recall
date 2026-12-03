@@ -275,7 +275,7 @@ func (a *Applier) route(r *Route, rootOf func(string) string, ignoredAt func(str
 		if r.Script != "" {
 			need = []string{r.Script}
 		}
-		if r.Enforce.Kind == "hook" || r.Enforce.Kind == "permission" {
+		if r.Enforce.Kind == enforceHook || r.Enforce.Kind == enforcePermission {
 			need = append(append([]string{}, need...), r.Settings)
 			if r.Script == "" {
 				need = need[len(need)-1:]
@@ -299,7 +299,7 @@ func (a *Applier) routeGraduate(r *Route, rootOf func(string) string, ignoredAt 
 		return
 	}
 	r.Enforce = e
-	if e.Kind != "permission" {
+	if e.Kind != enforcePermission {
 		name := filepath.Base(strings.Trim(strings.TrimSpace(prop.Target), "`"))
 		if prop.Target == "" || !scriptPattern.MatchString(name) {
 			r.Skip = fmt.Sprintf("graduate target %q doesn't name a script", prop.Target)

@@ -25,15 +25,8 @@ func (e *archiveEnv) credentials() credential.Source {
 // publisher assigns its pull requests to review.assignees, and with a
 // credential command configured it acts as that command's credentials.
 func (e *archiveEnv) publisher(name string) (review.Publisher, error) {
-	pub, err := review.New(name)
-	if err != nil {
-		return nil, err
-	}
-	if pr, ok := pub.(*review.PR); ok {
-		pr.Assignees = e.settings.Review.Assignees
-		if creds := e.credentials(); creds != nil {
-			pr.Credentials = creds
-		}
-	}
-	return pub, nil
+	return review.New(name, review.Options{
+		Assignees:   e.settings.Review.Assignees,
+		Credentials: e.credentials(),
+	})
 }

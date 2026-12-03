@@ -14,7 +14,7 @@ import (
 )
 
 func init() {
-	Register("cron", func(s Setup) Scheduler { return &cron{s} })
+	register("cron", func(s Setup) Scheduler { return &cron{s} })
 }
 
 // cron owns one marked block at the end of the user's crontab; lines outside

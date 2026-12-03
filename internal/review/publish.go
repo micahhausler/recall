@@ -13,9 +13,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/micahhausler/recall/internal/credential"
+	"github.com/micahhausler/recall/internal/tokens"
 )
 
 // Change is one repo's committed edits, waiting for the owner's review.
@@ -54,19 +54,29 @@ type Publisher interface {
 	Verdict(ctx context.Context, p Published) (Verdict, string, error)
 }
 
-// publishers is the registry learn.review names.
-var publishers = map[string]func() Publisher{
-	"pr":     func() Publisher { return &PR{} },
-	"branch": func() Publisher { return Branch{} },
+// Options configure a publisher; one that has no use for a field ignores it.
+type Options struct {
+	// Assignees are review.assignees.
+	Assignees []string
+	// Credentials are who the publisher acts as; nil is the machine's login.
+	Credentials credential.Source
 }
 
-// New returns the publisher registered under name.
-func New(name string) (Publisher, error) {
+// publishers is the registry learn.review names.
+var publishers = map[string]func(Options) Publisher{
+	"pr": func(o Options) Publisher {
+		return &PR{Assignees: o.Assignees, Credentials: o.Credentials}
+	},
+	"branch": func(Options) Publisher { return Branch{} },
+}
+
+// New returns the publisher registered under name, configured by o.
+func New(name string, o Options) (Publisher, error) {
 	f, ok := publishers[name]
 	if !ok {
 		return nil, fmt.Errorf("review %q: want one of %s", name, strings.Join(Names(), ", "))
 	}
-	return f(), nil
+	return f(o), nil
 }
 
 // Names lists the registered publishers.
@@ -107,6 +117,28 @@ func (p *PR) gh() string {
 		return "gh"
 	}
 	return p.GH
+}
+
+// run runs gh with args and returns its stdout; the error is gh's own
+// stderr text when it wrote any.
+func (p *PR) run(ctx context.Context, dir string, env []string, stdin string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, p.gh(), args...)
+	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil {
+		if detail := strings.TrimSpace(errOut.String()); detail != "" {
+			return nil, errors.New(detail)
+		}
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // originSlug is the worktree's origin as host/owner/name, or "" when the
@@ -170,20 +202,8 @@ func (p *PR) Publish(ctx context.Context, c Change) (string, error) {
 	if slug != "" {
 		args = append(args, "--repo", strings.TrimPrefix(slug, "github.com/"))
 	}
-	cmd := exec.CommandContext(ctx, p.gh(), args...)
-	cmd.Dir = w.Dir
-	if len(ghEnvs) > 0 {
-		cmd.Env = append(os.Environ(), ghEnvs...)
-	}
-	cmd.Stdin = strings.NewReader(c.Body)
-	var out, errOut bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errOut
-	if err := cmd.Run(); err != nil {
-		detail := strings.TrimSpace(errOut.String())
-		if detail == "" {
-			detail = err.Error()
-		}
+	out, err := p.run(ctx, w.Dir, ghEnvs, c.Body, args...)
+	if err != nil {
 		// Take back the branch this call pushed above, so the next apply
 		// isn't refused over a branch no pull request tracks. A branch that
 		// existed on origin before the apply never gets here: AddWorktree
@@ -192,9 +212,9 @@ func (p *PR) Publish(ctx context.Context, c Change) (string, error) {
 		if _, derr := gitEnv(ctx, w.Dir, "", gitEnvs, "push", "-q", target, "--delete", w.Branch); derr != nil {
 			cleanup = fmt.Sprintf("deleting the pushed branch %s from %s also failed: %v", w.Branch, w.Remote, derr)
 		}
-		return "", fmt.Errorf("gh pr create in %s: %s (%s)", w.Repo, detail, cleanup)
+		return "", fmt.Errorf("gh pr create in %s: %v (%s)", w.Repo, err, cleanup)
 	}
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	where := strings.TrimSpace(lines[len(lines)-1])
 	log := p.Log
 	if log == nil {
@@ -231,17 +251,11 @@ func (p *PR) assign(ctx context.Context, where string, logins, env []string) err
 	for _, login := range logins {
 		args = append(args, "-f", "assignees[]="+login)
 	}
-	cmd := exec.CommandContext(ctx, p.gh(), args...)
-	cmd.Env = append(os.Environ(), env...)
-	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
-	if err := cmd.Run(); err != nil {
-		if detail := strings.TrimSpace(errOut.String()); detail != "" {
-			return errors.New(detail)
-		}
+	out, err := p.run(ctx, "", env, "", args...)
+	if err != nil {
 		return err
 	}
-	assigned := strings.Fields(out.String())
+	assigned := strings.Fields(string(out))
 	var missing []string
 	for _, login := range logins {
 		if !slices.ContainsFunc(assigned, func(got string) bool { return strings.EqualFold(got, login) }) {
@@ -263,24 +277,15 @@ func (p *PR) requestReview(ctx context.Context, where, login string, env []strin
 		return fmt.Errorf("%q isn't a pull request URL", where)
 	}
 	_, owner, name, _ := splitSlug(slug)
-	cmd := exec.CommandContext(ctx, p.gh(), "api", "--method", "POST", "--silent",
+	_, err := p.run(ctx, "", env, "", "api", "--method", "POST", "--silent",
 		"repos/"+owner+"/"+name+"/pulls/"+number+"/requested_reviewers", "-f", "reviewers[]="+login)
-	cmd.Env = append(os.Environ(), env...)
-	var errOut bytes.Buffer
-	cmd.Stderr = &errOut
-	if err := cmd.Run(); err != nil {
-		if detail := strings.TrimSpace(errOut.String()); detail != "" {
-			return errors.New(detail)
-		}
-		return err
-	}
-	return nil
+	return err
 }
 
 // view runs gh pr view on a published pull request, as the credentials
 // when there are any.
 func (p *PR) view(ctx context.Context, where, fields string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, p.gh(), "pr", "view", where, "--json", fields)
+	var env []string
 	if p.Credentials != nil {
 		slug, ok := pullRequestSlug(where)
 		if !ok {
@@ -290,19 +295,13 @@ func (p *PR) view(ctx context.Context, where, fields string) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("gh pr view %s: %w", where, err)
 		}
-		cmd.Env = append(os.Environ(), a.gh...)
+		env = a.gh
 	}
-	var out, errOut bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errOut
-	if err := cmd.Run(); err != nil {
-		detail := strings.TrimSpace(errOut.String())
-		if detail == "" {
-			detail = err.Error()
-		}
-		return nil, fmt.Errorf("gh pr view %s: %s", where, detail)
+	out, err := p.run(ctx, "", env, "", "pr", "view", where, "--json", fields)
+	if err != nil {
+		return nil, fmt.Errorf("gh pr view %s: %v", where, err)
 	}
-	return out.Bytes(), nil
+	return out, nil
 }
 
 // Range asks gh for a merged pull request's merge commit and commit count,
@@ -500,7 +499,7 @@ const editedMinWords = 4
 // the proposal's commit, which git prunes some weeks after its branch is
 // deleted.
 func editedLanded(ctx context.Context, p Published, bases []string, rule string, scope MergeRange) bool {
-	want := tokens(rule)
+	want := tokens.Set(rule)
 	if len(want) < editedMinWords {
 		return false
 	}
@@ -538,7 +537,7 @@ func editedLanded(ctx context.Context, p Published, bases []string, rule string,
 				old[b] = true
 			}
 			for _, b := range bullets(after) {
-				if !old[b] && containment(want, tokens(b)) >= editedMinContainment {
+				if !old[b] && containment(want, tokens.Set(b)) >= editedMinContainment {
 					return true
 				}
 			}
@@ -572,45 +571,6 @@ func containment(want, have map[string]bool) float64 {
 		}
 	}
 	return float64(n) / float64(len(want))
-}
-
-// stopwords, tokens, and stem copy internal/learn/similar.go, which this
-// package can't import (learn imports review); keep the two in step.
-var stopwords = map[string]bool{
-	"a": true, "an": true, "and": true, "are": true, "as": true, "at": true, "be": true,
-	"but": true, "by": true, "for": true, "from": true, "has": true, "have": true, "in": true,
-	"into": true, "is": true, "it": true, "its": true, "of": true, "on": true, "or": true,
-	"so": true, "than": true, "that": true, "the": true, "their": true, "then": true,
-	"there": true, "these": true, "this": true, "to": true, "was": true, "were": true,
-	"when": true, "which": true, "who": true, "will": true, "with": true,
-}
-
-func tokens(text string) map[string]bool {
-	set := map[string]bool{}
-	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	for _, w := range words {
-		if stopwords[w] {
-			continue
-		}
-		if w = stem(w); w != "" {
-			set[w] = true
-		}
-	}
-	return set
-}
-
-func stem(w string) string {
-	if len(w) <= 4 {
-		return w
-	}
-	for _, suffix := range []string{"ing", "ed", "es", "s"} {
-		if rest, ok := strings.CutSuffix(w, suffix); ok && len(rest) >= 3 {
-			return rest
-		}
-	}
-	return w
 }
 
 // Fake records what it was asked to publish and answers verdicts from a

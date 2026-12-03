@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/micahhausler/recall/internal/credential"
 )
 
 // isolate keeps git away from the owner's global config (signing, hooks)
@@ -296,11 +298,19 @@ func TestPreexistingRemoteBranchRefusedAndKept(t *testing.T) {
 
 func TestNew(t *testing.T) {
 	for _, n := range Names() {
-		if _, err := New(n); err != nil {
+		if _, err := New(n, Options{}); err != nil {
 			t.Errorf("New(%q): %v", n, err)
 		}
 	}
-	if _, err := New("direct"); err == nil {
+	creds := &credential.Fake{}
+	pub, err := New("pr", Options{Assignees: []string{"you"}, Credentials: creds})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr := pub.(*PR); len(pr.Assignees) != 1 || pr.Assignees[0] != "you" || pr.Credentials != credential.Source(creds) {
+		t.Errorf("New(\"pr\") = %+v, want the options carried through", pr)
+	}
+	if _, err := New("direct", Options{}); err == nil {
 		t.Error("New accepted an unregistered name")
 	}
 }
@@ -545,4 +555,14 @@ func TestRuleLandedScopedToTheMerge(t *testing.T) {
 	if landed, ok := RuleLanded(ctx, p, proposed, MergeRange{To: later, Commits: 1}); !landed || !ok {
 		t.Errorf("edited rule in the merge's range: landed=%v ok=%v, want true true", landed, ok)
 	}
+}
+
+// Commit commits what's staged with title and body as the message.
+func (w *Worktree) Commit(ctx context.Context, title, body string) error {
+	msg := title
+	if strings.TrimSpace(body) != "" {
+		msg += "\n\n" + strings.TrimRight(body, "\n")
+	}
+	_, err := gitEnv(ctx, w.Dir, msg+"\n", w.commitEnv(), "commit", "-q", "-F", "-")
+	return err
 }

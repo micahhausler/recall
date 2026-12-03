@@ -301,7 +301,7 @@ func (a *App) Revoke(ctx context.Context, t Token) error {
 }
 
 // scopedTo reports how the token GitHub says it minted differs from the
-// one asked for. GitHub adds metadata: read to every token.
+// one asked for, in its repository or its permissions.
 func (r tokenResponse) scopedTo(repo string, permissions map[string]string) error {
 	if len(r.Repositories) != 1 || !strings.EqualFold(r.Repositories[0].FullName, repo) {
 		var got []string
@@ -310,6 +310,12 @@ func (r tokenResponse) scopedTo(repo string, permissions map[string]string) erro
 		}
 		return fmt.Errorf("GitHub scoped the token to %d repositories %v, not to %s alone", len(got), got, repo)
 	}
+	return r.grants(permissions)
+}
+
+// grants reports how the token's permissions differ from the ones asked
+// for. GitHub adds metadata: read to every token.
+func (r tokenResponse) grants(permissions map[string]string) error {
 	for name, level := range permissions {
 		if r.Permissions[name] != level {
 			return fmt.Errorf("GitHub granted %s: %q, not the %q asked for", name, r.Permissions[name], level)
@@ -331,20 +337,25 @@ func (a *App) Repositories(ctx context.Context, installation int64) (names []str
 	if err != nil {
 		return nil, err
 	}
+	permissions := map[string]string{"metadata": "read"}
 	body := struct {
 		Permissions map[string]string `json:"permissions"`
-	}{map[string]string{"metadata": "read"}}
+	}{permissions}
 	var r tokenResponse
 	if err := ghapi.Call(ctx, a.HTTP, a.API, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", installation), jwt, body, &r); err != nil {
 		return nil, err
 	}
+	gerr := r.grants(permissions)
 	t := r.token()
 	// The token was only for this listing; it doesn't outlive it.
 	defer func() {
-		if rerr := a.Revoke(ctx, t); rerr != nil && err == nil {
-			names, err = nil, rerr
+		if rerr := a.Revoke(ctx, t); rerr != nil {
+			names, err = nil, errors.Join(err, rerr)
 		}
 	}()
+	if gerr != nil {
+		return nil, fmt.Errorf("listing installation %d's repositories: %w; the token is not used", installation, gerr)
+	}
 	for page := 1; ; page++ {
 		var list struct {
 			Total        int `json:"total_count"`

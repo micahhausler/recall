@@ -324,16 +324,6 @@ func (w *Worktree) Committed(ctx context.Context) ([]string, error) {
 	return paths, nil
 }
 
-// Commit commits what's staged with title and body as the message.
-func (w *Worktree) Commit(ctx context.Context, title, body string) error {
-	msg := title
-	if strings.TrimSpace(body) != "" {
-		msg += "\n\n" + strings.TrimRight(body, "\n")
-	}
-	_, err := gitEnv(ctx, w.Dir, msg+"\n", w.commitEnv(), "commit", "-q", "-F", "-")
-	return err
-}
-
 // CommitPaths stages the changes under rels plus rest and commits them with
 // msg. It returns the new commit, or "" when nothing was left to stage,
 // which happens when an earlier commit already carried the same file. Each

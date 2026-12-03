@@ -209,3 +209,15 @@ func TestAddNeedsOwnerTypedEvidence(t *testing.T) {
 		}
 	}
 }
+
+// Unsupported returns the proposals that need owner-typed evidence and
+// cite none.
+func Unsupported(proposals []Proposal, e RunEvidence, minRepeats int) []Proposal {
+	var out []Proposal
+	for _, p := range proposals {
+		if needsOwnerEvidence(p) && !supported(p, e, minRepeats) {
+			out = append(out, p)
+		}
+	}
+	return out
+}

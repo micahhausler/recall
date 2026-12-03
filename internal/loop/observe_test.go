@@ -463,3 +463,75 @@ func TestEachThenExecuteCountsOnce(t *testing.T) {
 		t.Errorf("SessionSkipped %d, UndatedSkipped %d; want 1 and 1", skipped, undated)
 	}
 }
+
+// failsOn reads like its harness but can't parse bad past its first week,
+// nor onDisk in any week.
+type failsOn struct {
+	harness.Harness
+	bad, onDisk string
+	seen        int
+}
+
+func (h *failsOn) ReadSession(r io.Reader, session, host string) ([]events.Event, error) {
+	if session == h.bad {
+		h.seen++
+		if h.seen > 1 {
+			return nil, errors.New("unreadable")
+		}
+	}
+	if session == h.onDisk {
+		return nil, errors.New("unreadable")
+	}
+	return h.Harness.ReadSession(r, session, host)
+}
+
+func TestArchivesReadAWeekPastAnUnreadableSession(t *testing.T) {
+	f := newFixture(t, nil)
+	hs, err := adapters.Enabled(f.env.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claude harness.Harness
+	for _, h := range hs {
+		if h.Name() == "claude" {
+			claude = h
+		}
+	}
+	if claude == nil {
+		t.Fatal("the claude adapter isn't enabled")
+	}
+	ctx := context.Background()
+	// sess-bad's older week is a partial copy; its latest won't parse.
+	for _, when := range []time.Time{
+		time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC),
+		time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC),
+	} {
+		ts := when.Format(time.RFC3339)
+		y, w := when.ISOWeek()
+		week := weekTarZst(t, map[string]string{
+			"sess-good":   archivedTranscript(ts),
+			"sess-bad":    archivedTranscript(ts),
+			"sess-ondisk": archivedTranscript(ts),
+		})
+		if err := f.st.PutIfAbsent(ctx, archive.Key("claude", "laptop-b", archive.Week{Year: y, Num: w}), bytes.NewReader(week)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := failsOn{Harness: claude, bad: "sess-bad", onDisk: "sess-ondisk"}
+	cutoffTime := f.env.Clock.Now().AddDate(0, 0, -30)
+	cutoff := cutoffTime.UTC().Format("2006-01-02T15:04:05Z")
+	mapperFn := func(host string) *learn.Mapper { return &learn.Mapper{Host: host} }
+	undated := 0
+	p := &ObservePass{env: f.env, st: f.st, cutoffTime: cutoffTime, run: &mapRun{window: &sessionWindow{cutoff: cutoff}}}
+	if err := p.archiveJobs(ctx, &h, cutoff, mapperFn, map[string]bool{"sess-ondisk": true}, &undated); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	p.Each(func(s PlannedSession) { got = append(got, s.Session) })
+	if len(got) != 1 || got[0] != "sess-good" {
+		t.Errorf("sessions = %v, want only sess-good", got)
+	}
+	if p.run.skipped != 1 {
+		t.Errorf("skipped = %d, want 1", p.run.skipped)
+	}
+}

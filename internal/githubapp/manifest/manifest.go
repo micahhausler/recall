@@ -123,6 +123,8 @@ type Flow struct {
 	Out io.Writer
 	// Listening, when set, is told the page's address once it is up.
 	Listening func(addr string)
+	// Command is the program's name, for the import-key hint.
+	Command string
 	// Timeout is how long to wait for the browser; zero is 15 minutes.
 	Timeout time.Duration
 }
@@ -200,6 +202,7 @@ func (f *Flow) Run(ctx context.Context) (*Conversion, error) {
 	// One redirect is answered at a time, and none after the App is kept.
 	var mu sync.Mutex
 	kept := false
+	tried := map[string]bool{}
 	mux.HandleFunc("GET /callback", func(w http.ResponseWriter, r *http.Request) {
 		// The state proves this redirect answers the page served above,
 		// not a link someone else made.
@@ -213,12 +216,19 @@ func (f *Flow) Run(ctx context.Context) (*Conversion, error) {
 			http.Error(w, "The App is already created; the terminal has the rest.", http.StatusGone)
 			return
 		}
-		conv, err := Exchange(r.Context(), f.Client, f.API, r.URL.Query().Get("code"))
+		code := r.URL.Query().Get("code")
+		if tried[code] {
+			http.Error(w, "This code was already tried and wasn't kept. The command is still waiting; start again from "+origin, http.StatusConflict)
+			return
+		}
+		tried[code] = true
+		conv, err := Exchange(r.Context(), f.Client, f.API, code)
 		if err != nil {
-			// Nothing was handed over, so nothing is lost: a code GitHub
-			// refused may not be the owner's, and one that didn't reach
-			// GitHub is still good. Keep waiting either way.
-			http.Error(w, err.Error()+"\nThe command is still waiting. Reload this page to try the same code again, or start again from "+origin, http.StatusBadGateway)
+			// Each code is exchanged once; keep waiting for another.
+			http.Error(w, err.Error()+"\nThis code wasn't kept, and the command is still waiting.\n"+
+				"GitHub may have created the App (proposed as "+m.Name+"). If it's listed at "+f.Web+"/settings/apps, "+
+				"generate a private key on its page and run `"+f.Command+" import-key --client-id <its client ID> <key.pem>`; "+
+				"otherwise start again from "+origin, http.StatusBadGateway)
 			return
 		}
 		kept = true

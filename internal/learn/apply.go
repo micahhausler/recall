@@ -190,10 +190,10 @@ func (a *Applier) buildInput(plan *Plan, wts []*review.Worktree) (string, *textF
 		}
 		b.WriteString("\n" + r.Text + "\n")
 		switch r.Enforce.Kind {
-		case "hook":
+		case enforceHook:
 			fmt.Fprintf(&b, "- enforced: the binary adds this script to the harness settings as a %s hook after you finish; "+
 				"write the script, remove the prose rule, and leave no pointer to it\n", strings.TrimSpace(r.Enforce.Event+" "+r.Enforce.Matcher))
-		case "permission":
+		case enforcePermission:
 			fmt.Fprintf(&b, "- enforced: the binary adds the permission rule \"%s %s\" to the harness settings after you finish; "+
 				"only remove the prose rule, and report the target file you changed\n", r.Enforce.Verb, r.Enforce.Rule)
 			continue
@@ -399,7 +399,7 @@ func (s *settingsSession) reset(ctx context.Context) error {
 func (s *settingsSession) preflight(ctx context.Context, plan *Plan, res *ApplyResult) error {
 	for i := range plan.Routes {
 		r := &plan.Routes[i]
-		if r.Skip != "" || (r.Enforce.Kind != "hook" && r.Enforce.Kind != "permission") {
+		if r.Skip != "" || (r.Enforce.Kind != enforceHook && r.Enforce.Kind != enforcePermission) {
 			continue
 		}
 		at, err := s.at(r)
@@ -423,7 +423,7 @@ func (s *settingsSession) reapply(ctx context.Context, plan *Plan, res *ApplyRes
 		return err
 	}
 	for _, r := range plan.Routes {
-		if r.Skip != "" || (r.Enforce.Kind != "hook" && r.Enforce.Kind != "permission") {
+		if r.Skip != "" || (r.Enforce.Kind != enforceHook && r.Enforce.Kind != enforcePermission) {
 			continue
 		}
 		for i := range res.Outcomes {

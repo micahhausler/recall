@@ -11,6 +11,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/redact"
 	"github.com/micahhausler/recall/internal/review"
+	"github.com/micahhausler/recall/internal/tokens"
 )
 
 // Candidate is one lesson the sessions keep showing: the anchor of a group
@@ -161,13 +162,13 @@ func (cl *CandidateLedger) Cluster(window []SessionObservations, cutoff, today s
 
 	evWords := make([]map[string]bool, len(all))
 	for i, ev := range all {
-		evWords[i] = tokens(ev.Text)
+		evWords[i] = tokens.Set(ev.Text)
 	}
 	rare := newRarity(evWords)
 	words := make([]map[string]bool, len(cl.Candidates))
 	at := map[string]int{}
 	for i, c := range cl.Candidates {
-		words[i] = tokens(c.Text)
+		words[i] = tokens.Set(c.Text)
 		at[c.ID] = i
 	}
 	if cl.Assigned == nil {

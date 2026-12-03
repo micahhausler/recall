@@ -250,12 +250,6 @@ var (
 	warnedKeys = map[string]bool{}
 )
 
-func resetConfigWarnings() {
-	warnedMu.Lock()
-	defer warnedMu.Unlock()
-	warnedKeys = map[string]bool{}
-}
-
 // loadConfig loads the config and warns on stderr, once per key per
 // process, about each key it ignored.
 func loadConfig(base string) (*config.Config, error) {

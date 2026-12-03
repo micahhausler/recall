@@ -174,6 +174,9 @@ func WeekFiles(root string, start, end time.Time) ([]string, error) {
 	return out, nil
 }
 
+// MaxLine is the longest transcript line a harness reads.
+const MaxLine = 32 << 20
+
 // ReadTarZst reads every transcript inside a week's .tar.zst archive into events,
 // so analysis can run over archived weeks the same way it runs over disk.
 func ReadTarZst(h Harness, path, host string) ([]events.Event, error) {
@@ -194,6 +197,13 @@ func ReadTarZst(h Harness, path, host string) ([]events.Event, error) {
 // (SessionMetadata) gets each session's filled from the metadata file
 // archived beside it, when the archive has one.
 func ReadTarZstFrom(h Harness, r io.Reader, host string) ([]events.Event, error) {
+	return ReadTarZstSkipping(h, r, host, nil)
+}
+
+// ReadTarZstSkipping is ReadTarZstFrom that, with skip set, reports a
+// session it can't read and goes on to the next; nil fails on the first.
+// An unreadable archive stream still fails.
+func ReadTarZstSkipping(h Harness, r io.Reader, host string, skip func(member string, err error)) ([]events.Event, error) {
 	dec, err := zstd.NewReader(r)
 	if err != nil {
 		return nil, err
@@ -225,6 +235,10 @@ func ReadTarZstFrom(h Harness, r io.Reader, host string) ([]events.Event, error)
 		}
 		evs, err := h.ReadSession(tr, session, host)
 		if err != nil {
+			if skip != nil {
+				skip(hdr.Name, err)
+				continue
+			}
 			return nil, fmt.Errorf("%s: %w", hdr.Name, err)
 		}
 		out = append(out, evs...)
