@@ -115,6 +115,7 @@ func fakeCodexWith(t *testing.T, features, servers string) (script, rec string) 
 		list = "cat <<'LIST'\n" + servers + "\nLIST\nexit 0"
 	}
 	body := `#!/bin/sh
+case "$1 $2" in "features list"|"mcp list") echo "$1 $2" >> ` + rec + `.count ;; esac
 if [ "$1 $2" = "features list" ]; then
 ` + feats + `
 fi
@@ -310,5 +311,22 @@ func TestRunFailsWithoutFeatureList(t *testing.T) {
 		if _, statErr := os.Stat(rec + ".args"); !os.IsNotExist(statErr) {
 			t.Errorf("features %q: codex exec ran", features)
 		}
+	}
+}
+
+func TestRunListsOnce(t *testing.T) {
+	script, rec := fakeCodex(t, "[]")
+	r := &Runner{Command: script}
+	for range 2 {
+		if _, _, err := r.Run(context.Background(), model.Call{}, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(rec + ".count")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); got != "features list\nmcp list\n" {
+		t.Errorf("listing calls:\n%s", got)
 	}
 }

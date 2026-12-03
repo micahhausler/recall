@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -87,16 +88,35 @@ func Files(base string) ([]string, error) {
 }
 
 // Load reads and merges the base config and its drop-ins.
-func Load(base string) (*Config, error) {
+func Load(base string) (*Config, error) { return load(base, nil) }
+
+// load is Load with overlay's bytes read in place of those files.
+func load(base string, overlay map[string][]byte) (*Config, error) {
 	files, err := Files(base)
 	if err != nil {
 		return nil, err
 	}
+	for f := range overlay {
+		if !slices.Contains(files, f) {
+			files = append(files, f)
+		}
+	}
+	if len(overlay) > 0 && len(files) > 1 {
+		first := files[0] == base
+		rest := files
+		if first {
+			rest = files[1:]
+		}
+		sort.Strings(rest)
+	}
 	c := &Config{Base: base, values: map[string]any{}, origin: map[string]Origin{}, tables: map[string]Origin{}, trees: map[string]map[string]any{}}
 	for _, f := range files {
-		data, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
+		data, ok := overlay[f]
+		if !ok {
+			data, err = os.ReadFile(f)
+			if err != nil {
+				return nil, err
+			}
 		}
 		var tree map[string]any
 		if err := toml.Unmarshal(data, &tree); err != nil {

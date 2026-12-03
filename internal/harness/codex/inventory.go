@@ -8,13 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"time"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness"
-	"github.com/micahhausler/recall/internal/hook"
 )
 
 // cli is the Codex CLI binary the inventory runs.
@@ -38,38 +35,20 @@ var methods = map[int]string{initializeID: "initialize", skillsListID: "skills/l
 // slash commands, so Commands is every skill; Skills leaves out Codex's
 // system skills, which aren't the owner's.
 func (c *adapter) Inventory(ctx context.Context, dir string) (harness.Inventory, error) {
-	runCtx, cancel := context.WithTimeout(ctx, inventoryWait)
-	defer cancel()
-	cmd := exec.CommandContext(runCtx, cli, "app-server", "--listen", "stdio://")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), hook.Guard)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return harness.Inventory{}, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return harness.Inventory{}, err
-	}
-	if err := cmd.Start(); err != nil {
-		return harness.Inventory{}, fmt.Errorf("%s: %w", cli, err)
-	}
-	for _, msg := range requests(dir) {
-		if _, err := stdin.Write(append(msg, '\n')); err != nil {
-			break
+	var inv harness.Inventory
+	timedOut, err := harness.Probe{CLI: cli, Dir: dir, Args: []string{"app-server", "--listen", "stdio://"},
+		Stdin: requests(dir), Timeout: inventoryWait}.Run(ctx, func(r io.Reader) (err error) {
+		if inv, err = parseSkills(r); err != nil {
+			return fmt.Errorf("%s app-server: %w", cli, err)
 		}
-	}
-	inv, perr := parseSkills(stdout)
-	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
-	cancel()
-	_ = stdin.Close()
-	_ = cmd.Wait() // killed on purpose once the skills are read
+		return nil
+	})
 	var na noAnswer
-	if timedOut && errors.As(perr, &na) {
+	if timedOut && errors.As(err, &na) {
 		return harness.Inventory{}, fmt.Errorf("%s app-server: timed out after %s waiting for %s", cli, inventoryWait, na.method)
 	}
-	if perr != nil {
-		return harness.Inventory{}, fmt.Errorf("%s app-server: %w", cli, perr)
+	if err != nil {
+		return harness.Inventory{}, err
 	}
 	return inv, nil
 }

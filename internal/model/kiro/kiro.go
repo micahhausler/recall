@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/model"
@@ -166,6 +167,9 @@ func listSessions(dir string) map[string]string {
 	return out
 }
 
+// deleteWait bounds the CLI's session delete.
+const deleteWait = 15 * time.Second
+
 // deleteOwnSession deletes the one session this run is known to have
 // created: the one the stream named, through the CLI first, then whatever
 // files that left, all best-effort. Nothing else is ever deleted — a
@@ -176,13 +180,16 @@ func listSessions(dir string) map[string]string {
 // the map's self-input guard keeps the leaked run out of the loop.
 func (k *Runner) deleteOwnSession(ctx context.Context, command string, res *stream) {
 	// A fresh context: the run's may be what ended it.
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deleteWait)
+	defer cancel()
 	if res == nil || res.session == "" {
 		fmt.Fprintf(k.log(), "recall: %s run ended without naming its session; one may be leaked under %s\n",
 			command, k.sessionsDir())
 		return
 	}
-	_ = exec.CommandContext(ctx, command, "chat", "--delete-session", res.session).Run()
+	del := exec.CommandContext(ctx, command, "chat", "--delete-session", res.session)
+	del.WaitDelay = model.WaitDelay
+	_ = del.Run()
 	sessions := listSessions(k.sessionsDir())
 	// The stream names a v3 session sess_<id> and a V2 one bare; look up
 	// both spellings, so only this run's exact session can match.

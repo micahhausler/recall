@@ -7,12 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness"
-	"github.com/micahhausler/recall/internal/hook"
 )
 
 // cli is the Claude Code binary the inventory runs.
@@ -23,27 +20,20 @@ var cli = config.DefaultCLI(config.HarnessClaude)
 // the model answers. The session isn't saved, so it never shows up as a
 // transcript.
 func (c *adapter) Inventory(ctx context.Context, dir string) (harness.Inventory, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, cli, "-p", "reply ok", "--model", "haiku",
+	var inv harness.Inventory
+	timedOut, err := harness.Probe{CLI: cli, Dir: dir, Args: []string{"-p", "reply ok", "--model", "haiku",
 		"--output-format", "stream-json", "--verbose", "--max-turns", "1",
-		"--no-session-persistence", "--disallowedTools", "*")
-	cmd.Dir = dir
-	// The same guard model calls carry (model.HookGuard): this run is
-	// recall's own, and recall's session hooks must leave it alone.
-	cmd.Env = append(os.Environ(), hook.Guard)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
+		"--no-session-persistence", "--disallowedTools", "*"}}.Run(ctx, func(r io.Reader) (err error) {
+		if inv, err = parseInit(r); err != nil {
+			return fmt.Errorf("%s -p init: %w", cli, err)
+		}
+		return nil
+	})
+	switch {
+	case timedOut && err != nil:
+		return harness.Inventory{}, fmt.Errorf("%s -p: no init event after %s", cli, harness.ProbeTimeout)
+	case err != nil:
 		return harness.Inventory{}, err
-	}
-	if err := cmd.Start(); err != nil {
-		return harness.Inventory{}, fmt.Errorf("%s: %w", cli, err)
-	}
-	inv, perr := parseInit(stdout)
-	cancel()
-	_ = cmd.Wait() // killed on purpose once init is read
-	if perr != nil {
-		return harness.Inventory{}, fmt.Errorf("%s -p init: %w", cli, perr)
 	}
 	return inv, nil
 }

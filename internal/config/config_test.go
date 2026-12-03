@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1764,5 +1765,100 @@ func TestPatterns(t *testing.T) {
 	p[0] = "changed"
 	if schema[0] == "changed" {
 		t.Error("Patterns returned the schema itself")
+	}
+}
+
+func TestSetRefusesWrongType(t *testing.T) {
+	b := base(t)
+	target, err := Set(b, "learn.retire_days", "8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(target)
+	_, err = Set(b, "learn.retire_days", "abc")
+	var te *TypeError
+	if !errors.As(err, &te) || te.Key != "learn.retire_days" {
+		t.Errorf("retire_days abc: err = %v, want a TypeError", err)
+	}
+	_, err = Set(b, "host", "12345")
+	if err == nil || !strings.Contains(err.Error(), `quote it: recall config set host '"12345"'`) {
+		t.Errorf("host 12345: err = %v, want a quote hint", err)
+	}
+	if now, _ := os.ReadFile(target); string(now) != string(before) {
+		t.Errorf("drop-in changed:\n%s", now)
+	}
+	if _, err := Set(b, "store.kind", `"s3"`); err != nil {
+		t.Errorf("store.kind s3 with no bucket: %v", err)
+	}
+}
+
+func TestSetAllWritesOnce(t *testing.T) {
+	b := base(t)
+	target, err := SetAll(b, []KV{{Key: "store.kind", Value: `"s3"`}, {Key: "store.s3.bucket", Value: `"b"`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.Settings("", "")
+	if err != nil || s.Store.Kind != "s3" || s.Store.S3.Bucket != "b" {
+		t.Errorf("settings = %+v, %v", s, err)
+	}
+	if _, err := os.Stat(target + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("temp file left: %v", err)
+	}
+}
+
+func TestSetKeepsLinkAndMode(t *testing.T) {
+	b := base(t)
+	d := filepath.Join(filepath.Dir(b), "config.d")
+	real := filepath.Join(t.TempDir(), "set.toml")
+	write(t, real, "host = \"laptop-a\"\n")
+	if err := os.Chmod(real, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(d, SetFile)
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Set(b, "learn.retire_days", "8"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("drop-in is no longer a link: %v", err)
+	}
+	fi, err := os.Stat(real)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("target mode = %v, %v; want 0600", fi.Mode().Perm(), err)
+	}
+	if data, _ := os.ReadFile(real); !strings.Contains(string(data), "retire_days = 8") {
+		t.Errorf("target:\n%s", data)
+	}
+}
+
+func TestSetWritesThroughDanglingLink(t *testing.T) {
+	b := base(t)
+	d := filepath.Join(filepath.Dir(b), "config.d")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(t.TempDir(), "set.toml")
+	link := filepath.Join(d, SetFile)
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Set(b, "learn.retire_days", "8"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("drop-in is no longer a link: %v", err)
+	}
+	if data, _ := os.ReadFile(real); !strings.Contains(string(data), "retire_days = 8") {
+		t.Errorf("target:\n%s", data)
 	}
 }

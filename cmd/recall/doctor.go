@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -708,7 +709,7 @@ func doctorHostAndStore(ctx context.Context, c *config.Config, env *archiveEnv, 
 			f.ask = "Pin host to " + s.Host + "?"
 			f.def, f.onYes = true, true
 			f.apply = func() error {
-				_, err := config.Set(d.base, "host", s.Host)
+				_, err := config.Set(d.base, "host", strconv.Quote(s.Host))
 				return err
 			}
 		}

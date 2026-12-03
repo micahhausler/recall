@@ -9,6 +9,7 @@ import (
 
 	"github.com/aws/smithy-go"
 
+	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/store"
 )
 
@@ -127,5 +128,20 @@ func TestDoctorBucketWriteCheck(t *testing.T) {
 		"fix: grant it to the run profile (docs/store.md has the run policy)")
 	if code != 1 {
 		t.Errorf("a refused write exited %d", code)
+	}
+}
+
+func TestDoctorPinsAllDigitHost(t *testing.T) {
+	f := newDoctorFixture(t, "")
+	f.deps.goos, f.deps.hostname = "darwin", "12345"
+	if code, out := f.run(t, doctorOpts{yes: true}); code != 0 {
+		t.Fatalf("--yes = %d:\n%s", code, out)
+	}
+	c, err := config.Load(f.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := c.Settings(f.home, ""); err != nil || s.Host != "12345" {
+		t.Errorf("host = %v, %v", s, err)
 	}
 }
