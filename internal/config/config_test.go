@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1779,15 +1780,16 @@ func TestRunsLoopSharedStore(t *testing.T) {
 	}
 }
 
-// Patterns is the schema, and a copy.
+// Patterns is the schema's patterns, in order.
 func TestPatterns(t *testing.T) {
 	p := Patterns()
-	if !slices.Equal(p, schema) {
-		t.Fatal("Patterns differs from the schema")
+	if len(p) != len(schema) {
+		t.Fatalf("Patterns has %d keys, the schema %d", len(p), len(schema))
 	}
-	p[0] = "changed"
-	if schema[0] == "changed" {
-		t.Error("Patterns returned the schema itself")
+	for i, k := range schema {
+		if p[i] != k.pattern {
+			t.Errorf("Patterns[%d] = %s, want %s", i, p[i], k.pattern)
+		}
 	}
 }
 
@@ -1803,12 +1805,27 @@ func TestSetRefusesWrongType(t *testing.T) {
 	if !errors.As(err, &te) || te.Key != "learn.retire_days" {
 		t.Errorf("retire_days abc: err = %v, want a TypeError", err)
 	}
-	_, err = Set(b, "host", "12345")
-	if err == nil || !strings.Contains(err.Error(), `quote it: recall config set host '"12345"'`) {
-		t.Errorf("host 12345: err = %v, want a quote hint", err)
-	}
 	if now, _ := os.ReadFile(target); string(now) != string(before) {
 		t.Errorf("drop-in changed:\n%s", now)
+	}
+	for _, kv := range [][2]string{{"learn.check", `["go","test"]`}, {"review.credentials.timeout", "30"}, {"harness.work.import.timeout", "600"}} {
+		if _, err := Set(b, kv[0], kv[1]); !errors.As(err, &te) || te.Key != kv[0] {
+			t.Errorf("%s %s: err = %v, want a TypeError", kv[0], kv[1], err)
+		}
+	}
+	if _, err := Set(b, "review.credentials.timeout", "30"); err == nil || !strings.Contains(err.Error(), `review.credentials.timeout wants a duration string like "30s", got int64`) {
+		t.Errorf("timeout 30: err = %v", err)
+	}
+	if now, _ := os.ReadFile(target); string(now) != string(before) {
+		t.Errorf("drop-in changed by a refused set:\n%s", now)
+	}
+	if _, err := Set(b, "host", "12345"); err != nil {
+		t.Errorf("host 12345: %v", err)
+	}
+	if c, err := Load(b); err != nil {
+		t.Fatal(err)
+	} else if v, _ := c.Get("host"); v != "12345" {
+		t.Errorf("host = %#v, want the string 12345", v)
 	}
 	if _, err := Set(b, "store.kind", `"s3"`); err != nil {
 		t.Errorf("store.kind s3 with no bucket: %v", err)
@@ -1883,5 +1900,131 @@ func TestSetWritesThroughDanglingLink(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(real); !strings.Contains(string(data), "retire_days = 8") {
 		t.Errorf("target:\n%s", data)
+	}
+}
+
+// handDecoded are the rows decoded by hand rather than through a field.
+var handDecoded = []string{
+	"harness.*.source", "harness.*.enabled", "harness.*.format", "harness.*.import.command", "harness.*.import.timeout",
+	"recur.env", "recur.jobs.*.schedule", "recur.jobs.*.command", "recur.jobs.*.enabled",
+	"learn.targets", "learn.repos", "learn.evidence", "lint.ignore", "keep.targets", "keep.public",
+	"review.assignees", "review.credentials.command", "review.credentials.timeout", "extensions.*",
+}
+
+// Every row decodes: a scalar into its field, any other by hand.
+func TestSchemaRowsDecode(t *testing.T) {
+	for _, k := range schema {
+		if k.field == nil {
+			if !slices.Contains(handDecoded, k.pattern) {
+				t.Errorf("%s has no field and isn't in handDecoded", k.pattern)
+			}
+			continue
+		}
+		if slices.Contains(handDecoded, k.pattern) {
+			t.Errorf("%s has a field and is in handDecoded", k.pattern)
+		}
+		defaults, err := loadText(t, "").Settings("/home/you", "laptop-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want any
+		var text string
+		switch dst := k.field(defaults).(type) {
+		case *int:
+			want, text = *dst+1, strconv.Itoa(*dst+1)
+		case *bool:
+			want, text = !*dst, strconv.FormatBool(!*dst)
+		case *string:
+			v := "/tmp/v"
+			switch k.pattern {
+			case "store.kind":
+				v = "fs"
+			case "learn.runner":
+				v = KnownHarnesses[0]
+			case "learn.review":
+				v = "branch"
+			case "learn.observe_effort", "learn.propose_effort", "learn.apply_effort":
+				v = Efforts(defaults.Learn.Runner)[0]
+			}
+			want, text = v, strconv.Quote(v)
+		default:
+			t.Fatalf("%s: field is %T", k.pattern, dst)
+		}
+		segs := strings.Split(k.pattern, ".")
+		doc := segs[len(segs)-1] + " = " + text + "\n"
+		if len(segs) > 1 {
+			doc = "[" + strings.Join(segs[:len(segs)-1], ".") + "]\n" + doc
+		}
+		s, err := loadText(t, doc).Settings("/home/you", "laptop-a")
+		if err != nil {
+			t.Errorf("%s: %v", k.pattern, err)
+			continue
+		}
+		if got := reflect.ValueOf(k.field(s)).Elem().Interface(); got != want {
+			t.Errorf("%s = %v, want %v", k.pattern, got, want)
+		}
+	}
+}
+
+// checkKinds reports a wrong-typed key that Settings would reach only
+// after a cross-key problem.
+func TestCheckKindsPastCrossKeyProblem(t *testing.T) {
+	c := loadText(t, "[store]\nkind = \"s3\"\n[review]\nassignees = \"you\"\n")
+	if _, err := c.Settings("", ""); err == nil || !strings.Contains(err.Error(), "store.s3.bucket is unset") {
+		t.Errorf("Settings: %v, want the bucket problem", err)
+	}
+	var te *TypeError
+	if err := c.checkKinds(); !errors.As(err, &te) || te.Key != "review.assignees" || te.Want != "an array of strings: the logins to assign" {
+		t.Errorf("checkKinds: %v", err)
+	}
+	if err := loadText(t, "[extensions]\nkeep = [1]\n").checkKinds(); err == nil || !strings.Contains(err.Error(), "extensions.keep wants an array of file paths, got int64") {
+		t.Errorf("element: %v", err)
+	}
+}
+
+// Each hand-decoded row's decoder refuses a wrong-typed value with the
+// phrase checkKinds gives.
+func TestHandDecodedKinds(t *testing.T) {
+	const events = "[harness.work]\nformat = \"events\"\nsource = \"/tmp/s\"\n[harness.work.import]\n"
+	docs := map[string]string{
+		"harness.*.source":           "[harness.work]\nsource = 1\n",
+		"harness.*.enabled":          "[harness.work]\nenabled = \"yes\"\n",
+		"harness.*.format":           "[harness.work]\nformat = 1\n",
+		"harness.*.import.command":   events + "command = \"x\"\n",
+		"harness.*.import.timeout":   events + "command = [\"x\"]\ntimeout = 600\n",
+		"recur.env":                  "[recur]\nenv = \"A=1\"\n",
+		"recur.jobs.*.schedule":      "[recur.jobs.j]\nschedule = 1\ncommand = \"x\"\n",
+		"recur.jobs.*.command":       "[recur.jobs.j]\nschedule = \"@daily\"\ncommand = [\"x\"]\n",
+		"recur.jobs.*.enabled":       "[recur.jobs.j]\nschedule = \"@daily\"\ncommand = \"x\"\nenabled = \"no\"\n",
+		"learn.targets":              "[learn]\ntargets = \"x\"\n",
+		"learn.repos":                "[learn]\nrepos = \"x\"\n",
+		"learn.evidence":             "[learn]\nevidence = \"github\"\n",
+		"lint.ignore":                "[lint]\nignore = \"x\"\n",
+		"keep.targets":               "[keep]\ntargets = \"x\"\n",
+		"keep.public":                "[keep]\npublic = \"x\"\n",
+		"review.assignees":           "[review]\nassignees = \"you\"\n",
+		"review.credentials.command": "[review.credentials]\ncommand = \"x\"\n",
+		"review.credentials.timeout": "[review.credentials]\ntimeout = 30\n",
+		"extensions.*":               "[extensions]\nkeep = \"x\"\n",
+	}
+	for _, p := range handDecoded {
+		doc, ok := docs[p]
+		if !ok {
+			t.Errorf("%s: no case", p)
+			continue
+		}
+		c := loadText(t, doc)
+		var fromKinds, fromSettings *TypeError
+		if err := c.checkKinds(); !errors.As(err, &fromKinds) {
+			t.Errorf("%s: checkKinds = %v, want a TypeError", p, err)
+			continue
+		}
+		if _, err := c.Settings("/home/you", "laptop-a"); !errors.As(err, &fromSettings) {
+			t.Errorf("%s: Settings = %v, want a TypeError", p, err)
+			continue
+		}
+		if !matches(p, fromKinds.Key) || fromSettings.Key != fromKinds.Key || fromSettings.Want != fromKinds.Want {
+			t.Errorf("%s: Settings says %s wants %q, checkKinds %s wants %q", p, fromSettings.Key, fromSettings.Want, fromKinds.Key, fromKinds.Want)
+		}
 	}
 }

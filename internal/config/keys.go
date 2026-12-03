@@ -2,66 +2,146 @@ package config
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 )
 
-// schema lists every allowed leaf key; * matches one name segment.
+// Kind is the TOML shape a key's value takes.
+type Kind int
+
+const (
+	String Kind = iota
+	Int
+	Bool
+	// Path is a string, home-expanded.
+	Path
+	// Strings is an array of strings.
+	Strings
+	// Paths is an array of strings, each a path.
+	Paths
+	// Duration is a duration string.
+	Duration
+	// Command is an array of strings: the program, then its arguments.
+	Command
+)
+
+// phrase names the kind in a type error.
+func (k Kind) phrase() string {
+	switch k {
+	case Int:
+		return "an integer"
+	case Bool:
+		return "a bool"
+	case Strings, Paths:
+		return "an array of strings"
+	case Duration:
+		return `a duration string like "30s"`
+	case Command:
+		return "an array of strings: the program, then its arguments"
+	}
+	return "a string"
+}
+
+// keySpec is one allowed leaf key; * in pattern matches one name segment.
+type keySpec struct {
+	pattern string
+	kind    Kind
+	// want overrides the kind's phrase in a type error.
+	want string
+	// field is where a scalar decodes to; nil for a key decoded by hand.
+	field func(*Settings) any
+}
+
+// schema lists every allowed leaf key.
 // A new key goes here, in config.reference.toml, and in Settings.
-var schema = []string{
-	"host",
-	"store.kind",
-	"store.path",
-	"store.s3.profile",
-	"store.s3.region",
-	"store.s3.bucket",
-	"store.s3.endpoint",
-	"archive-chats.redact",
-	"harness.*.source",
-	"harness.*.enabled",
-	"harness.*.format",
-	"harness.*.import.command",
-	"harness.*.import.timeout",
-	"recur.env",
-	"recur.cron_tz",
-	"recur.jobs.*.schedule",
-	"recur.jobs.*.command",
-	"recur.jobs.*.enabled",
-	"learn.runner",
-	"learn.observe_model",
-	"learn.observe_effort",
-	"learn.propose_model",
-	"learn.propose_effort",
-	"learn.targets",
-	"learn.repos",
-	"learn.repo_notes",
-	"learn.retire_days",
-	"learn.budget",
-	"learn.observe_workers",
-	"learn.apply_model",
-	"learn.apply_effort",
-	"learn.skills",
-	"learn.bin",
-	"learn.settings",
-	"learn.review",
-	"learn.check",
-	"learn.repeat_evidence_sessions",
-	"learn.replay",
-	"learn.evidence",
-	"learn.evidence_trailer",
-	"lint.ignore",
-	"keep.targets",
-	"keep.bin",
-	"keep.public",
-	"review.assignees",
-	"review.credentials.command",
-	"review.credentials.timeout",
-	"extensions.*",
+var schema = []keySpec{
+	{pattern: "host", field: func(s *Settings) any { return &s.Host }},
+	{pattern: "store.kind", field: func(s *Settings) any { return &s.Store.Kind }},
+	{pattern: "store.path", kind: Path, field: func(s *Settings) any { return &s.Store.Path }},
+	{pattern: "store.s3.profile", field: func(s *Settings) any { return &s.Store.S3.Profile }},
+	{pattern: "store.s3.region", field: func(s *Settings) any { return &s.Store.S3.Region }},
+	{pattern: "store.s3.bucket", field: func(s *Settings) any { return &s.Store.S3.Bucket }},
+	{pattern: "store.s3.endpoint", field: func(s *Settings) any { return &s.Store.S3.Endpoint }},
+	{pattern: "archive-chats.redact", kind: Bool, field: func(s *Settings) any { return &s.Archive.Redact }},
+	{pattern: "harness.*.source", kind: Path},
+	{pattern: "harness.*.enabled", kind: Bool},
+	{pattern: "harness.*.format"},
+	{pattern: "harness.*.import.command", kind: Command},
+	{pattern: "harness.*.import.timeout", kind: Duration, want: `a duration string like "10m"`},
+	{pattern: "recur.env", kind: Strings},
+	{pattern: "recur.cron_tz", field: func(s *Settings) any { return &s.Recur.CronTZ }},
+	{pattern: "recur.jobs.*.schedule"},
+	{pattern: "recur.jobs.*.command"},
+	{pattern: "recur.jobs.*.enabled", kind: Bool},
+	{pattern: "learn.runner", field: func(s *Settings) any { return &s.Learn.Runner }},
+	{pattern: "learn.observe_model", field: func(s *Settings) any { return &s.Learn.ObserveModel }},
+	{pattern: "learn.observe_effort", field: func(s *Settings) any { return &s.Learn.ObserveEffort }},
+	{pattern: "learn.propose_model", field: func(s *Settings) any { return &s.Learn.ProposeModel }},
+	{pattern: "learn.propose_effort", field: func(s *Settings) any { return &s.Learn.ProposeEffort }},
+	{pattern: "learn.targets", kind: Paths},
+	{pattern: "learn.repos", kind: Paths},
+	{pattern: "learn.repo_notes", kind: Path, field: func(s *Settings) any { return &s.Learn.RepoNotes }},
+	{pattern: "learn.retire_days", kind: Int, field: func(s *Settings) any { return &s.Learn.RetireDays }},
+	{pattern: "learn.budget", kind: Int, field: func(s *Settings) any { return &s.Learn.Budget }},
+	{pattern: "learn.observe_workers", kind: Int, field: func(s *Settings) any { return &s.Learn.ObserveWorkers }},
+	{pattern: "learn.apply_model", field: func(s *Settings) any { return &s.Learn.ApplyModel }},
+	{pattern: "learn.apply_effort", field: func(s *Settings) any { return &s.Learn.ApplyEffort }},
+	{pattern: "learn.skills", kind: Path, field: func(s *Settings) any { return &s.Learn.Skills }},
+	{pattern: "learn.bin", kind: Path, field: func(s *Settings) any { return &s.Learn.Bin }},
+	{pattern: "learn.settings", kind: Path, field: func(s *Settings) any { return &s.Learn.Settings }},
+	{pattern: "learn.review", field: func(s *Settings) any { return &s.Learn.Review }},
+	{pattern: "learn.check", field: func(s *Settings) any { return &s.Learn.Check }},
+	{pattern: "learn.repeat_evidence_sessions", kind: Int, field: func(s *Settings) any { return &s.Learn.RepeatEvidenceSessions }},
+	{pattern: "learn.replay", kind: Bool, field: func(s *Settings) any { return &s.Learn.Replay }},
+	{pattern: "learn.evidence", kind: Strings},
+	{pattern: "learn.evidence_trailer", field: func(s *Settings) any { return &s.Learn.EvidenceTrailer }},
+	{pattern: "lint.ignore", kind: Paths},
+	{pattern: "keep.targets", kind: Paths},
+	{pattern: "keep.bin", kind: Path, field: func(s *Settings) any { return &s.Keep.Bin }},
+	{pattern: "keep.public", kind: Paths},
+	{pattern: "review.assignees", kind: Strings, want: "an array of strings: the logins to assign"},
+	{pattern: "review.credentials.command", kind: Command},
+	{pattern: "review.credentials.timeout", kind: Duration},
+	{pattern: "extensions.*", kind: Paths, want: "an array of file paths"},
 }
 
 // Patterns is every allowed leaf key, * matching one name segment.
-func Patterns() []string { return slices.Clone(schema) }
+func Patterns() []string {
+	out := make([]string, len(schema))
+	for i, k := range schema {
+		out[i] = k.pattern
+	}
+	return out
+}
+
+// KindOf is the kind of a key, or of the pattern that names it.
+func KindOf(key string) (Kind, bool) {
+	if k, ok := specOf(key); ok {
+		return k.kind, true
+	}
+	return 0, false
+}
+
+// specOf is the row for a key, or for a pattern.
+func specOf(key string) (keySpec, bool) {
+	for _, k := range schema {
+		if matches(k.pattern, key) {
+			return k, true
+		}
+	}
+	return keySpec{}, false
+}
+
+// wants is what a type error says key wants, and each element of it.
+func wants(key string) (want, each string) {
+	k, _ := specOf(key)
+	want = k.want
+	if want == "" {
+		want = k.kind.phrase()
+	}
+	each, _, _ = strings.Cut(want, ":")
+	return want, each
+}
 
 func matches(pattern, key string) bool {
 	ps, ks := strings.Split(pattern, "."), strings.Split(key, ".")
@@ -106,8 +186,8 @@ func allowed(key string) bool {
 	if removed(key) {
 		return false
 	}
-	for _, pattern := range schema {
-		if matches(pattern, key) {
+	for _, k := range schema {
+		if matches(k.pattern, key) {
 			return true
 		}
 	}
@@ -123,8 +203,8 @@ func wrongShape(key string) string {
 			return fmt.Sprintf("%q is a value, not a table", strings.Join(ks[:i], "."))
 		}
 	}
-	for _, pattern := range schema {
-		ps := strings.Split(pattern, ".")
+	for _, k := range schema {
+		ps := strings.Split(k.pattern, ".")
 		if len(ps) > len(ks) && matches(strings.Join(ps[:len(ks)], "."), key) {
 			return fmt.Sprintf("%q is a table, not a value", key)
 		}
@@ -135,8 +215,8 @@ func wrongShape(key string) string {
 // knownTable reports a table path some schema key sits under.
 func knownTable(key string) bool {
 	ks := strings.Split(key, ".")
-	for _, pattern := range schema {
-		ps := strings.Split(pattern, ".")
+	for _, k := range schema {
+		ps := strings.Split(k.pattern, ".")
 		if len(ps) > len(ks) && matches(strings.Join(ps[:len(ks)], "."), key) {
 			return true
 		}

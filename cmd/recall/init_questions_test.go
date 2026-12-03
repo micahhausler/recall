@@ -1078,3 +1078,29 @@ func TestInitWindowCountsEveryEnabledAgent(t *testing.T) {
 		t.Errorf("observe calls for every session: claude runner %q, kiro runner %q", every["1"], every["2"])
 	}
 }
+
+// Enter to every question on a new machine gives DefaultAnswers.
+func TestInitEnterGivesDefaultAnswers(t *testing.T) {
+	h := newInitHome(t, nil)
+	h.setGH(t, true)
+	c, err := config.Load(config.DefaultBase(h.home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := c.Settings(h.home, "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &archiveEnv{home: h.home, settings: s}
+	ask := prompt.New(strings.NewReader(strings.Repeat(enter, 4)), io.Discard, h.raw.Raw)
+	f := initFacts{survey: sessionSurvey{repos: []repoCount{{root: filepath.Join(h.home, "src", "alpha"), sessions: 1}}}}
+	ch, err := askInit(context.Background(), ask, c, env, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, want := ch.answers, config.DefaultAnswers()
+	if got.Store != want.Store || got.Proposes != want.Proposes || got.Review != want.Review ||
+		got.Schedule != want.Schedule || got.Repos == nil || len(got.Repos) != len(want.Repos) {
+		t.Errorf("answers = %+v, want %+v", got, want)
+	}
+}

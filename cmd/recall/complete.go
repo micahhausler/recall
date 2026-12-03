@@ -52,16 +52,8 @@ func newCompletionCmd() *cobra.Command {
 	}
 }
 
-// Keys whose values complete from a fixed list, or as paths.
-var (
-	boolKeys = []string{"archive-chats.redact", "harness.*.enabled", "recur.jobs.*.enabled", "learn.replay"}
-	pathKeys = []string{
-		"store.path", "harness.*.source", "learn.targets", "learn.repos", "learn.repo_notes",
-		"learn.skills", "learn.bin", "learn.settings", "lint.ignore", "keep.targets", "keep.bin",
-		"keep.public", "extensions.*",
-	}
-	effortKeys = []string{"learn.observe_effort", "learn.propose_effort", "learn.apply_effort"}
-)
+// effortKeys complete from the runner's effort levels.
+var effortKeys = []string{"learn.observe_effort", "learn.propose_effort", "learn.apply_effort"}
 
 // listValues are the keys whose values are a registry's names.
 func listValues() map[string]func() []string {
@@ -76,9 +68,17 @@ func listValues() map[string]func() []string {
 
 // valuePatterns is every key completeValues knows.
 func valuePatterns() []string {
-	out := slices.Concat(boolKeys, pathKeys, effortKeys)
+	out := slices.Clone(effortKeys)
+	for _, p := range config.Patterns() {
+		if k, _ := config.KindOf(p); k == config.Bool || isPathKind(k) {
+			out = append(out, p)
+		}
+	}
 	return append(out, slices.Collect(maps.Keys(listValues()))...)
 }
+
+// isPathKind: the shell completes the key's value as a file path.
+func isPathKind(k config.Kind) bool { return k == config.Path || k == config.Paths }
 
 // completeKeys is every key the schema allows, each * filled from the
 // config's tables and the names recall knows.
@@ -112,10 +112,11 @@ func completeValues(c *config.Config, home, key string) ([]string, cobra.ShellCo
 	if !ok {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	kind, _ := config.KindOf(p)
 	switch {
-	case slices.Contains(boolKeys, p):
+	case kind == config.Bool:
 		return []string{"true", "false"}, cobra.ShellCompDirectiveNoFileComp
-	case slices.Contains(pathKeys, p):
+	case isPathKind(kind):
 		return nil, cobra.ShellCompDirectiveDefault
 	case slices.Contains(effortKeys, p):
 		return config.Efforts(runnerOf(c, home)), cobra.ShellCompDirectiveNoFileComp
