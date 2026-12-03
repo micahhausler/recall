@@ -13,6 +13,7 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/imports"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/store"
 	"github.com/spf13/cobra"
@@ -233,15 +234,15 @@ func (s *syncRun) observe(ctx context.Context, runner model.Runner, force bool) 
 	}
 	// sync uploads next; no waiting note
 	env := s.env.loop()
-	env.Report = func(ev Event) {
-		if _, ok := ev.(ObjectsWaiting); !ok {
+	env.Report = func(ev loop.Event) {
+		if _, ok := ev.(loop.ObjectsWaiting); !ok {
 			printEvent(os.Stdout, os.Stderr, ev)
 		}
 	}
 	cutoff, err := parseSince(fmt.Sprintf("%dd", mapWindowDays), s.env.clk.Now())
-	var p *ObservePass
+	var p *loop.ObservePass
 	if err == nil {
-		p, err = PlanObserve(ctx, env, ObserveOptions{Runner: runner, Since: cutoff, Idle: idle})
+		p, err = loop.PlanObserve(ctx, env, loop.ObserveOptions{Runner: runner, Since: cutoff, Idle: idle})
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "recall: observe: %v\n", err)

@@ -1,6 +1,4 @@
-// Exported names in the loop_*.go files are for internal/loop, where they move next.
-
-package main
+package loop
 
 import (
 	"context"
@@ -10,7 +8,6 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/learn"
-	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -100,7 +97,7 @@ func evidenceRepos(repos []learn.Repo) []string {
 // age, and reviews only read rules or refresh verdicts, so there a
 // transient store error is a warning and the sync keeps what it read.
 func SyncedLedger(ctx context.Context, env *Env, st store.Store, strict bool) (*learn.Ledger, error) {
-	reducer, err := loop.ReadClaim(ctx, st)
+	reducer, err := ReadClaim(ctx, st)
 	if err != nil {
 		return nil, err
 	}

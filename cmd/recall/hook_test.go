@@ -19,6 +19,7 @@ import (
 	"github.com/micahhausler/recall/internal/harness/adapters"
 	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/review"
 )
@@ -369,7 +370,7 @@ func TestLoadReposRepoNotes(t *testing.T) {
 		{filepath.Join(loose, "repo-notes"), "isn't in a git checkout"},
 	} {
 		env := &archiveEnv{home: home, settings: &config.Settings{Learn: config.LearnSettings{RepoNotes: c.dir}}}
-		_, err := Repos(context.Background(), env.loop())
+		_, err := loop.Repos(context.Background(), env.loop())
 		if c.err == "" && err != nil {
 			t.Errorf("%s: %v", c.dir, err)
 		}

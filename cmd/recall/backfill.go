@@ -25,9 +25,9 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 		return false
 	}
 	cutoff, err := parseSince(window, env.clk.Now())
-	var p *ObservePass
+	var p *loop.ObservePass
 	if err == nil {
-		p, err = PlanObserve(ctx, env.loop(), ObserveOptions{Runner: runner, Since: cutoff})
+		p, err = loop.PlanObserve(ctx, env.loop(), loop.ObserveOptions{Runner: runner, Since: cutoff})
 	}
 	if err != nil {
 		say("backfill: %s\n", scrubOut(errText(err)))

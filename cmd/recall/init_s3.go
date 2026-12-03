@@ -629,7 +629,7 @@ func localRulesSync(ctx context.Context, env *archiveEnv) int {
 	if err != nil {
 		return fail(err)
 	}
-	repos, err := Repos(ctx, env.loop())
+	repos, err := loop.Repos(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}

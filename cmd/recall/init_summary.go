@@ -15,6 +15,7 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness/kiro"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
@@ -240,9 +241,9 @@ func surveySessions(ctx context.Context, env *archiveEnv) sessionSurvey {
 		return sessionSurvey{err: err}
 	}
 	cutoff, err := parseSince("all", env.clk.Now())
-	var p *ObservePass
+	var p *loop.ObservePass
 	if err == nil {
-		p, err = PlanObserve(ctx, env.loop(), ObserveOptions{Runner: runner, Since: cutoff, Open: surveyStores(ctx, env)})
+		p, err = loop.PlanObserve(ctx, env.loop(), loop.ObserveOptions{Runner: runner, Since: cutoff, Open: surveyStores(ctx, env)})
 	}
 	if err != nil {
 		return sessionSurvey{err: err}
@@ -286,7 +287,7 @@ func surveyStores(ctx context.Context, env *archiveEnv) func() (store.Store, *st
 
 // tallySurvey counts each window's observe and judge calls, the pace
 // window's owned sessions, and the sessions per repo.
-func tallySurvey(ctx context.Context, env *archiveEnv, p *ObservePass) sessionSurvey {
+func tallySurvey(ctx context.Context, env *archiveEnv, p *loop.ObservePass) sessionSurvey {
 	now := env.clk.Now()
 	cutoffs := map[string]string{}
 	for _, w := range initWindows {
@@ -299,8 +300,8 @@ func tallySurvey(ctx context.Context, env *archiveEnv, p *ObservePass) sessionSu
 	pace := fmt.Sprintf("%dd", mapWindowDays)
 	locate := learn.LocateCheckout(env.home)
 	counts := map[string]int{}
-	p.Each(func(s PlannedSession) {
-		in := func(w string) bool { return w == "all" || InWindow(s.Events, cutoffs[w]) }
+	p.Each(func(s loop.PlannedSession) {
+		in := func(w string) bool { return w == "all" || loop.InWindow(s.Events, cutoffs[w]) }
 		o, jd, n, err := s.Mapper.WouldSend(ctx, s.Harness, s.Session, s.Events)
 		for _, w := range initWindows {
 			if !in(w) {

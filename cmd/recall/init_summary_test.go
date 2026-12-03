@@ -19,6 +19,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 )
 
@@ -411,7 +412,7 @@ func TestObservationsRedactByDefault(t *testing.T) {
 	env.runner = fake
 	ctx := context.Background()
 	cutoff, _ := parseSince("30d", env.clk.Now())
-	p, err := PlanObserve(ctx, env.loop(), ObserveOptions{Runner: fake, Since: cutoff})
+	p, err := loop.PlanObserve(ctx, env.loop(), loop.ObserveOptions{Runner: fake, Since: cutoff})
 	if err != nil {
 		t.Fatal(err)
 	}
