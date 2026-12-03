@@ -1,9 +1,7 @@
 package archive
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,22 +15,6 @@ const gib = 1 << 30
 // with nothing expired.
 func YearCost(weeklyBytes, pricePerGB float64) float64 {
 	return 52 * weeklyBytes / gib * pricePerGB
-}
-
-// CleanupDays reads cleanupPeriodDays from Claude Code's settings file;
-// 30 (Claude Code's default) when unset or unreadable.
-func CleanupDays(settingsPath string) int {
-	data, err := os.ReadFile(settingsPath)
-	if err != nil {
-		return 30
-	}
-	var s struct {
-		CleanupPeriodDays *int `json:"cleanupPeriodDays"`
-	}
-	if json.Unmarshal(data, &s) != nil || s.CleanupPeriodDays == nil {
-		return 30
-	}
-	return *s.CleanupPeriodDays
 }
 
 func human(n float64) string {
@@ -55,8 +37,8 @@ func human(n float64) string {
 const S3PricePerGB = 0.023
 
 // Weekly is one harness's transcripts compressed as an archive builds
-// them, averaged per week over what is on disk, capped at Claude Code's
-// cleanupPeriodDays.
+// them, averaged per week over what is on disk, capped at the days the
+// harness keeps a session.
 type Weekly struct {
 	Files, Sessions int
 	Raw, Packed     float64
@@ -65,8 +47,9 @@ type Weekly struct {
 	Days  float64
 }
 
-// EstimateWeekly compresses every file under h's source once.
-func EstimateWeekly(h harness.Harness, claudeSettings string, now time.Time) (Weekly, error) {
+// EstimateWeekly compresses every file under h's source once; keepDays
+// is how long h keeps a session, 0 when it keeps them.
+func EstimateWeekly(h harness.Harness, keepDays int, now time.Time) (Weekly, error) {
 	files, err := harness.WalkFiles(h.SourceDir())
 	if err != nil {
 		return Weekly{}, err
@@ -98,7 +81,7 @@ func EstimateWeekly(h harness.Harness, claudeSettings string, now time.Time) (We
 	}
 	w.Packed = float64(packed.n)
 	w.Days = now.Sub(oldest).Hours() / 24
-	if keep := float64(CleanupDays(claudeSettings)); keep < w.Days {
+	if keep := float64(keepDays); keepDays > 0 && keep < w.Days {
 		w.Days = keep
 	}
 	if w.Days < 7 {

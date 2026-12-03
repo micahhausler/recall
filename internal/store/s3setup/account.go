@@ -1,4 +1,4 @@
-package archive
+package s3setup
 
 import (
 	"encoding/base32"

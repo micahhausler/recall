@@ -21,6 +21,7 @@ import (
 	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/prompt"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/store/s3setup"
 )
 
 // initAWSConfig loads a profile's AWS config, which reads files and the
@@ -30,15 +31,15 @@ var (
 	initAWSConfig = func(ctx context.Context, profile string) (aws.Config, error) {
 		return store.AWSConfig(ctx, config.S3Settings{Profile: profile})
 	}
-	initS3Admin = func(cfg aws.Config, region string) archive.S3Admin {
+	initS3Admin = func(cfg aws.Config, region string) s3setup.S3Admin {
 		return s3.NewFromConfig(cfg, func(o *s3.Options) { o.Region = region })
 	}
 )
 
 // safeAdmin makes each bucket call's credential_process failure the one
-// line naming the setup profile, before archive classifies it.
+// line naming the setup profile, before store and s3setup classify it.
 type safeAdmin struct {
-	api     archive.S3Admin
+	api     s3setup.S3Admin
 	profile string
 }
 
@@ -71,7 +72,7 @@ type s3Setup struct {
 	harnesses     []string
 	// cfg is the setup profile's config.
 	cfg   aws.Config
-	admin *archive.Bucket
+	admin *s3setup.Bucket
 	// created: this run created the bucket; existed: it found one;
 	// noPolicy: it created one whose policy was refused.
 	created, existed, noPolicy bool
@@ -121,7 +122,7 @@ func (p *s3Setup) calls(host string, proposes, proposeNow bool) []string {
 			out = append(out, c+", with the setup profile "+profileName(p.setup))
 		}
 	}
-	out = append(out, runCreds, "PutObject then DeleteObject "+archive.WriteCheckKey(host)+run)
+	out = append(out, runCreds, "PutObject then DeleteObject "+s3setup.WriteCheckKey(host)+run)
 	if !proposes {
 		return append(out, "GetObject "+claimObjects+", to see which machine proposes"+run, p.reads())
 	}
@@ -153,13 +154,13 @@ func profileName(p string) string {
 	return p
 }
 
-// errText is how recall prints any error: archive.ErrText, which keeps a
+// errText is how recall prints any error: s3setup.ErrText, which keeps a
 // credential_process's output out.
-func errText(err error) string { return archive.ErrText(err) }
+func errText(err error) string { return s3setup.ErrText(err) }
 
 // sdkErr is an AWS error's last line, with the home directory left out.
 func sdkErr(err error, home string) string {
-	return scrubStatus(archive.SDKLine(err), home)
+	return scrubStatus(s3setup.SDKLine(err), home)
 }
 
 // awsProfiles are the profiles ~/.aws/config, or AWS_CONFIG_FILE, names
@@ -303,13 +304,13 @@ func askS3First(ctx context.Context, ask *prompt.Prompter, c *config.Config, env
 			"blocking public access, encryption, and an HTTPS-only policy are yours to apply there (docs/store.md).\n", p.bucket, p.endpoint)
 	} else {
 		if p.bucket == "" {
-			if account, ok := archive.ConfigAccount(p.cfg, p.setup); ok {
+			if account, ok := s3setup.ConfigAccount(p.cfg, p.setup); ok {
 				p.bucket = store.NamespacedBucket(account, p.region)
 			} else {
 				p.shown = store.NamespacedBucket("<account>", p.region)
 			}
 		}
-		p.admin = &archive.Bucket{API: safeAdmin{initS3Admin(p.cfg, p.region), p.setup}, Name: p.name(), Region: p.region, Namespaced: store.InNamespace(p.bucket, p.region) || p.bucket == ""}
+		p.admin = &s3setup.Bucket{API: safeAdmin{initS3Admin(p.cfg, p.region), p.setup}, Name: p.name(), Region: p.region, Namespaced: store.InNamespace(p.bucket, p.region) || p.bucket == ""}
 		say("\nThe store is the bucket %s in %s; `recall config set store.s3.bucket <name>` before init names another.\n", p.name(), p.region)
 		if p.bucket == "" {
 			say("The profile %s's config doesn't name its account, so init reads it from its credentials after you confirm.\n", profileName(p.setup))
@@ -336,7 +337,7 @@ func (p *s3Setup) printPolicies(after *config.Settings) error {
 	}
 	fmt.Println()
 	if p.join {
-		data, err := json.MarshalIndent(archive.RunPolicy(p.name(), p.region, p.harnesses), "", "  ")
+		data, err := json.MarshalIndent(s3setup.RunPolicy(p.name(), p.region, p.harnesses), "", "  ")
 		if err != nil {
 			return err
 		}
@@ -346,14 +347,14 @@ func (p *s3Setup) printPolicies(after *config.Settings) error {
 		return nil
 	}
 	if p.admin == nil {
-		data, err := json.MarshalIndent(archive.RunPolicy(p.name(), p.region, p.harnesses), "", "  ")
+		data, err := json.MarshalIndent(s3setup.RunPolicy(p.name(), p.region, p.harnesses), "", "  ")
 		if err != nil {
 			return err
 		}
 		fmt.Printf("The run profile needs this one, on every machine:\n%s\n", data)
 		return nil
 	}
-	if err := archive.PrintPolicies(os.Stdout, p.name(), p.region, p.harnesses, stdoutWidth()); err != nil {
+	if err := s3setup.PrintPolicies(os.Stdout, p.name(), p.region, p.harnesses, stdoutWidth()); err != nil {
 		return err
 	}
 	say("docs/store.md has both, for whoever approves them.\n")
@@ -370,7 +371,7 @@ func (p *s3Setup) resolveAccount(ctx context.Context) error {
 	if err != nil {
 		return store.CredsError(p.setup, err)
 	}
-	account, ok := archive.AccountID(creds)
+	account, ok := s3setup.AccountID(creds)
 	if !ok {
 		return errors.New(accountFix(p.setup, p.region))
 	}
@@ -409,7 +410,7 @@ func askJoin(ctx context.Context, ask *prompt.Prompter, c *config.Config, env *a
 		return nil, err
 	}
 	if p.bucket = bucket; p.bucket == "" {
-		account, ok := archive.ConfigAccount(cfg, p.run)
+		account, ok := s3setup.ConfigAccount(cfg, p.run)
 		if !ok {
 			return nil, stopf("%s; or pass the bucket the first machine printed: `recall init --join s3://<bucket>`", accountFix(p.run, p.region))
 		}
@@ -436,7 +437,7 @@ func (p *s3Setup) readStore(ctx context.Context) error {
 	for _, h := range p.harnesses {
 		keys, err := st.List(ctx, h+"/")
 		if err != nil {
-			if archive.IsNotFound(err) {
+			if store.IsNotFound(err) {
 				return fmt.Errorf("no bucket %s answers with the profile %s; check the name the first machine printed", p.bucket, profileName(p.run))
 			}
 			return fmt.Errorf("the bucket %s didn't list with the profile %s: %s", p.bucket, profileName(p.run), sdkErr(err, p.home))
@@ -537,12 +538,12 @@ func (p *s3Setup) setUp(ctx context.Context, host string) error {
 		}
 		if exists {
 			p.existed = true
-			doc, _ := json.MarshalIndent(archive.HTTPSOnlyPolicy(p.bucket, p.region), "", "  ")
+			doc, _ := json.MarshalIndent(s3setup.HTTPSOnlyPolicy(p.bucket, p.region), "", "  ")
 			say("bucket: s3://%s exists, so init leaves its policy as it is; to deny requests not made over HTTPS, merge this into it:\n", p.bucket)
 			fmt.Printf("%s\n", doc)
 		} else {
 			if err := p.admin.Create(ctx); err != nil {
-				if errors.Is(err, archive.ErrNoPolicy) {
+				if errors.Is(err, s3setup.ErrNoPolicy) {
 					p.created, p.noPolicy = true, true
 				}
 				return err
@@ -561,10 +562,10 @@ func (p *s3Setup) setUp(ctx context.Context, host string) error {
 	if err := store.CheckStoreCreds(ctx, st); err != nil {
 		return err
 	}
-	if err := archive.WriteCheck(ctx, st, p.bucket, p.region, host); err != nil {
+	if err := s3setup.WriteCheck(ctx, st, p.bucket, p.region, host); err != nil {
 		return err
 	}
-	say("bucket: the run profile %s wrote and deleted %s\n", profileName(p.run), archive.WriteCheckKey(host))
+	say("bucket: the run profile %s wrote and deleted %s\n", profileName(p.run), s3setup.WriteCheckKey(host))
 	if p.claim, err = loop.ReadClaim(ctx, st); store.CredsFailure(err) {
 		return err
 	} else if err != nil {
@@ -582,7 +583,7 @@ func initSetupFailed(ctx context.Context, env *archiveEnv, after *config.Setting
 	say("init: %s.\n", errText(err))
 	switch {
 	case p.noPolicy:
-		doc, _ := json.Marshal(archive.HTTPSOnlyPolicy(p.bucket, p.region))
+		doc, _ := json.Marshal(s3setup.HTTPSOnlyPolicy(p.bucket, p.region))
 		say("The bucket s3://%s exists, and its HTTPS-only policy wasn't applied. Apply it with a profile that has s3:PutBucketPolicy:\n", p.bucket)
 		fmt.Printf("  aws s3api put-bucket-policy --bucket %s --region %s --policy '%s'\n", p.bucket, p.region, doc)
 	case p.created:
@@ -647,7 +648,7 @@ func localRulesSync(ctx context.Context, env *archiveEnv) int {
 func s3Weekly(env *archiveEnv) float64 {
 	total := 0.0
 	for _, h := range env.harnesses {
-		if w, err := archive.EstimateWeekly(h, filepath.Join(env.home, ".claude", "settings.json"), env.clk.Now()); err == nil {
+		if w, err := archive.EstimateWeekly(h, config.RetentionDays(h.Name(), env.home), env.clk.Now()); err == nil {
 			total += w.Bytes
 		}
 	}

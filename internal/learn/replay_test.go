@@ -123,7 +123,7 @@ func TestReplayHoldsBackAddWithNoDifference(t *testing.T) {
 		t.Errorf("record = %+v", recs[0])
 	}
 	gitIn(t, base, "init", "-q")
-	a := &Applier{Publisher: &review.Fake{}, Targets: []string{target}, Home: base,
+	a := &Applier{Layout: testLayout, Publisher: &review.Fake{}, Targets: []string{target}, Home: base,
 		Clock: &clock.Fake{T: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)}}
 	plan, err := a.Plan(context.Background(), dir)
 	if err != nil {
@@ -159,7 +159,7 @@ func TestReplayDifferenceLetsAddThrough(t *testing.T) {
 		t.Errorf("record = %+v", recs)
 	}
 	gitIn(t, base, "init", "-q")
-	a := &Applier{Publisher: &review.Fake{}, Targets: []string{target}, Home: base,
+	a := &Applier{Layout: testLayout, Publisher: &review.Fake{}, Targets: []string{target}, Home: base,
 		Clock: &clock.Fake{T: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)}}
 	plan, err := a.Plan(context.Background(), dir)
 	if err != nil {
@@ -194,7 +194,7 @@ func TestReplayFailureDoesNotBlock(t *testing.T) {
 		t.Errorf("record = %+v", recs)
 	}
 	gitIn(t, base, "init", "-q")
-	a := &Applier{Publisher: &review.Fake{}, Targets: []string{target}, Home: base,
+	a := &Applier{Layout: testLayout, Publisher: &review.Fake{}, Targets: []string{target}, Home: base,
 		Clock: &clock.Fake{T: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)}}
 	plan, err := a.Plan(context.Background(), dir)
 	if err != nil {

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	importsv1 "github.com/micahhausler/recall/api/imports/v1"
+	"github.com/micahhausler/recall/internal/hook"
 )
 
 // Source runs one import: it fills spec.OutputDir with session files and
@@ -95,7 +96,7 @@ func (e *Exec) Fetch(ctx context.Context, spec importsv1.Spec) (importsv1.Status
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, e.Command[1:]...)
 	cmd.Dir = spec.OutputDir
-	cmd.Env = append(os.Environ(), importsv1.InfoEnv+"="+string(in), "RECALL_HOOK=1")
+	cmd.Env = append(os.Environ(), importsv1.InfoEnv+"="+string(in), hook.Guard)
 	stdout := &capped{max: answerLimit}
 	tail := &capped{max: stderrTail, keepTail: true}
 	lines := &prefixed{w: e.Stderr, prefix: e.Prefix}

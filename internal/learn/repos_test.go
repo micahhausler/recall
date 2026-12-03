@@ -38,7 +38,7 @@ func TestDiscoverRepo(t *testing.T) {
 	write(t, filepath.Join(rules, "managed.md"), "- someone else's rules\n")
 	write(t, filepath.Join(mkdir(t, root, "scratch"), "AGENTS.md"), "- untracked\n")
 
-	repo, err := DiscoverRepo(root)
+	repo, err := DiscoverRepo(root, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,19 +68,19 @@ func TestDiscoverRepo(t *testing.T) {
 	// target until it exists.
 	bare := review.Resolve(t.TempDir())
 	gitIn(t, bare, "init", "-q")
-	empty, err := DiscoverRepo(bare)
+	empty, err := DiscoverRepo(bare, testLayout)
 	if err != nil || len(empty.Files) != 1 || !empty.Files[0].New || empty.Files[0].Path != filepath.Join(bare, "CLAUDE.md") || len(empty.Paths()) != 0 {
 		t.Errorf("empty repo = %+v, %v", empty, err)
 	}
 
 	// An untracked root file is neither a target nor overwritten as a new one.
 	write(t, filepath.Join(bare, "CLAUDE.md"), "- untracked\n")
-	if untracked, err := DiscoverRepo(bare); err != nil || len(untracked.Files) != 0 {
+	if untracked, err := DiscoverRepo(bare, testLayout); err != nil || len(untracked.Files) != 0 {
 		t.Errorf("repo with an untracked CLAUDE.md = %+v, %v", untracked, err)
 	}
 
 	// A directory that isn't a checkout is an error, not an empty repo.
-	if _, err := DiscoverRepo(review.Resolve(t.TempDir())); err == nil {
+	if _, err := DiscoverRepo(review.Resolve(t.TempDir()), testLayout); err == nil {
 		t.Error("DiscoverRepo outside a checkout succeeded")
 	}
 
@@ -135,7 +135,7 @@ func TestRepoTargetNeedsRepoEvidence(t *testing.T) {
 	base := review.Resolve(t.TempDir())
 	project := liveRepo(t, base, "project", map[string]string{"CLAUDE.md": "# Project\n\n- one\n"})
 	dotfiles := liveRepo(t, base, "dotfiles", map[string]string{"CLAUDE.md": "- global\n"})
-	repo, err := DiscoverRepo(project)
+	repo, err := DiscoverRepo(project, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestRepoTargetNeedsRepoEvidence(t *testing.T) {
 		t.Errorf("only the two scope findings should be reported:\n%s", text)
 	}
 
-	a := &Applier{Targets: []string{global}, Repos: []Repo{repo}, Home: base, Clock: fakeClock}
+	a := &Applier{Layout: testLayout, Targets: []string{global}, Repos: []Repo{repo}, Home: base, Clock: fakeClock}
 	plan, err := a.Plan(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
@@ -256,4 +256,12 @@ func TestScopeProblemChecksRewordSkillGraduate(t *testing.T) {
 			t.Errorf("%s: scopeProblem = %q, want held back %v", c.name, why, c.heldBack)
 		}
 	}
+}
+
+// testLayout is the known harnesses' repo layout.
+var testLayout = RepoLayout{
+	Root:     []string{"CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"},
+	Rules:    ".claude/rules",
+	Nested:   []string{"CLAUDE.md", "AGENTS.md"},
+	Settings: ".claude/settings.json",
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/store/s3setup"
 	"github.com/micahhausler/recall/internal/wrap"
 	"github.com/spf13/cobra"
 )
@@ -192,7 +193,7 @@ func gatherStatus(ctx context.Context, env *archiveEnv, d statusDeps) statusFact
 		cfg, err := d.loadAWS(ctx, s.Store.S3)
 		f.store.aws = &awsFacts{err: err, region: cfg.Region}
 		if err == nil {
-			f.store.aws.account, f.store.aws.named = archive.ConfigAccount(cfg, s.Store.S3.Profile)
+			f.store.aws.account, f.store.aws.named = s3setup.ConfigAccount(cfg, s.Store.S3.Profile)
 		}
 	}
 
@@ -327,7 +328,7 @@ func (f statusFacts) printStore(p statusPrinter) {
 	}
 	switch {
 	case s.aws.err != nil:
-		p.more("aws config: %s", scrubStatus(archive.SDKLine(s.aws.err), p.home))
+		p.more("aws config: %s", scrubStatus(s3setup.SDKLine(s.aws.err), p.home))
 		return
 	case s.aws.region == "" && s.region == "":
 		p.more("region: none; `recall config set store.s3.region <region>`")

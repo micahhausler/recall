@@ -11,10 +11,10 @@ import (
 
 	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
-	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/imports"
 	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
+	"github.com/micahhausler/recall/internal/state"
 	"github.com/micahhausler/recall/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -115,7 +115,7 @@ func runSync(ctx context.Context, env *archiveEnv, o syncOpts,
 	dir := hookStateDir(env)
 	now := env.clk.Now()
 	lock := filepath.Join(dir, "hook.lock")
-	release, ok := hook.Lock(lock, workerStale, now)
+	release, ok := state.Lock(lock, workerStale, now)
 	if !ok {
 		fmt.Fprintf(os.Stderr, "recall: sync: another sync or an init backfill holds %s; nothing ran\n", tilde(lock, env.home))
 		return 1
@@ -316,24 +316,24 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 	done, tried := filepath.Join(dir, "hook-learn.stamp"), filepath.Join(dir, "hook-learn-tried.stamp")
 	now := env.clk.Now()
 	if !force {
-		if !hook.Due(done, proposeEvery, now) {
+		if !state.Due(done, proposeEvery, now) {
 			return say(resultNotDue, "proposals last ran "+stampTime(done)+"; the next run is a week after")
 		}
-		if !hook.Due(tried, retryGap, now) {
+		if !state.Due(tried, retryGap, now) {
 			return say(resultNotDue, "the last try at "+stampTime(tried)+" didn't finish; the next is a day after it")
 		}
 	}
 	if err := loop.Waiting(env.loop()); err != nil {
 		return say(resultNotRun, err.Error())
 	}
-	_ = hook.Touch(tried, now)
+	_ = state.Touch(tried, now)
 	code, settled := learnRun(ctx, env, runner, "", loop.Window{}, false)
 	if code != 0 {
 		fmt.Println("propose: failed; the next sync a day from now tries again")
 		return resultFailed, fmt.Sprintf("exit %d", code)
 	}
 	if settled {
-		_ = hook.Touch(done, now)
+		_ = state.Touch(done, now)
 	}
 	return resultOK, ""
 }

@@ -193,6 +193,7 @@ func newApplyFixture(t *testing.T, proposals string) *applyFixture {
 	f.editor = &model.FakeEditor{Apply: fakeApply("edited"), Usage: model.Usage{ModelID: "claude-full-id"}}
 	f.pub = &review.Fake{}
 	f.applier = &Applier{
+		Layout: testLayout,
 		Editor: f.editor, Model: "sonnet", Effort: "xhigh", Publisher: f.pub,
 		Targets: []string{"~/dotfiles/.claude/CLAUDE.md", "~/loose/notes.md"},
 		Skills:  filepath.Join(f.kit, "skills"), Bin: filepath.Join(f.kit, "bin"),
@@ -736,6 +737,7 @@ func TestPerProposalVerdictsOnABranch(t *testing.T) {
 		return strings.Join(out, "\n"), nil
 	}}
 	a := &Applier{
+		Layout: testLayout,
 		Editor: editor, Model: "sonnet", Publisher: review.Branch{},
 		Targets: []string{rules, work}, Home: base,
 		Skills: filepath.Join(repo, "skills"), Bin: filepath.Join(repo, "bin"),
@@ -865,6 +867,7 @@ func TestOneLedgerWritesClaudeAndKiroSteering(t *testing.T) {
 		"### add: Name the workspace\n- target: "+steering+"\n- rule: Name the workspace in the first prompt.\n- evidence: s2\n")
 	editor := &model.FakeEditor{Apply: fakeApply("edited")}
 	a := &Applier{
+		Layout: testLayout,
 		Editor: editor, Model: "sonnet", Publisher: review.Branch{},
 		Targets: []string{claudeMD, steering},
 		Skills:  filepath.Join(home, "skills"), Bin: filepath.Join(home, "bin"),

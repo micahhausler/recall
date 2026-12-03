@@ -81,7 +81,7 @@ func TestBudgetMakesAnAddDisplace(t *testing.T) {
 	if !strings.Contains(string(md), "## Over budget") || !strings.Contains(string(md), `- "Over":`) || strings.Contains(string(md), `- "Swapped":`) {
 		t.Errorf("proposals.md should flag only the add that displaces nothing:\n%s", md)
 	}
-	a := &Applier{Targets: []string{target}, Budget: cost, Ledger: &Ledger{Rules: rules}, Clock: fakeClock, Home: dir,
+	a := &Applier{Layout: testLayout, Targets: []string{target}, Budget: cost, Ledger: &Ledger{Rules: rules}, Clock: fakeClock, Home: dir,
 		Publisher: &review.Fake{}}
 	plan, err := a.Plan(context.Background(), run)
 	if err != nil {

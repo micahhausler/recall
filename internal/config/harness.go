@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,6 +73,18 @@ type harnessDefaults struct {
 	// unpriced says the harness doesn't report a price, so recall prices
 	// none of its models.
 	unpriced bool
+	// retention is how many days it keeps a session before deleting it;
+	// nil when it keeps them.
+	retention func(home string) int
+	// repoFiles are the context files it loads from a repo's root.
+	repoFiles []string
+	// repoRules is a repo's directory of path-scoped rules files.
+	repoRules string
+	// repoNested are the context file names it loads from a repo's
+	// subdirectories.
+	repoNested []string
+	// repoSettings is a repo's settings file for it.
+	repoSettings string
 }
 
 // harnesses is every harness recall knows, in the order init lists them
@@ -95,6 +108,11 @@ var harnesses = []harnessDefaults{
 		efforts:        []string{"low", "medium", "high", "xhigh", "max"},
 		promptTokens:   3000,
 		loadsRepoNotes: true,
+		retention:      claudeCleanupDays,
+		repoFiles:      []string{"CLAUDE.md", ".claude/CLAUDE.md"},
+		repoRules:      ".claude/rules",
+		repoNested:     []string{"CLAUDE.md"},
+		repoSettings:   ".claude/settings.json",
 	},
 	{
 		name:   HarnessCodex,
@@ -119,7 +137,9 @@ var harnesses = []harnessDefaults{
 		loadsRepoNotes: true,
 		// Billed through a ChatGPT plan or an API key, and auto is a model
 		// recall can't name, so any rate would be a guess.
-		unpriced: true,
+		unpriced:   true,
+		repoFiles:  []string{"AGENTS.md"},
+		repoNested: []string{"AGENTS.md"},
 	},
 	{
 		name:   HarnessKiro,
@@ -137,6 +157,8 @@ var harnesses = []harnessDefaults{
 		efforts: []string{"none", "low", "medium", "high", "xhigh", "max"},
 		// recall installs no session-start hook for Kiro, so it loads no
 		// repo notes.
+		repoFiles:  []string{"AGENTS.md"},
+		repoNested: []string{"AGENTS.md"},
 	},
 }
 
@@ -327,4 +349,56 @@ func DefaultTarget(name, home string) string {
 		return o
 	}
 	return under(home, h.target)
+}
+
+// claudeCleanupDays reads cleanupPeriodDays from Claude Code's settings
+// file; 30 (Claude Code's default) when unset or unreadable, and 1 when
+// below 1, since Claude Code then keeps no session.
+func claudeCleanupDays(home string) int {
+	data, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	if err != nil {
+		return 30
+	}
+	var s struct {
+		CleanupPeriodDays *int `json:"cleanupPeriodDays"`
+	}
+	if json.Unmarshal(data, &s) != nil || s.CleanupPeriodDays == nil {
+		return 30
+	}
+	return max(*s.CleanupPeriodDays, 1)
+}
+
+// RetentionDays is how many days a known harness keeps a session before
+// deleting it; 0 for one that keeps them, or one recall doesn't know.
+func RetentionDays(name, home string) int {
+	h, _ := defaultsFor(name)
+	if h.retention == nil {
+		return 0
+	}
+	return h.retention(home)
+}
+
+// RepoLayout is where the known harnesses look inside a repo, merged over
+// the table in order without duplicates: root context files, the rules
+// directory, nested context file names, and the settings file.
+func RepoLayout() (root []string, rules string, nested []string, settings string) {
+	for _, h := range harnesses {
+		for _, f := range h.repoFiles {
+			if !slices.Contains(root, f) {
+				root = append(root, f)
+			}
+		}
+		for _, f := range h.repoNested {
+			if !slices.Contains(nested, f) {
+				nested = append(nested, f)
+			}
+		}
+		if rules == "" {
+			rules = h.repoRules
+		}
+		if settings == "" {
+			settings = h.repoSettings
+		}
+	}
+	return root, rules, nested, settings
 }

@@ -135,7 +135,7 @@ func TestRepeatsCanSupportAdd(t *testing.T) {
 		return out
 	}
 	// Off by default: an add on repeats alone is held back.
-	a := &Applier{Targets: []string{"/ctx/CLAUDE.md"}, RequireOwnerEvidence: true, Clock: r.Clock}
+	a := &Applier{Layout: testLayout, Targets: []string{"/ctx/CLAUDE.md"}, RequireOwnerEvidence: true, Clock: r.Clock}
 	if skip := held(a)["Point to the layout"]; !strings.Contains(skip, "owner typed") {
 		t.Errorf("with the key off, the add wasn't held back: %q", skip)
 	}
@@ -184,7 +184,7 @@ func TestAddNeedsOwnerTypedEvidence(t *testing.T) {
 		t.Fatalf("evidence record = %+v, %v", evidence, err)
 	}
 
-	a := &Applier{Targets: []string{"/ctx/CLAUDE.md"}, RequireOwnerEvidence: true, Clock: r.Clock}
+	a := &Applier{Layout: testLayout, Targets: []string{"/ctx/CLAUDE.md"}, RequireOwnerEvidence: true, Clock: r.Clock}
 	plan, err := a.Plan(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)

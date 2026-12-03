@@ -1,4 +1,4 @@
-package archive
+package s3setup
 
 import (
 	"encoding/json"
@@ -25,7 +25,7 @@ func policyFiles() map[string]policy.Policy {
 // Each checked-in policy equals its builder's, as a policy value.
 func TestPolicyFiles(t *testing.T) {
 	for name, built := range policyFiles() {
-		path := filepath.Join("..", "..", "docs", "policies", name)
+		path := filepath.Join("..", "..", "..", "docs", "policies", name)
 		if *updatePolicies {
 			data, err := json.MarshalIndent(built, "", "  ")
 			if err != nil {

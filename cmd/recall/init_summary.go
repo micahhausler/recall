@@ -13,7 +13,7 @@ import (
 	"github.com/micahhausler/recall"
 	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
-	"github.com/micahhausler/recall/internal/harness/kiro"
+	"github.com/micahhausler/recall/internal/kiropower"
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/recur"
@@ -116,7 +116,7 @@ func gatherInitSummary(ctx context.Context, env *archiveEnv, after *config.Setti
 		sum.contexts = append(sum.contexts, initContext{path: target, root: root})
 	}
 	if _, on := after.Harnesses[config.HarnessKiro]; on {
-		if names, err := kiro.PowerSkills(recall.KiroPower()); err == nil {
+		if names, err := kiropower.PowerSkills(recall.KiroPower()); err == nil {
 			sum.kiroSkills = skillNames(names)
 		}
 	}

@@ -15,10 +15,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/micahhausler/aws-iam-policy/policy"
 
-	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/store/s3setup"
 )
 
 const testBucket = "chat-archive-123456789012-us-west-2-an"
@@ -130,7 +130,7 @@ func newS3Init(t *testing.T, sessions map[string]string) *s3Init {
 				return creds, h.credErr
 			})}, nil
 	}
-	initS3Admin = func(aws.Config, string) archive.S3Admin { return h.admin }
+	initS3Admin = func(aws.Config, string) s3setup.S3Admin { return h.admin }
 	storeOpen = func(ctx context.Context, s config.StoreSettings) (store.Store, error) {
 		if s.Kind != "s3" {
 			return store.Open(ctx, s)
@@ -216,7 +216,7 @@ func TestInitS3FirstMachine(t *testing.T) {
 	if err := json.Unmarshal([]byte(h.admin.policy), &got); err != nil {
 		t.Fatal(err)
 	}
-	if want := archive.HTTPSOnlyPolicy(testBucket, "us-west-2"); !want.Equal(&got) {
+	if want := s3setup.HTTPSOnlyPolicy(testBucket, "us-west-2"); !want.Equal(&got) {
 		t.Errorf("policy = %s", h.admin.policy)
 	}
 	// The setup profile resolves the account and region, and isn't written.

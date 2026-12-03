@@ -16,10 +16,10 @@ import (
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/evidence"
 	"github.com/micahhausler/recall/internal/harness"
-	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/imports"
 	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
+	"github.com/micahhausler/recall/internal/state"
 	"github.com/micahhausler/recall/internal/store"
 )
 
@@ -463,7 +463,7 @@ func TestSyncCarriesTheHookWeekOver(t *testing.T) {
 	claim(t, "laptop-a")
 	f := newSyncFixture(t, "memtest", "laptop-a", "")
 	f.clk.T = monday
-	if err := hook.Touch(f.stamp("learn"), monday.Add(-48*time.Hour)); err != nil {
+	if err := state.Touch(f.stamp("learn"), monday.Add(-48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	f.transcript(t, "sess", monday.AddDate(0, 0, -2))
@@ -565,7 +565,7 @@ func TestSyncHeldLockRunsNothing(t *testing.T) {
 	f := newSyncFixture(t, "memtest", "laptop-a", syncChat)
 	f.clk.T = monday
 	f.transcript(t, "sess", monday.AddDate(0, 0, -2))
-	release, ok := hook.Lock(filepath.Join(hookStateDir(f.env), "hook.lock"), workerStale, monday)
+	release, ok := state.Lock(filepath.Join(hookStateDir(f.env), "hook.lock"), workerStale, monday)
 	if !ok {
 		t.Fatal("lock")
 	}

@@ -315,3 +315,37 @@ func TestSkillDirs(t *testing.T) {
 		t.Errorf("graduated skills land in %s", DefaultSkills(HarnessCodex, home))
 	}
 }
+
+// Only Claude Code deletes old sessions, after cleanupPeriodDays or its
+// 30-day default.
+func TestRetentionDays(t *testing.T) {
+	home := t.TempDir()
+	want := map[string]int{HarnessClaude: 30, HarnessCodex: 0, HarnessKiro: 0, "other": 0}
+	for name, days := range want {
+		if got := RetentionDays(name, home); got != days {
+			t.Errorf("%s: %d, want %d", name, got, days)
+		}
+	}
+	settings := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for body, days := range map[string]int{`{"cleanupPeriodDays": 400}`: 400, `{"cleanupPeriodDays": 0}`: 1, `{"cleanupPeriodDays": -5}`: 1, `not json`: 30, `{}`: 30} {
+		if err := os.WriteFile(settings, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := RetentionDays(HarnessClaude, home); got != days {
+			t.Errorf("%s: %d, want %d", body, got, days)
+		}
+	}
+}
+
+// A repo's files are every known harness's, once each.
+func TestRepoLayout(t *testing.T) {
+	root, rules, nested, settings := RepoLayout()
+	if !slices.Equal(root, []string{"CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"}) ||
+		rules != ".claude/rules" || !slices.Equal(nested, []string{"CLAUDE.md", "AGENTS.md"}) ||
+		settings != ".claude/settings.json" {
+		t.Errorf("layout = %v %q %v %q", root, rules, nested, settings)
+	}
+}

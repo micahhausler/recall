@@ -4,13 +4,13 @@
 // only in the templates.
 //
 // `go generate ./hack/gendocs` rewrites docs/policies/ from
-// internal/archive's policy builders, docs/commands.md from cmd/recall's
-// command tree, then both docs; internal/archive's TestPolicyFiles and
+// internal/store/s3setup's policy builders, docs/commands.md from cmd/recall's
+// command tree, then both docs; internal/store/s3setup's TestPolicyFiles and
 // cmd/recall's TestCommandsDoc fail when a file differs. GoReleaser doesn't
 // ship it.
 package main
 
-//go:generate go test ../../internal/archive -run TestPolicyFiles -update
+//go:generate go test ../../internal/store/s3setup -run TestPolicyFiles -update
 //go:generate go test ../../cmd/recall -run TestCommandsDoc -update
 //go:generate go run . -root ../..
 

@@ -18,8 +18,8 @@ import (
 	eventsv1 "github.com/micahhausler/recall/api/events/v1"
 	importsv1 "github.com/micahhausler/recall/api/imports/v1"
 	"github.com/micahhausler/recall/internal/events"
-	"github.com/micahhausler/recall/internal/hook"
 	"github.com/micahhausler/recall/internal/redact"
+	"github.com/micahhausler/recall/internal/state"
 )
 
 // sinceSlack is how far before the last complete run's start the next
@@ -161,7 +161,7 @@ func Run(ctx context.Context, src Source, o Options) (*Result, error) {
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 		return nil, err
 	}
-	release, ok := hook.Lock(filepath.Join(o.Dir, "lock"), o.LockStale, o.Now)
+	release, ok := state.Lock(filepath.Join(o.Dir, "lock"), o.LockStale, o.Now)
 	if !ok {
 		return nil, ErrLocked
 	}

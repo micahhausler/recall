@@ -23,6 +23,7 @@ import (
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
+	"github.com/micahhausler/recall/internal/store/s3setup"
 	"github.com/micahhausler/recall/internal/wrap"
 	"github.com/spf13/cobra"
 )
@@ -450,7 +451,7 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 	if s.Store.Kind != "s3" {
 		return nil
 	}
-	key := archive.WriteCheckKey(s.Host)
+	key := s3setup.WriteCheckKey(s.Host)
 	where := "s3://" + s.Store.S3.Bucket + "/" + key
 	switch {
 	case r.o.dryRun:
@@ -474,7 +475,7 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 	st, err := r.d.openStore(ctx, env)
 	if err == nil && st != nil {
 		if err = store.CheckStoreCreds(ctx, st); err == nil {
-			err = archive.WriteCheck(ctx, st, s.Store.S3.Bucket, s.Store.S3.Region, s.Host)
+			err = s3setup.WriteCheck(ctx, st, s.Store.S3.Bucket, s.Store.S3.Region, s.Host)
 		}
 	}
 	if err == nil {
@@ -488,7 +489,7 @@ func (r *doctorRun) writeCheck(ctx context.Context, env *archiveEnv) []finding {
 		}}
 	}
 	msg := firstLine(err)
-	if !archive.IsDenied(err) && !strings.Contains(msg, " was refused; ") {
+	if !store.IsDenied(err) && !strings.Contains(msg, " was refused; ") {
 		msg = scrubStatus(msg, r.d.home)
 	}
 	return []finding{{

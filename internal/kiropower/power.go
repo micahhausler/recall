@@ -1,4 +1,5 @@
-package kiro
+// Package kiropower installs the recall power into Kiro.
+package kiropower
 
 import (
 	"bytes"
@@ -110,7 +111,7 @@ func notInstalled(err error) bool {
 func runPowers(ctx context.Context, bin, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, append([]string{"powers"}, args...)...)
 	cmd.Dir = dir
-	// The same guard model calls carry (model.HookGuard).
+	// The same guard model calls carry (hook.Guard).
 	cmd.Env = append(os.Environ(), hook.Guard)
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
