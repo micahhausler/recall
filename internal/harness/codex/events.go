@@ -13,6 +13,7 @@ import (
 	eventsv1 "github.com/micahhausler/recall/api/events/v1"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/events"
+	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/redact"
 )
 
@@ -91,7 +92,7 @@ func itemTool(it item) string {
 // rollout.
 func (c *adapter) ReadSession(r io.Reader, session, host string) ([]events.Event, error) {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 1024*1024), 32*1024*1024)
+	sc.Buffer(make([]byte, 0, 1024*1024), harness.MaxLine)
 	var lines []line
 	var pays []payload
 	codeMode := false

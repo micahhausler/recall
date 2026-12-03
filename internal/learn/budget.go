@@ -109,8 +109,3 @@ func (b *budgeter) rule(id string) *Rule {
 	}
 	return nil
 }
-
-// overBudget checks one add on its own.
-func overBudget(p Proposal, target string, budget int, rules []Rule) string {
-	return newBudgeter(budget, rules).check(p, target)
-}

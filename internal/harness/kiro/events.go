@@ -10,6 +10,7 @@ import (
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/events"
+	"github.com/micahhausler/recall/internal/harness"
 )
 
 // line is one transcript line in either Kiro layout: V2 lines carry
@@ -98,7 +99,7 @@ func promptText(text string, synthetic bool) string {
 // line.
 func (k *adapter) ReadSession(r io.Reader, session, host string) ([]events.Event, error) {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 1024*1024), 32*1024*1024)
+	sc.Buffer(make([]byte, 0, 1024*1024), harness.MaxLine)
 	p := &parser{session: session, host: host, toolNames: map[string]string{}, called: map[string]bool{}}
 	for sc.Scan() {
 		var l line

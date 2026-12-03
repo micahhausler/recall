@@ -34,8 +34,18 @@ var commandAudience = map[string]bool{
 	"completion":    false,
 }
 
-// TestMain pins stdoutWidth and stderrWidth so a run in a terminal matches one in CI.
+// TestMain pins stdoutWidth and stderrWidth so a run in a terminal matches one in CI,
+// and keeps git from finding a repository at or above the temp dir.
 func TestMain(m *testing.M) {
+	if os.Getenv("GIT_CEILING_DIRECTORIES") == "" {
+		root := os.Getenv("GOTMPDIR") // where t.TempDir goes
+		if root == "" {
+			root = os.TempDir()
+		}
+		if abs, err := filepath.Abs(root); err == nil {
+			os.Setenv("GIT_CEILING_DIRECTORIES", abs)
+		}
+	}
 	stdoutWidth = func() int { return 0 }
 	stderrWidth = func() int { return 0 }
 	os.Exit(m.Run())

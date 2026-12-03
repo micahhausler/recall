@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"slices"
 	"sort"
 	"time"
 )
@@ -15,9 +14,6 @@ import (
 //
 //go:embed prices.json
 var pricesJSON []byte
-
-// PricesJSON is the embedded price table as written.
-func PricesJSON() []byte { return slices.Clone(pricesJSON) }
 
 // PriceTable is every provider's public model prices.
 type PriceTable struct {

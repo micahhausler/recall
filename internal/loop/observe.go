@@ -571,7 +571,9 @@ func (p *ObservePass) readEvidence(ctx context.Context) error {
 // overlap the window: other hosts' sessions, and this host's own whose
 // transcripts are gone from disk (onDisk lists the session ids still there,
 // which keep reading from disk). A session archived in more than one week
-// is read from its latest week, which holds the whole file.
+// is read from its latest week, which holds the whole file. A session
+// whose latest week won't parse is named and counted as skipped; the rest
+// of its week is read.
 func (p *ObservePass) archiveJobs(ctx context.Context, h harness.Harness, cutoff string,
 	mapper func(host string) *learn.Mapper, onDisk map[string]bool, undatedSkipped *int) error {
 	env, st, cutoffTime := p.env, p.st, p.cutoffTime
@@ -596,6 +598,11 @@ func (p *ObservePass) archiveJobs(ctx context.Context, h harness.Harness, cutoff
 	}
 	for _, host := range hosts {
 		sessions := map[string][]events.Event{}
+		type unread struct {
+			key, member string
+			err         error
+		}
+		unreadable := map[string]unread{}
 		var order []string
 		for _, key := range byHost[host] {
 			env.emit(ArchiveReading{Key: key})
@@ -603,7 +610,12 @@ func (p *ObservePass) archiveJobs(ctx context.Context, h harness.Harness, cutoff
 			if err != nil {
 				return err
 			}
-			evs, err := harness.ReadTarZstFrom(h, r, host)
+			bad := map[string]unread{}
+			evs, err := harness.ReadTarZstSkipping(h, r, host, func(member string, err error) {
+				if s, ok := h.SessionID(member); ok {
+					bad[s] = unread{key, member, err}
+				}
+			})
 			r.Close()
 			if err != nil {
 				return fmt.Errorf("%s: %w", key, err)
@@ -617,11 +629,30 @@ func (p *ObservePass) archiveJobs(ctx context.Context, h harness.Harness, cutoff
 					order = append(order, s)
 				}
 				sessions[s] = se
+				delete(unreadable, s)
+			}
+			// An older week's copy is partial, so it never stands in.
+			for s, u := range bad {
+				if _, seen := sessions[s]; !seen {
+					if _, seen := unreadable[s]; !seen {
+						order = append(order, s)
+					}
+				}
+				delete(sessions, s)
+				unreadable[s] = u
 			}
 		}
 		m := mapper(host)
 		for _, s := range order {
-			if !onDisk[s] && takeSession(sessions[s], cutoff, cutoffTime.IsZero(), undatedSkipped) {
+			if onDisk[s] {
+				continue
+			}
+			if u, ok := unreadable[s]; ok {
+				env.emit(SessionSkipped{Name: u.key + ": " + u.member, Err: u.err})
+				p.run.skipped++
+				continue
+			}
+			if takeSession(sessions[s], cutoff, cutoffTime.IsZero(), undatedSkipped) {
 				p.jobs = append(p.jobs, newJob(m, h.Name(), s, h.Name()+"/"+s, archived(sessions[s])))
 			}
 		}

@@ -221,9 +221,6 @@ func spendOf(u model.Usage) Spend {
 	return Spend{CostUSD: u.CostUSD, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, Credits: u.Credits}
 }
 
-// Ran reports whether the model ran.
-func (m *Mapped) Ran() bool { return m.Observed || m.Judged }
-
 // mapCall is the model and effort the map runs.
 func (m *Mapper) mapCall() model.Call { return model.Call{Model: m.Model, Effort: m.Effort} }
 
@@ -433,14 +430,9 @@ func (m *Mapper) Owned(ctx context.Context, harnessName, session string, evs []e
 	return true, utf8.RuneCountInString(m.input(p.rendered, true, nil)), nil
 }
 
-// WouldCall reports whether mapping the session would call the model, and
-// for what: to observe it, to judge it against rules, or both.
-func (m *Mapper) WouldCall(ctx context.Context, harnessName, session string, evs []events.Event) (observe, judge bool, err error) {
-	observe, judge, _, err = m.WouldSend(ctx, harnessName, session, evs)
-	return observe, judge, err
-}
-
-// WouldSend is WouldCall plus the characters of the input the call would send.
+// WouldSend reports whether mapping the session would call the model, for
+// what (to observe it, to judge it against rules, or both), and the
+// characters of the input the call would send.
 func (m *Mapper) WouldSend(ctx context.Context, harnessName, session string, evs []events.Event) (observe, judge bool, chars int, err error) {
 	p, err := m.plan(ctx, harnessName, session, evs)
 	if err != nil || !p.owner {

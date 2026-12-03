@@ -123,7 +123,7 @@ func projectCWD(dir string) string {
 			continue
 		}
 		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 0, 1024*1024), 32*1024*1024)
+		sc.Buffer(make([]byte, 0, 1024*1024), harness.MaxLine)
 		cwd := ""
 		for i := 0; i < 50 && sc.Scan() && cwd == ""; i++ {
 			var l struct {

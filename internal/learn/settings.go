@@ -35,10 +35,16 @@ type Enforcement struct {
 }
 
 var (
-	hookEvents    = map[string]bool{"PreToolUse": true, "PostToolUse": true, "Stop": true}
-	matcherRE     = regexp.MustCompile(`^[A-Za-z0-9_|.*-]+$`)
-	permissionRE  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\(.+\))?$`)
-	enforceScript = "script"
+	hookEvents   = map[string]bool{"PreToolUse": true, "PostToolUse": true, "Stop": true}
+	matcherRE    = regexp.MustCompile(`^[A-Za-z0-9_|.*-]+$`)
+	permissionRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\(.+\))?$`)
+)
+
+// Enforcement kinds.
+const (
+	enforceScript     = "script"
+	enforceHook       = "hook"
+	enforcePermission = "permission"
 )
 
 // parseEnforcement reads a graduate proposal's "- enforce:", "- hook:", and
@@ -49,7 +55,7 @@ func parseEnforcement(enforce, hook, permission string) (e Enforcement, why stri
 	switch e.Kind {
 	case "", enforceScript:
 		e.Kind = enforceScript
-	case "hook":
+	case enforceHook:
 		fields := strings.Fields(clean(hook))
 		if len(fields) == 0 || len(fields) > 2 {
 			return e, fmt.Sprintf("hook %q isn't an event and a tool matcher, like \"PreToolUse Bash\"", hook)
@@ -64,7 +70,7 @@ func parseEnforcement(enforce, hook, permission string) (e Enforcement, why stri
 				return e, fmt.Sprintf("hook matcher %q isn't a tool name pattern", e.Matcher)
 			}
 		}
-	case "permission":
+	case enforcePermission:
 		verb, rule, _ := strings.Cut(clean(permission), " ")
 		e.Verb, e.Rule = strings.ToLower(verb), strings.TrimSpace(rule)
 		if e.Verb == "allow" {
@@ -239,9 +245,9 @@ func Enforce(path string, e Enforcement, command string) error {
 	// one function that writes a settings file, and it must not be able to
 	// write an allow rule or an unknown hook whoever calls it.
 	switch {
-	case e.Kind == "hook" && (!hookEvents[e.Event] || (e.Matcher != "" && !matcherRE.MatchString(e.Matcher)) || command == ""):
+	case e.Kind == enforceHook && (!hookEvents[e.Event] || (e.Matcher != "" && !matcherRE.MatchString(e.Matcher)) || command == ""):
 		return fmt.Errorf("refusing hook %q %q: not a known event with a tool matcher and a command", e.Event, e.Matcher)
-	case e.Kind == "permission" && ((e.Verb != "deny" && e.Verb != "ask") || !permissionRE.MatchString(e.Rule)):
+	case e.Kind == enforcePermission && ((e.Verb != "deny" && e.Verb != "ask") || !permissionRE.MatchString(e.Rule)):
 		return fmt.Errorf("refusing permission %q %q: only a deny or ask rule for a tool pattern", e.Verb, e.Rule)
 	}
 	data, err := os.ReadFile(path)
@@ -254,7 +260,7 @@ func Enforce(path string, e Enforcement, command string) error {
 	}
 	indent := indentOf(data)
 	switch e.Kind {
-	case "hook":
+	case enforceHook:
 		raw, _ := root.get("hooks")
 		hooks, err := parseObject(raw)
 		if err != nil {
@@ -291,7 +297,7 @@ func Enforce(path string, e Enforcement, command string) error {
 		groups = append(groups, group.render(indent, 3))
 		hooks.set(e.Event, list(groups, indent, 2))
 		root.set("hooks", hooks.render(indent, 1))
-	case "permission":
+	case enforcePermission:
 		raw, _ := root.get("permissions")
 		perms, err := parseObject(raw)
 		if err != nil {

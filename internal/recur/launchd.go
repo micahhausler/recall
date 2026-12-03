@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	Register("launchd", func(s Setup) Scheduler { return &launchd{s} })
+	register("launchd", func(s Setup) Scheduler { return &launchd{s} })
 }
 
 // launchd owns one generated LaunchAgent per job, <prefix>.<name>.plist.

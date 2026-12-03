@@ -1047,3 +1047,13 @@ func TestReduceOwnerInstructions(t *testing.T) {
 		t.Errorf("input misses the owner's instructions:\n%s", in)
 	}
 }
+
+// Ran reports whether the model ran.
+func (m *Mapped) Ran() bool { return m.Observed || m.Judged }
+
+// WouldCall reports whether mapping the session would call the model, and
+// for what: to observe it, to judge it against rules, or both.
+func (m *Mapper) WouldCall(ctx context.Context, harnessName, session string, evs []events.Event) (observe, judge bool, err error) {
+	observe, judge, _, err = m.WouldSend(ctx, harnessName, session, evs)
+	return observe, judge, err
+}

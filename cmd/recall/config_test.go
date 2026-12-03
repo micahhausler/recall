@@ -269,3 +269,9 @@ func TestConfigShowDefaultsKiroOnly(t *testing.T) {
 		}
 	}
 }
+
+func resetConfigWarnings() {
+	warnedMu.Lock()
+	defer warnedMu.Unlock()
+	warnedKeys = map[string]bool{}
+}

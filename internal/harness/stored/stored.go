@@ -84,7 +84,7 @@ func (e *adapter) ReadSessionFile(path, host string) ([]events.Event, error) {
 // event that fails eventsv1.Check, is skipped.
 func (e *adapter) ReadSession(r io.Reader, session, host string) ([]events.Event, error) {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 1024*1024), 32*1024*1024)
+	sc.Buffer(make([]byte, 0, 1024*1024), harness.MaxLine)
 	var out []events.Event
 	for sc.Scan() {
 		var ev events.Event

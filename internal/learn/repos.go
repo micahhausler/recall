@@ -297,12 +297,6 @@ func (s *Scoping) Applies(target string, sc Scope) bool {
 	return repo.holds(sc.Key(), s.Home)
 }
 
-// ScopeProblem is a new rule aimed at a repo's file on evidence from
-// somewhere else.
-type ScopeProblem struct {
-	Title, Why string
-}
-
 // scopeRepo is the listed repo a proposal's placement is scoped to, and the
 // file that scopes it there, or nil for a global placement: the target
 // itself when it is a repo's context file, and for a graduate, the context

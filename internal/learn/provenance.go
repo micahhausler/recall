@@ -260,7 +260,7 @@ func needsOwnerEvidence(p Proposal) bool {
 	}
 	if p.Kind == "graduate" {
 		e, why := parseEnforcement(p.Enforce, p.Hook, p.Permission)
-		return why == "" && e.Kind == "hook"
+		return why == "" && e.Kind == enforceHook
 	}
 	return false
 }
@@ -274,16 +274,4 @@ func supported(p Proposal, e RunEvidence, minRepeats int) bool {
 		return true
 	}
 	return p.Kind == "add" && minRepeats > 0 && e.repeatSessions(p.Candidates) >= minRepeats
-}
-
-// Unsupported returns the proposals that need owner-typed evidence and
-// cite none.
-func Unsupported(proposals []Proposal, e RunEvidence, minRepeats int) []Proposal {
-	var out []Proposal
-	for _, p := range proposals {
-		if needsOwnerEvidence(p) && !supported(p, e, minRepeats) {
-			out = append(out, p)
-		}
-	}
-	return out
 }

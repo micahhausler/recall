@@ -54,7 +54,7 @@ func (e *env) create(ctx context.Context, m manifestText, keyRef string, port in
 		Manifest: func(redirect string) manifest.Manifest {
 			return manifest.New(m.name, m.description, m.homepage, redirect, tokenPermissions)
 		},
-		Port: port, Web: e.web, API: e.api, Client: e.client, Out: e.stdout,
+		Port: port, Web: e.web, API: e.api, Client: e.client, Out: e.stdout, Command: e.name,
 		Listening: e.listening,
 		Ready:     store.Ready,
 		Store: func(conv *manifest.Conversion) error {

@@ -27,6 +27,7 @@ type github struct {
 	mu        sync.Mutex
 	manifests []string
 	spent     map[string]bool
+	posts     map[string]int
 }
 
 func (g *github) server(t *testing.T) *httptest.Server {
@@ -47,6 +48,10 @@ func (g *github) server(t *testing.T) *httptest.Server {
 	mux.HandleFunc("POST /app-manifests/{code}/conversions", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		if g.posts == nil {
+			g.posts = map[string]int{}
+		}
+		g.posts[r.PathValue("code")]++
 		if r.PathValue("code") != "good" || g.spent["good"] {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"message":"Not Found"}`)
@@ -97,7 +102,7 @@ func newFlow(srv *httptest.Server, stored *[]byte, out io.Writer) *Flow {
 		Manifest: func(redirect string) Manifest {
 			return New("recall-you", "Proposes rule changes.", "https://github.com/you/example", redirect, perms)
 		},
-		Web: srv.URL, API: srv.URL, Client: srv.Client(), Out: out, Timeout: 10 * time.Second,
+		Web: srv.URL, API: srv.URL, Client: srv.Client(), Out: out, Timeout: 10 * time.Second, Command: "recall-github-app",
 		Ready: func() error { return nil },
 		Store: func(c *Conversion) error { *stored = []byte(c.PEM); return nil },
 	}
@@ -300,7 +305,8 @@ func TestFlowKeepsWaitingAfterARefusedCode(t *testing.T) {
 	srv := g.server(t)
 	var stored []byte
 	f := newFlow(srv, &stored, io.Discard)
-	var refused int
+	var refused, again int
+	var refusedBody string
 	browsed := make(chan struct{})
 	f.Listening = func(addr string) {
 		go func() {
@@ -319,6 +325,12 @@ func TestFlowKeepsWaitingAfterARefusedCode(t *testing.T) {
 			}
 			if resp, err = http.Get(addr + "/callback?code=not-githubs&state=" + string(m[1])); err == nil {
 				refused = resp.StatusCode
+				b, _ := io.ReadAll(resp.Body)
+				refusedBody = string(b)
+				resp.Body.Close()
+			}
+			if resp, err = http.Get(addr + "/callback?code=not-githubs&state=" + string(m[1])); err == nil {
+				again = resp.StatusCode
 				resp.Body.Close()
 			}
 			browse(t, addr)
@@ -331,6 +343,45 @@ func TestFlowKeepsWaitingAfterARefusedCode(t *testing.T) {
 	}
 	if refused != http.StatusBadGateway {
 		t.Errorf("the refused code's status = %d", refused)
+	}
+	if strings.Contains(refusedBody, "Reload") || strings.Contains(refusedBody, "delete") ||
+		!strings.Contains(refusedBody, "`recall-github-app import-key --client-id <its client ID> <key.pem>`") ||
+		!strings.Contains(refusedBody, "start again from") {
+		t.Errorf("the refused code's page = %q", refusedBody)
+	}
+	if again != http.StatusConflict || g.posts["not-githubs"] != 1 {
+		t.Errorf("the same code again: status %d, exchanged %d times; want 409 and once", again, g.posts["not-githubs"])
+	}
+}
+
+// An exchange that got no answer may have reached GitHub, so the page
+// says how to finish with import-key.
+func TestFlowNamesTheAppAfterAnUnansweredExchange(t *testing.T) {
+	g := &github{spent: map[string]bool{}}
+	srv := g.server(t)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	var stored []byte
+	f := newFlow(srv, &stored, io.Discard)
+	f.API = gone.URL
+	ctx, cancel := context.WithCancel(context.Background())
+	var body string
+	f.Listening = func(addr string) {
+		go func() {
+			defer cancel()
+			_, body = browse(t, addr)
+		}()
+	}
+	if _, err := f.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("run = %v, want it still waiting until canceled", err)
+	}
+	for _, want := range []string{"may have created the App (proposed as recall-you)", srv.URL + "/settings/apps", "recall-github-app import-key --client-id", "start again from"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page = %q, want %q", body, want)
+		}
+	}
+	if strings.Contains(body, "good") {
+		t.Errorf("page holds the code: %q", body)
 	}
 }
 
