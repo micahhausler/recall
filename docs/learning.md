@@ -273,6 +273,8 @@ Each step of a sync runs only when it is due, so a timer that fires more often t
 `recall sync` is the scheduled form of the loop's steps ([commands.md](commands.md)).
 Every machine archives, observes, and uploads its observations; only the proposing machine runs the imports and proposes.
 Sync takes a lock under `~/.local/state/recall`, so two syncs never run at once.
+Every command that writes the rule ledger (`recall propose`, `learn reduce`, `learn apply`, and `learn rules sync`, but not their dry runs) takes the same lock, and exits 2 at once while another recall run holds it; `recall proposals` then lists this machine's copy without checking for new verdicts.
+A lock whose process has exited is taken over at once, and one older than two hours is taken over as abandoned.
 Propose runs a week after its last settled run, and a failed propose waits a day, so a reduce that keeps failing can't become a paid model call per sync.
 Propose runs at most once a week whatever the timer's schedule: the week is fixed, not a key, so a daily timer still proposes weekly, and a monthly one proposes monthly.
 The plugin carries one harness hook, on session start, which prints the notes for the session's repo and nothing for a repo with no notes.

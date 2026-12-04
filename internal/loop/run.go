@@ -18,14 +18,27 @@ import (
 // reduced nothing, or whose proposals were dropped on an already-applied
 // directory, shouldn't count as a period's pass.
 func Run(ctx context.Context, env *Env, o ReduceOptions) (done bool, err error) {
+	ctx, release, err := env.lock(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	env = env.locked()
 	if err := Waiting(env); err != nil {
 		return false, err
 	}
-	if err := RulesSync(ctx, env); err != nil {
+	in, err := env.inputs(ctx)
+	if err != nil {
+		return false, err
+	}
+	if err := in.rulesSync(ctx); err != nil {
 		return false, err
 	}
 	o.DryRun = false
-	red, err := Reduce(ctx, env, o)
+	if err := Waiting(env); err != nil {
+		return false, err
+	}
+	red, err := in.reduce(ctx, o)
 	if err != nil {
 		return false, err
 	}
@@ -37,7 +50,7 @@ func Run(ctx context.Context, env *Env, o ReduceOptions) (done bool, err error) 
 		env.emit(NoProposals{})
 		return red.Read, nil
 	}
-	res, err := Apply(ctx, env, red.Dir, false)
+	res, err := in.apply(ctx, red.Dir, false)
 	if err != nil {
 		return false, err
 	}

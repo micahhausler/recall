@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -112,4 +113,32 @@ func TestLockTakeoverIsAtomic(t *testing.T) {
 			t.Fatalf("round %d: %d workers took over a stale lock, want exactly 1", i, got)
 		}
 	}
+}
+
+// A lock whose owner process has exited is taken over at once; a live
+// owner's is not.
+func TestLockTakesOverAnExitedOwner(t *testing.T) {
+	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	lock := filepath.Join(t.TempDir(), "worker.lock")
+	release, ok := Lock(lock, time.Hour, now)
+	if !ok {
+		t.Fatal("couldn't take a free lock")
+	}
+	defer release()
+	if _, ok := Lock(lock, time.Hour, now.Add(time.Minute)); ok {
+		t.Fatal("took a lock this live process holds")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	owner := fmt.Sprintf("%d-%d", cmd.Process.Pid, now.UnixNano())
+	if err := os.WriteFile(filepath.Join(lock, "owner"), []byte(owner), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	again, ok := Lock(lock, time.Hour, now.Add(time.Minute))
+	if !ok {
+		t.Fatal("couldn't take over an exited owner's lock")
+	}
+	again()
 }

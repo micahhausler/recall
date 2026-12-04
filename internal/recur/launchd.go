@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/micahhausler/recall/internal/atomicfile"
 	"github.com/micahhausler/recall/internal/config"
 )
 
@@ -161,10 +162,7 @@ func (l *launchd) Sync(jobs map[string]config.Job, check bool, out io.Writer) ([
 			return nil, err
 		}
 		if st.Op != "load" {
-			if err := os.WriteFile(st.path+".tmp", st.data, 0o644); err != nil {
-				return nil, err
-			}
-			if err := os.Rename(st.path+".tmp", st.path); err != nil {
+			if err := atomicfile.Write(st.path, st.data, 0o644); err != nil {
 				return nil, err
 			}
 		}

@@ -20,6 +20,7 @@ import (
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/prompt"
+	"github.com/micahhausler/recall/internal/state"
 	"github.com/micahhausler/recall/internal/store"
 	"github.com/micahhausler/recall/internal/store/s3setup"
 )
@@ -625,6 +626,12 @@ func initSetupFailed(ctx context.Context, env *archiveEnv, after *config.Setting
 // localRulesSync is learnRulesSync on this machine's ledger copy alone,
 // for a store that can't be written yet.
 func localRulesSync(ctx context.Context, env *archiveEnv) int {
+	release, ok := state.Lock(loop.LockPath(env.home), loop.LockStale, env.clk.Now())
+	if !ok {
+		say("rules: %s\n", lockNote(env))
+		return 0
+	}
+	defer release()
 	path := config.LedgerPath(env.home)
 	ledger, err := learn.LoadLedger(path)
 	if err != nil {
@@ -641,6 +648,11 @@ func localRulesSync(ctx context.Context, env *archiveEnv) int {
 		return fail(err)
 	}
 	return 0
+}
+
+// lockNote says init skipped its rules sync for a held state lock.
+func lockNote(env *archiveEnv) string {
+	return "skipped; another recall run holds " + tilde(loop.LockPath(env.home), env.home) + "; `recall learn rules sync` puts the rules on the ledger once it finishes"
 }
 
 // s3Weekly is this machine's archives' compressed size a week, summed

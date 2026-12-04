@@ -9,14 +9,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/micahhausler/recall/internal/archive"
+	"github.com/micahhausler/recall/internal/atomicfile"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/imports"
 	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/state"
 	"github.com/micahhausler/recall/internal/store"
-	"github.com/spf13/cobra"
 )
 
 const syncUsage = `Usage:
@@ -37,7 +39,7 @@ const proposeEvery = 7 * 24 * time.Hour
 // A sync that hasn't finished in workerStale is taken for dead, and a
 // failed propose is tried again retryGap later.
 const (
-	workerStale = 2 * time.Hour
+	workerStale = loop.LockStale
 	retryGap    = 24 * time.Hour
 )
 
@@ -112,15 +114,15 @@ func (s *syncRun) failed() bool {
 // is reported and the later steps still run.
 func runSync(ctx context.Context, env *archiveEnv, o syncOpts,
 	newSource func(name string, imp *config.ImportSettings) imports.Source) int {
-	dir := hookStateDir(env)
 	now := env.clk.Now()
-	lock := filepath.Join(dir, "hook.lock")
+	lock := loop.LockPath(env.home)
 	release, ok := state.Lock(lock, workerStale, now)
 	if !ok {
-		fmt.Fprintf(os.Stderr, "recall: sync: another sync or an init backfill holds %s; nothing ran\n", tilde(lock, env.home))
+		fmt.Fprintf(os.Stderr, "recall: sync: another recall run holds %s; nothing ran\n", tilde(lock, env.home))
 		return 1
 	}
 	defer release()
+	env = env.holding()
 	ctx, cancel := context.WithTimeout(ctx, workerStale-10*time.Minute)
 	defer cancel()
 	s := &syncRun{env: env, state: syncState{Started: now}}
@@ -326,14 +328,18 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 	if err := loop.Waiting(env.loop()); err != nil {
 		return say(resultNotRun, err.Error())
 	}
-	_ = state.Touch(tried, now)
+	if err := state.Touch(tried, now); err != nil {
+		fmt.Fprintf(os.Stderr, "recall: propose: recording this try: %v; the next sync may try again before a day passes\n", err)
+	}
 	code, settled := learnRun(ctx, env, runner, "", loop.Window{}, false)
 	if code != 0 {
 		fmt.Println("propose: failed; the next sync a day from now tries again")
 		return resultFailed, fmt.Sprintf("exit %d", code)
 	}
 	if settled {
-		_ = state.Touch(done, now)
+		if err := state.Touch(done, now); err != nil {
+			fmt.Fprintf(os.Stderr, "recall: propose: recording this run: %v; the next sync proposes again\n", err)
+		}
 	}
 	return resultOK, ""
 }
@@ -354,11 +360,7 @@ func saveSyncState(path string, s syncState) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, append(data, '\n'), 0o644)
 }
 
 // loadSyncState reads the last sync's results; ok is false before any.

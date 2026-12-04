@@ -99,6 +99,8 @@ var printEventCases = []struct {
 	{ev: loop.ReviewCheckFailed{Err: boom}, stderr: "recall: warning: checking proposals: boom\n"},
 	{ev: loop.ReviewsDecided{N: 2}, stdout: "proposals: 2 decided since the last check\n"},
 	{ev: loop.NoProposals{}, stdout: "run: no proposals this time\n"},
+	{ev: loop.ReviewsNotRefreshed{Lock: "/home/you/.local/state/recall/hook.lock"},
+		stderr: "recall: note: another recall run holds ~/.local/state/recall/hook.lock, so this lists this machine's copy without checking for new verdicts\n"},
 }
 
 func TestPrintEvent(t *testing.T) {

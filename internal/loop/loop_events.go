@@ -64,17 +64,21 @@ type ReviewsDecided struct{ N int }
 // NoProposals: the run's reduce proposed nothing.
 type NoProposals struct{}
 
-func (NotProposer) event()       {}
-func (ObservedUndated) event()   {}
-func (RulesSynced) event()       {}
-func (ClaimUnreadable) event()   {}
-func (Reduced) event()           {}
-func (AlreadyApplied) event()    {}
-func (Planned) event()           {}
-func (WouldStage) event()        {}
-func (NothingToApply) event()    {}
-func (LedgerSaveFailed) event()  {}
-func (Applied) event()           {}
-func (ReviewCheckFailed) event() {}
-func (ReviewsDecided) event()    {}
-func (NoProposals) event()       {}
+// ReviewsNotRefreshed: a sync holds Lock, so the reviews are this machine's copy.
+type ReviewsNotRefreshed struct{ Lock string }
+
+func (NotProposer) event()         {}
+func (ObservedUndated) event()     {}
+func (RulesSynced) event()         {}
+func (ClaimUnreadable) event()     {}
+func (Reduced) event()             {}
+func (AlreadyApplied) event()      {}
+func (Planned) event()             {}
+func (WouldStage) event()          {}
+func (NothingToApply) event()      {}
+func (LedgerSaveFailed) event()    {}
+func (Applied) event()             {}
+func (ReviewCheckFailed) event()   {}
+func (ReviewsDecided) event()      {}
+func (NoProposals) event()         {}
+func (ReviewsNotRefreshed) event() {}

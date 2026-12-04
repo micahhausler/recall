@@ -667,6 +667,19 @@ const unobservedDays = 14
 // UnobservedHosts names hosts whose recent archives have no recent
 // observations: their sessions reach the archive but never the reduce.
 func UnobservedHosts(ctx context.Context, env *Env, st store.Store) {
+	byHarness := map[string][]learn.SessionObservations{}
+	for _, h := range env.Harnesses {
+		obs, err := learn.ListObservations(ctx, st, h.Name())
+		if err != nil {
+			return
+		}
+		byHarness[h.Name()] = obs
+	}
+	unobservedHosts(ctx, env, st, byHarness)
+}
+
+// unobservedHosts is UnobservedHosts over each harness's observations, already listed.
+func unobservedHosts(ctx context.Context, env *Env, st store.Store, byHarness map[string][]learn.SessionObservations) {
 	since := env.Clock.Now().AddDate(0, 0, -unobservedDays)
 	for _, h := range env.Harnesses {
 		keys, err := st.List(ctx, h.Name()+"/")
@@ -681,11 +694,7 @@ func UnobservedHosts(ctx context.Context, env *Env, st store.Store) {
 				}
 			}
 		}
-		obs, err := learn.ListObservations(ctx, st, h.Name())
-		if err != nil {
-			return
-		}
-		for _, so := range obs {
+		for _, so := range byHarness[h.Name()] {
 			if t, err := time.Parse(time.RFC3339, so.ObservedAt); err == nil && !t.Before(since) {
 				delete(archived, so.Host)
 			}

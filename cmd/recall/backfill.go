@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/micahhausler/recall/internal/loop"
@@ -34,13 +33,13 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 		return false
 	}
 	// One pass at a time: a sync takes the same lock.
-	dir := hookStateDir(env)
-	release, ok := state.Lock(filepath.Join(dir, "hook.lock"), workerStale, env.clk.Now())
+	release, ok := state.Lock(loop.LockPath(env.home), workerStale, env.clk.Now())
 	if !ok {
-		say("backfill: a sync is running; it observes these sessions instead\n")
+		say("backfill: another recall run holds %s; the next sync observes these sessions\n", tilde(loop.LockPath(env.home), env.home))
 		return false
 	}
 	defer release()
+	env = env.holding()
 	start := env.clk.Now()
 	observe, judge, _ := p.Calls(ctx)
 	if observe+judge == 0 {

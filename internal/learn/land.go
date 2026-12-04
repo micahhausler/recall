@@ -26,7 +26,10 @@ func (a *Applier) land(ctx context.Context, plan *Plan, res *ApplyResult, m mapp
 		for _, rel := range changed {
 			path := filepath.Join(w.Dir, rel)
 			if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() && within(path, bin) {
-				_ = os.Chmod(path, 0o755)
+				if err := os.Chmod(path, 0o755); err != nil {
+					l.Error = fmt.Sprintf("making %s executable: %v", rel, err)
+					return l
+				}
 			}
 		}
 	}

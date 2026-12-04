@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/micahhausler/recall/internal/atomicfile"
 	"github.com/micahhausler/recall/internal/review"
 )
 
@@ -295,11 +296,7 @@ func (l *Ledger) Save(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, data, 0o644)
 }
 
 // ledgerBytes is the ledger as Save writes it, so comparing two copies'

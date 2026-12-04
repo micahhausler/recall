@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -469,9 +470,19 @@ func learnObservations(ctx context.Context, env *archiveEnv, harnessName string)
 
 func learnRulesSync(ctx context.Context, env *archiveEnv) int {
 	if err := loop.RulesSync(ctx, env.loop()); err != nil {
-		return fail(err)
+		return failStep(env, err)
 	}
 	return 0
+}
+
+// failStep is fail, naming the lock for a step a sync holds it against.
+func failStep(env *archiveEnv, err error) int {
+	var held *loop.LockedError
+	if errors.As(err, &held) {
+		fmt.Fprintf(os.Stderr, "recall: another recall run holds %s; try again when it finishes\n", tilde(held.Lock, env.home))
+		return 2
+	}
+	return fail(err)
 }
 
 func learnAge(env *archiveEnv) int {
@@ -584,7 +595,7 @@ func learnReducer(ctx context.Context, env *archiveEnv, take bool) int {
 
 func learnReduce(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, dryRun bool, w loop.Window, force bool) int {
 	if _, _, err := reduce(ctx, env, runner, outDir, dryRun, w, force); err != nil {
-		return fail(err)
+		return failStep(env, err)
 	}
 	return 0
 }
@@ -619,7 +630,7 @@ func learnApply(ctx context.Context, env *archiveEnv, dir string, dryRun bool) i
 func applyRun(ctx context.Context, env *archiveEnv, dir string, dryRun bool) (code int, done bool) {
 	res, err := loop.Apply(ctx, env.loop(), dir, dryRun)
 	if err != nil {
-		return fail(err), false
+		return failStep(env, err), false
 	}
 	if dryRun && !res.Already {
 		fmt.Printf("\n%s", res.Input)
@@ -651,7 +662,7 @@ func learnReviews(ctx context.Context, env *archiveEnv) int {
 func learnRun(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, w loop.Window, force bool) (code int, done bool) {
 	done, err := loop.Run(ctx, env.loop(), loop.ReduceOptions{Runner: runner, OutDir: outDir, Window: w, Force: force})
 	if err != nil {
-		return fail(err), false
+		return failStep(env, err), false
 	}
 	return 0, done
 }
