@@ -81,7 +81,7 @@ func recurMain(cmd string, rest []string, quiet bool, scheduler, self string) (i
 		return 2, err
 	}
 	if self == "" {
-		self, err = os.Executable()
+		self, err = selfPath()
 		if err != nil {
 			return 2, err
 		}

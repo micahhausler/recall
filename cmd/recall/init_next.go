@@ -29,7 +29,7 @@ func (r *initRun) warn() (claude bool) {
 		}
 	}
 	_, claude = s.Harnesses[config.HarnessClaude]
-	if exe, err := os.Executable(); err == nil && claude {
+	if exe, err := selfPath(); err == nil && claude {
 		if msg := offGUIPath(exe, guiPaths(runtime.GOOS)); msg != "" {
 			say("%s\n", msg)
 		}

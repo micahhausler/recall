@@ -92,7 +92,7 @@ func cmdConfigDoctor(o doctorOpts) int {
 		return fail(err)
 	}
 	home = filepath.Clean(home)
-	self, err := os.Executable()
+	self, err := selfPath()
 	if err != nil {
 		return fail(err)
 	}

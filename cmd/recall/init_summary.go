@@ -135,7 +135,7 @@ type schedChange struct{ op, job string }
 // planSchedule is what a sync of after's jobs would change, read only;
 // stale is true when a sync would change anything, as doctor counts it.
 func planSchedule(home string, after *config.Settings) (changes []schedChange, stale bool, err error) {
-	self, err := os.Executable()
+	self, err := selfPath()
 	if err != nil {
 		return nil, false, err
 	}
