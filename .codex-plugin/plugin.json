@@ -1,6 +1,6 @@
 {
   "name": "recall",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Keeps an agent's memory honest: archives coding-agent transcripts, observes each session, and proposes context-file changes for your review on a timer.",
   "author": {
     "name": "Micah Hausler"
