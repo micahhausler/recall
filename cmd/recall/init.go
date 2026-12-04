@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/prompt"
 	"github.com/micahhausler/recall/internal/recur"
@@ -401,8 +403,10 @@ func (r *initRun) setUp() int {
 	claude := r.warn()
 	answered := r.checkModel()
 	_ = wrapped(os.Stdout, func(w io.Writer) { initKiroPower(r.ctx, w, r.env.settings) })
-	if code := learnRulesSync(r.ctx, r.env); code != 0 {
-		return code
+	if err := loop.RulesSync(r.ctx, r.env.loop()); errors.Is(err, loop.ErrLocked) {
+		say("rules: %s\n", lockNote(r.env))
+	} else if err != nil {
+		return fail(err)
 	}
 	observed := answered && initBackfill(r.ctx, r.env, r.ch.window, r.ch.proposes && r.ch.proposeNow)
 	printInitNext(r.env, r.ch, claude, observed, timerErr)

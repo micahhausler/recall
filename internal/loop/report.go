@@ -24,19 +24,9 @@ func BuildReport(ctx context.Context, env *Env, since time.Time) (learn.Report, 
 	if err != nil {
 		return learn.Report{}, err
 	}
-	var window []learn.SessionObservations
-	var judged []learn.SessionHits
-	for _, h := range env.Harnesses {
-		w, err := learn.ListObservations(ctx, st, h.Name())
-		if err != nil {
-			return learn.Report{}, err
-		}
-		window = append(window, w...)
-		j, err := learn.ListHits(ctx, st, h.Name())
-		if err != nil {
-			return learn.Report{}, err
-		}
-		judged = append(judged, j...)
+	w, err := listWindow(ctx, st, env.Harnesses)
+	if err != nil {
+		return learn.Report{}, err
 	}
 	if pending != nil {
 		if err := pending.RemoteErr(); err != nil {
@@ -47,7 +37,7 @@ func BuildReport(ctx context.Context, env *Env, since time.Time) (learn.Report, 
 	if err != nil {
 		return learn.Report{}, err
 	}
-	r := learn.BuildReport(window, judged, ledger, candidates, cutoff, env.Clock.Now().Format("2006-01-02"))
+	r := learn.BuildReport(w.obs, w.hits, ledger, candidates, cutoff, env.Clock.Now().Format("2006-01-02"))
 	r.Home = env.Home
 	return r, nil
 }

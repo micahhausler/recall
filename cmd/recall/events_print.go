@@ -22,6 +22,7 @@ func (e *archiveEnv) loop() *loop.Env {
 		},
 		NewRunner: e.newRunner, NewEditor: e.newEditor, Publisher: e.publisher, Credentials: e.credentials,
 		Out: os.Stdout, Log: os.Stderr, Report: func(ev loop.Event) { printEvent(os.Stdout, os.Stderr, e.home, ev) }, NoOwnerEvidence: e.noOwnerEvidence,
+		Locked: e.locked,
 	}
 }
 
@@ -127,6 +128,8 @@ func printEvent(out, errw io.Writer, home string, ev loop.Event) {
 		fmt.Fprintf(out, "proposals: %d decided since the last check\n", ev.N)
 	case loop.NoProposals:
 		fmt.Fprintln(out, "run: no proposals this time")
+	case loop.ReviewsNotRefreshed:
+		fmt.Fprintf(errw, "recall: note: another recall run holds %s, so this lists this machine's copy without checking for new verdicts\n", tilde(ev.Lock, home))
 	default:
 		fmt.Fprintf(errw, "recall: unhandled event %T\n", ev)
 	}

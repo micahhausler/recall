@@ -783,3 +783,31 @@ func TestSyncUploadsWithNoRunner(t *testing.T) {
 		t.Errorf("%d objects still wait with no runner:\n%s\n%s", n, out, errOut)
 	}
 }
+
+// A propose whose stamps can't be written still succeeds, and says the
+// next sync may propose again instead of failing silently.
+func TestSyncWarnsWhenAProposeStampCantBeWritten(t *testing.T) {
+	newSyncStore(t)
+	claim(t, "laptop-a")
+	f := newSyncFixture(t, "memtest", "laptop-a", "")
+	f.clk.T = monday
+	for _, s := range []string{f.stamp("learn"), f.stamp("learn-tried")} {
+		if err := os.MkdirAll(filepath.Join(s, "x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		old := monday.AddDate(0, 0, -8)
+		if err := os.Chtimes(s, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.transcript(t, "sess", monday.AddDate(0, 0, -2))
+	code, out, errOut := f.sync(t, false)
+	if code != 0 || reduces(f.runner.calls) != 1 {
+		t.Fatalf("sync = %d, %d reduces\n%s\n%s", code, reduces(f.runner.calls), out, errOut)
+	}
+	for _, want := range []string{"recall: propose: recording this try: ", "recall: propose: recording this run: "} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+}

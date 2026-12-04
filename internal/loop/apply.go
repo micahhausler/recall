@@ -11,7 +11,6 @@ import (
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/lint"
 	"github.com/micahhausler/recall/internal/model"
-	"github.com/micahhausler/recall/internal/store"
 )
 
 // ApplyResult is how an apply settled.
@@ -26,18 +25,32 @@ type ApplyResult struct {
 // apply already finished is not this run's success, so a caller pacing
 // itself by the result never counts a dropped run as done.
 func Apply(ctx context.Context, env *Env, dir string, dryRun bool) (ApplyResult, error) {
-	st, err := env.OpenStore(ctx)
+	if !dryRun {
+		var release func()
+		var err error
+		if ctx, release, err = env.lock(ctx); err != nil {
+			return ApplyResult{}, err
+		}
+		defer release()
+	}
+	in, err := env.inputs(ctx)
 	if err != nil {
 		return ApplyResult{}, err
 	}
+	in.readOnly = dryRun
+	return in.apply(ctx, dir, dryRun)
+}
+
+func (in *inputs) apply(ctx context.Context, dir string, dryRun bool) (ApplyResult, error) {
+	env := in.env
 	// Strict: an apply publishes proposals the pending reviews don't
 	// already cover, so a review missed here re-publishes one (SyncedLedger).
-	ledger, err := SyncedLedger(ctx, env, st, true)
+	ledger, err := in.syncedLedger(ctx, true)
 	if err != nil {
 		return ApplyResult{}, err
 	}
 	refreshReviews(ctx, env, ledger)
-	a, err := newApplier(ctx, env, ledger)
+	a, err := in.newApplier(ctx, ledger)
 	if err != nil {
 		return ApplyResult{}, err
 	}
@@ -74,7 +87,7 @@ func Apply(ctx context.Context, env *Env, dir string, dryRun bool) (ApplyResult,
 	res, err := a.Run(ctx, plan)
 	var perr error
 	if res != nil {
-		perr = recordApply(ctx, env, st, ledger, plan, res, held)
+		perr = recordApply(ctx, in, ledger, plan, res, held)
 	}
 	if err := errors.Join(err, perr); err != nil {
 		return ApplyResult{}, err
@@ -109,16 +122,17 @@ func gates(env *Env, repos []learn.Repo, taken []string, ledger *learn.Ledger) l
 	}
 }
 
-func newApplier(ctx context.Context, env *Env, ledger *learn.Ledger) (*learn.Applier, error) {
+func (in *inputs) newApplier(ctx context.Context, ledger *learn.Ledger) (*learn.Applier, error) {
+	env := in.env
 	pub, err := env.Publisher(env.Settings.Learn.Review)
 	if err != nil {
 		return nil, fmt.Errorf("learn.review: %w", err)
 	}
-	taken, err := takenList(ctx, env)
+	taken, err := in.Taken(ctx)
 	if err != nil {
 		return nil, err
 	}
-	repos, err := Repos(ctx, env)
+	repos, err := in.Repos(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +166,8 @@ func newApplier(ctx context.Context, env *Env, ledger *learn.Ledger) (*learn.App
 // recordApply records what went to review in the ledger, publishes it,
 // and reports each outcome and change but the held ones Planned
 // reported; the error is the publish's.
-func recordApply(ctx context.Context, env *Env, st store.Store, ledger *learn.Ledger, plan *learn.Plan, res *learn.ApplyResult, held map[string]bool) error {
+func recordApply(ctx context.Context, in *inputs, ledger *learn.Ledger, plan *learn.Plan, res *learn.ApplyResult, held map[string]bool) error {
+	env := in.env
 	var perr error
 	// What went to review is pending until the owner decides; the next
 	// reduce and apply read it from the ledger.
@@ -162,7 +177,7 @@ func recordApply(ctx context.Context, env *Env, st store.Store, ledger *learn.Le
 	} else {
 		// The pending reviews ride the store ledger too, so they survive
 		// losing the local file.
-		perr = publishLedger(ctx, env, st, ledger)
+		perr = publishLedger(ctx, in, ledger)
 	}
 	env.emit(Applied{Plan: plan, Result: res, Held: held})
 	return perr

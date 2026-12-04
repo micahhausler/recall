@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/micahhausler/recall/internal/config"
+	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
@@ -103,11 +104,18 @@ func evidenceRepos(repos []learn.Repo) []string {
 // age, and reviews only read rules or refresh verdicts, so there a
 // transient store error is a warning and the sync keeps what it read.
 func SyncedLedger(ctx context.Context, env *Env, st store.Store, strict bool) (*learn.Ledger, error) {
-	reducer, err := ReadClaim(ctx, st)
+	return (&inputs{env: env, st: st}).syncedLedger(ctx, strict)
+}
+
+func (in *inputs) syncedLedger(ctx context.Context, strict bool) (*learn.Ledger, error) {
+	reducer, err := in.Claim(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return learn.SyncLedger(ctx, st, config.LedgerPath(env.Home), env.Settings.Host, reducer, strict, env.Log)
+	if in.readOnly {
+		return learn.PeekLedger(ctx, in.st, config.LedgerPath(in.env.Home), in.env.Settings.Host, reducer)
+	}
+	return learn.SyncLedger(ctx, in.st, config.LedgerPath(in.env.Home), in.env.Settings.Host, reducer, strict, in.env.Log)
 }
 
 // ObserveLedger is the synced ledger, or this machine's copy when the
@@ -134,4 +142,95 @@ func ObserveStore(ctx context.Context, env *Env) (st store.Store, pending *store
 		return nil, nil, err
 	}
 	return pending, pending, nil
+}
+
+// memo is one value read on first use; an error is read again next time.
+type memo[T any] struct {
+	done bool
+	v    T
+}
+
+func (m *memo[T]) get(read func() (T, error)) (T, error) {
+	if !m.done {
+		v, err := read()
+		if err != nil {
+			return v, err
+		}
+		m.set(v)
+	}
+	return m.v, nil
+}
+
+func (m *memo[T]) set(v T) { m.v, m.done = v, true }
+
+// windowLists are every harness's observations and rule hits.
+type windowLists struct {
+	obs       []learn.SessionObservations
+	byHarness map[string][]learn.SessionObservations
+	hits      []learn.SessionHits
+}
+
+// inputs is what one exported call reads at most once.
+type inputs struct {
+	env    *Env
+	st     store.Store
+	repos  memo[[]learn.Repo]
+	taken  memo[[]string]
+	claim  memo[string]
+	window memo[windowLists]
+	// readOnly: a dry run, which loads the ledger without saving it.
+	readOnly bool
+}
+
+// inputs opens the store once for one exported call.
+func (e *Env) inputs(ctx context.Context) (*inputs, error) {
+	st, err := e.OpenStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &inputs{env: e, st: st}, nil
+}
+
+func (in *inputs) Repos(ctx context.Context) ([]learn.Repo, error) {
+	return in.repos.get(func() ([]learn.Repo, error) { return Repos(ctx, in.env) })
+}
+
+func (in *inputs) Taken(ctx context.Context) ([]string, error) {
+	return in.taken.get(func() ([]string, error) { return takenList(ctx, in.env) })
+}
+
+func (in *inputs) Claim(ctx context.Context) (string, error) {
+	return in.claim.get(func() (string, error) { return ReadClaim(ctx, in.st) })
+}
+
+// fetchClaim reads the claim again, past the memo, and keeps it.
+func (in *inputs) fetchClaim(ctx context.Context) (string, error) {
+	claim, err := ReadClaim(ctx, in.st)
+	if err == nil {
+		in.claim.set(claim)
+	}
+	return claim, err
+}
+
+func (in *inputs) Window(ctx context.Context) (windowLists, error) {
+	return in.window.get(func() (windowLists, error) { return listWindow(ctx, in.st, in.env.Harnesses) })
+}
+
+// listWindow lists every harness's observations and rule hits.
+func listWindow(ctx context.Context, st store.Store, harnesses []harness.Harness) (windowLists, error) {
+	w := windowLists{byHarness: map[string][]learn.SessionObservations{}}
+	for _, h := range harnesses {
+		obs, err := learn.ListObservations(ctx, st, h.Name())
+		if err != nil {
+			return windowLists{}, err
+		}
+		w.byHarness[h.Name()] = obs
+		w.obs = append(w.obs, obs...)
+		hits, err := learn.ListHits(ctx, st, h.Name())
+		if err != nil {
+			return windowLists{}, err
+		}
+		w.hits = append(w.hits, hits...)
+	}
+	return w, nil
 }

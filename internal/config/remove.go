@@ -9,6 +9,8 @@ import (
 	"reflect"
 
 	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/micahhausler/recall/internal/atomicfile"
 )
 
 // ErrByHand is a key RemoveKey can't delete by removing its one line.
@@ -174,13 +176,5 @@ func dropLine(data []byte, n int) ([]byte, bool) {
 }
 
 func replaceFile(file string, data []byte, mode os.FileMode) error {
-	tmp := file + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, file); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return atomicfile.Write(file, data, mode)
 }

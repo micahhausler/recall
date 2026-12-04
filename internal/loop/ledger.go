@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -29,12 +30,14 @@ func LedgerTargets(env *Env, repos []learn.Repo) []string {
 // run, after the caller has saved and reported what it made: the local
 // ledger holds the result, and a run that exits clean while the store never
 // changes hides a missing grant for weeks.
-func publishLedger(ctx context.Context, env *Env, st store.Store, ledger *learn.Ledger) error {
+func publishLedger(ctx context.Context, in *inputs, ledger *learn.Ledger) error {
 	fail := func(err error) error {
 		return fmt.Errorf("publishing the rule ledger to the store: %w%s", err, grantHint(err))
 	}
+	env, st := in.env, in.st
 	host := env.Settings.Host
-	claim, err := ReadClaim(ctx, st)
+	// Read again: another machine may have claimed during the model call.
+	claim, err := in.fetchClaim(ctx)
 	if err != nil {
 		return fail(err)
 	}
@@ -42,7 +45,7 @@ func publishLedger(ctx context.Context, env *Env, st store.Store, ledger *learn.
 		if err := TakeClaim(ctx, st, host); err != nil {
 			return fail(err)
 		}
-		if claim, err = ReadClaim(ctx, st); err != nil {
+		if claim, err = in.fetchClaim(ctx); err != nil {
 			return fail(err)
 		}
 	}
@@ -61,24 +64,27 @@ func publishLedger(ctx context.Context, env *Env, st store.Store, ledger *learn.
 // can't write what the reduce ends by writing: the reducer claim on an
 // unclaimed store, which it takes now rather than after, and a new ledger
 // version. A host that isn't the reducer writes neither.
-func checkProposerWrites(ctx context.Context, env *Env, st store.Store) error {
+func checkProposerWrites(ctx context.Context, in *inputs) error {
 	fail := func(err error) error {
 		return fmt.Errorf("this host reduces for the store but can't write to it: %w%s", err, grantHint(err))
 	}
-	claim, err := ReadClaim(ctx, st)
+	host := in.env.Settings.Host
+	claim, err := in.Claim(ctx)
 	if err != nil {
 		return nil // proposerGate already warned; the publish reports it
 	}
 	if claim == "" {
-		if err := TakeClaim(ctx, st, env.Settings.Host); err != nil {
+		if err := TakeClaim(ctx, in.st, host); err != nil {
 			return fail(err)
 		}
-		claim = env.Settings.Host
+		if claim, err = in.fetchClaim(ctx); err != nil {
+			claim = host
+		}
 	}
-	if claim != env.Settings.Host {
+	if claim != host {
 		return nil
 	}
-	if err := learn.CheckStoreLedgerWrite(ctx, st); err != nil {
+	if err := learn.CheckStoreLedgerWrite(ctx, in.st); err != nil {
 		return fail(err)
 	}
 	return nil
@@ -97,8 +103,9 @@ func grantHint(err error) string {
 // unless forced: a reduce here would assign rule ids the store ledger never
 // learns. An unclaimed store passes, and the reduce claims it; a store that
 // can't be read warns and passes, so an offline sync never wedges.
-func proposerGate(ctx context.Context, env *Env, st store.Store, force bool) error {
-	claim, err := ReadClaim(ctx, st)
+func proposerGate(ctx context.Context, in *inputs, force bool) error {
+	env := in.env
+	claim, err := in.Claim(ctx)
 	if err != nil {
 		env.emit(ClaimUnreadable{Err: err})
 		return nil
@@ -114,7 +121,12 @@ func proposerGate(ctx context.Context, env *Env, st store.Store, force bool) err
 // LedgerAndHits loads the synced ledger with every harness's rule hits
 // applied, and returns the observations it read alongside it.
 func LedgerAndHits(ctx context.Context, env *Env, st store.Store, strict bool) (*learn.Ledger, []learn.SessionObservations, error) {
-	ledger, err := SyncedLedger(ctx, env, st, strict)
+	return (&inputs{env: env, st: st}).ledgerAndHits(ctx, strict)
+}
+
+func (in *inputs) ledgerAndHits(ctx context.Context, strict bool) (*learn.Ledger, []learn.SessionObservations, error) {
+	env := in.env
+	ledger, err := in.syncedLedger(ctx, strict)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -122,21 +134,12 @@ func LedgerAndHits(ctx context.Context, env *Env, st store.Store, strict bool) (
 	// One ApplyHits call over every harness's hits: it recomputes each
 	// rule's dates from all hits for the rule, so a partial batch would
 	// drop the other harnesses' dates.
-	var window []learn.SessionObservations
-	var judged []learn.SessionHits
-	for _, h := range env.Harnesses {
-		w, err := learn.ListObservations(ctx, st, h.Name())
-		if err != nil {
-			return nil, nil, err
-		}
-		window = append(window, w...)
-		j, err := learn.ListHits(ctx, st, h.Name())
-		if err != nil {
-			return nil, nil, err
-		}
-		judged = append(judged, j...)
+	w, err := in.Window(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
-	ledger.ApplyHits(window, judged)
+	window := append([]learn.SessionObservations(nil), w.obs...)
+	ledger.ApplyHits(window, w.hits)
 	for _, so := range window {
 		if !so.Dated() {
 			undated++
@@ -162,8 +165,22 @@ func refreshReviews(ctx context.Context, env *Env, ledger *learn.Ledger) {
 }
 
 // Reviews refreshes the ledger's reviews from their publishers, saves the
-// ledger, and returns its reviews.
+// ledger, and returns its reviews. While a sync holds the lock it returns
+// this machine's copy unrefreshed.
 func Reviews(ctx context.Context, env *Env) ([]learn.Review, error) {
+	ctx, release, err := env.lock(ctx)
+	if errors.Is(err, ErrLocked) {
+		ledger, err := learn.LoadLedger(config.LedgerPath(env.Home))
+		if err != nil {
+			return nil, err
+		}
+		env.emit(ReviewsNotRefreshed{Lock: LockPath(env.Home)})
+		return ledger.Reviews, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	st, err := env.OpenStore(ctx)
 	if err != nil {
 		return nil, err
@@ -182,15 +199,25 @@ func Reviews(ctx context.Context, env *Env) ([]learn.Review, error) {
 // RulesSync puts new or hand-edited rules from the targets on the ledger
 // and saves it.
 func RulesSync(ctx context.Context, env *Env) error {
-	st, err := env.OpenStore(ctx)
+	ctx, release, err := env.lock(ctx)
 	if err != nil {
 		return err
 	}
-	ledger, err := SyncedLedger(ctx, env, st, false)
+	defer release()
+	in, err := env.inputs(ctx)
 	if err != nil {
 		return err
 	}
-	repos, err := Repos(ctx, env)
+	return in.rulesSync(ctx)
+}
+
+func (in *inputs) rulesSync(ctx context.Context) error {
+	env := in.env
+	ledger, err := in.syncedLedger(ctx, false)
+	if err != nil {
+		return err
+	}
+	repos, err := in.Repos(ctx)
 	if err != nil {
 		return err
 	}

@@ -42,6 +42,16 @@ func (n Names) Taken() []string {
 // TakenNames reads the names taken on this machine; extra are more skill
 // directories.
 func TakenNames(ctx context.Context, env *Env, extra []string, evs []events.Event) (Names, error) {
+	builtins := map[string]bool{}
+	for _, e := range evs {
+		if e.Kind == events.BuiltinCommand && e.Skill != "" {
+			builtins[e.Skill] = true
+		}
+	}
+	return takenNames(ctx, env, extra, builtins)
+}
+
+func takenNames(ctx context.Context, env *Env, extra []string, builtins map[string]bool) (Names, error) {
 	n := Names{Commands: map[string]bool{}}
 	found, err := skills.Discover(extra)
 	if err != nil {
@@ -69,12 +79,34 @@ func TakenNames(ctx context.Context, env *Env, extra []string, evs []events.Even
 			n.Commands[c] = true
 		}
 	}
-	for _, e := range evs {
-		if e.Kind == events.BuiltinCommand && e.Skill != "" {
-			n.Commands[e.Skill] = true
-		}
+	for c := range builtins {
+		n.Commands[c] = true
 	}
 	return n, nil
+}
+
+// builtinCommands are the built-in commands this machine's sessions ran,
+// read one session at a time.
+func builtinCommands(env *Env) (map[string]bool, error) {
+	found := map[string]bool{}
+	for _, h := range env.Harnesses {
+		sessions, err := h.Sessions()
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range sessions {
+			evs, err := h.ReadSessionFile(s.Path, env.Settings.Host)
+			if err != nil {
+				return nil, err
+			}
+			for _, e := range evs {
+				if e.Kind == events.BuiltinCommand && e.Skill != "" {
+					found[e.Skill] = true
+				}
+			}
+		}
+	}
+	return found, nil
 }
 
 // ReadEvents reads every enabled harness's sessions on this machine, keeping
@@ -105,11 +137,11 @@ func ReadEvents(env *Env, cutoff time.Time) ([]events.Event, error) {
 
 // takenList is every skill and command name that already exists.
 func takenList(ctx context.Context, env *Env) ([]string, error) {
-	evs, err := ReadEvents(env, time.Time{})
+	builtins, err := builtinCommands(env)
 	if err != nil {
 		return nil, err
 	}
-	n, err := TakenNames(ctx, env, nil, evs)
+	n, err := takenNames(ctx, env, nil, builtins)
 	if err != nil {
 		return nil, err
 	}

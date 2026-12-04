@@ -58,6 +58,15 @@ type archiveEnv struct {
 	offline bool
 	// noOwnerEvidence turns the owner-evidence check off; tests only.
 	noOwnerEvidence bool
+	// locked: this run holds the state lock.
+	locked bool
+}
+
+// holding is a copy of e for a run that holds the state lock.
+func (e *archiveEnv) holding() *archiveEnv {
+	c := *e
+	c.locked = true
+	return &c
 }
 
 // newRunner is the model runner the map and reduce steps call through,

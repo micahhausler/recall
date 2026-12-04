@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/micahhausler/recall/internal/atomicfile"
 	"github.com/micahhausler/recall/internal/redact"
 	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/tokens"
@@ -116,11 +117,7 @@ func (cl *CandidateLedger) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, append(data, '\n'), 0o600)
 }
 
 func (cl *CandidateLedger) nextID() int {

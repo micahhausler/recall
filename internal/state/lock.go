@@ -3,9 +3,13 @@
 package state
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -13,13 +17,14 @@ import (
 // holds it at a time. ok is false when another holds it. A lock older than
 // stale was left by a run that died, and is taken over. release gives the
 // lock up only if this run still holds it: a run that outlived stale and
-// was taken over must not free the lock of the run that replaced it.
+// was taken over must not free the lock of the run that replaced it. A
+// lock whose owner process is gone is taken over at once.
 func Lock(dir string, stale time.Duration, now time.Time) (release func(), ok bool) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, false
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
-		if !older(dir, stale, now) {
+		if !dead(dir, stale, now) {
 			return nil, false
 		}
 		// A dead worker's lock. Takeovers go one at a time through a guard
@@ -38,7 +43,7 @@ func Lock(dir string, stale time.Duration, now time.Time) (release func(), ok bo
 		}
 		defer os.Remove(guard)
 		_ = os.Chtimes(guard, now, now)
-		if !older(dir, stale, now) {
+		if !dead(dir, stale, now) {
 			return nil, false
 		}
 		if err := os.RemoveAll(dir); err != nil {
@@ -67,6 +72,29 @@ func Lock(dir string, stale time.Duration, now time.Time) (release func(), ok bo
 			os.Remove(dir)
 		}
 	}, true
+}
+
+// dead says a held lock is older than stale or its owner process has exited.
+func dead(dir string, stale time.Duration, now time.Time) bool {
+	return older(dir, stale, now) || ownerGone(dir)
+}
+
+// ownerGone says the lock's owner file names a process that has exited.
+func ownerGone(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "owner"))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.SplitN(string(data), "-", 2)[0])
+	if err != nil || pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return true
+	}
+	err = p.Signal(syscall.Signal(0))
+	return errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH)
 }
 
 // older says whether path exists and was last modified at least age before
