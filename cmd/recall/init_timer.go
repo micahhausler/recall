@@ -109,7 +109,7 @@ func installTimer(env *archiveEnv) error {
 	warn := func(err error) {
 		say("warning: couldn't install the timer: %v\n", err)
 	}
-	self, err := os.Executable()
+	self, err := selfPath()
 	if err != nil {
 		warn(err)
 		return err

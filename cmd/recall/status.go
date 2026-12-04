@@ -60,7 +60,7 @@ func cmdStatus() int {
 		fmt.Fprintf(os.Stderr, "recall: %s\n", scrubStatus(errText(err), home))
 		return 2
 	}
-	self, err := os.Executable()
+	self, err := selfPath()
 	if err != nil {
 		return fail(err)
 	}
