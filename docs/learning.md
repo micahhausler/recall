@@ -117,7 +117,7 @@ The reduce proposes and the apply edits, as two stages behind one command.
 - **The binary routes each proposal before a model sees it** and holds back one that is off target, reuses a taken name, or lands outside a git checkout.
 - **`proposals.md` is the contract between them.** The owner can read it, `--dry-run` stops at it, and a failed apply retries from it without re-running the reduce.
 - **The model that decides what to change never holds the pen.** The reduce runs with no tools, and the apply edits only staged git worktrees.
-- **Each repo gets a fresh worktree** on a `learn-<date>` branch.
+- **Each repo gets a fresh worktree** on a `learn-<host>-<date>` branch, so two machines that propose the same day never share one.
 - **One model run with file tools makes the edits,** limited to the exact paths the binary named.
 - **A runner that can't confine file edits applies in text mode.** Kiro trusts a tool on any path, and a writable Codex sandbox also hands the model a shell that reads the whole disk, so neither can keep writes inside the worktrees, and each gets no tools at all.
   The input carries the current contents of every file a proposal may change, plus each worktree's `AGENTS.md` or `CLAUDE.md`, and the model answers with each changed file whole between marker lines.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/extension"
@@ -65,9 +67,11 @@ func (in *inputs) apply(ctx context.Context, dir string, dryRun bool) (ApplyResu
 	// A day's reruns live in suffixed directories; their branches carry the
 	// suffix too, so a rerun never collides with the branch the day's first
 	// apply left for review.
+	day := plan.Date
 	if base := filepath.Base(dir); runDirRE.MatchString(base) {
-		plan.Branch = "learn-" + base
+		day = base
 	}
+	plan.Branch = learnBranch(env.Settings.Host, day)
 	env.emit(Planned{Plan: plan})
 	if dryRun {
 		for i, repo := range plan.Repos {
@@ -182,3 +186,16 @@ func recordApply(ctx context.Context, in *inputs, ledger *learn.Ledger, plan *le
 	env.emit(Applied{Plan: plan, Result: res, Held: held})
 	return perr
 }
+
+// learnBranch names an apply's branch after the machine and the run, so two
+// machines that propose to one repo the same day never share a branch.
+func learnBranch(host, day string) string {
+	h := strings.Trim(branchUnsafe.ReplaceAllString(host, "-"), "-")
+	if h == "" {
+		return "learn-" + day
+	}
+	return "learn-" + h + "-" + day
+}
+
+// branchUnsafe is a run of characters a branch name segment leaves out.
+var branchUnsafe = regexp.MustCompile(`[^A-Za-z0-9_-]+`)

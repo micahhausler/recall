@@ -473,6 +473,32 @@ func TestSyncCarriesTheHookWeekOver(t *testing.T) {
 	}
 }
 
+func TestSyncProposesWeeklyAndNotDaily(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		last time.Duration
+		want bool
+	}{
+		{"a minute short of a week", -7*24*time.Hour + time.Minute, true},
+		{"six days", -6 * 24 * time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newSyncStore(t)
+			claim(t, "laptop-a")
+			f := newSyncFixture(t, "memtest", "laptop-a", "")
+			f.clk.T = monday
+			if err := state.Touch(f.stamp("learn"), monday.Add(tc.last)); err != nil {
+				t.Fatal(err)
+			}
+			f.transcript(t, "sess", monday.AddDate(0, 0, -2))
+			f.sync(t, false)
+			if got := exists(f.stamp("learn-tried")); got != tc.want {
+				t.Errorf("proposed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSyncForce(t *testing.T) {
 	newSyncStore(t)
 	claim(t, "laptop-a")

@@ -33,8 +33,13 @@ const syncUsage = `Usage:
         off the proposing machine.
 `
 
-// proposeEvery is how long after a propose run the next is due.
-const proposeEvery = 7 * 24 * time.Hour
+// proposeEvery is how long after a propose run the next is due, less
+// proposeSlack, so a weekly timer that reaches propose a little sooner than
+// the week before still finds it due.
+const (
+	proposeEvery = 7 * 24 * time.Hour
+	proposeSlack = 12 * time.Hour
+)
 
 // A sync that hasn't finished in workerStale is taken for dead, and a
 // failed propose is tried again retryGap later.
@@ -318,7 +323,7 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 	done, tried := filepath.Join(dir, "hook-learn.stamp"), filepath.Join(dir, "hook-learn-tried.stamp")
 	now := env.clk.Now()
 	if !force {
-		if !state.Due(done, proposeEvery, now) {
+		if !state.Due(done, proposeEvery-proposeSlack, now) {
 			return say(resultNotDue, "proposals last ran "+stampTime(done)+"; the next run is a week after")
 		}
 		if !state.Due(tried, retryGap, now) {
