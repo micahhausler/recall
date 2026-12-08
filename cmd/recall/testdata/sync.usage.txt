@@ -4,7 +4,8 @@ Usage:
         propose on the proposing machine only, then archive and observe on
         every machine. Imports run every sync; archive uploads each finished
         week the store lacks; observe reads sessions quiet for 6 hours and
-        uploads its observations; propose runs a week after its last run.
+        uploads its observations; propose runs on each sync, weekly by
+        default, and skips a sync within 22 hours of its last run or try.
         --force runs every step whether or not it is due, and observes
         sessions with no quiet period; it still never imports or proposes
         off the proposing machine.

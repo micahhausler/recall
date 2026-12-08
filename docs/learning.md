@@ -269,14 +269,15 @@ Each prompt describes its input and fixes the shape of its output, which the bin
 ## A timer, weekly by default, runs the loop
 
 `recall init` installs one timer, weekly by default, that runs `recall sync`, the same on every harness.
-Each step of a sync runs only when it is due, so a timer that fires more often than weekly never archives a week twice or proposes more than once a week, though the imports run on every firing.
+Each step of a sync runs only when it is due, so a timer that fires more often than weekly never archives a week twice, though the imports run on every firing.
 `recall sync` is the scheduled form of the loop's steps ([commands.md](commands.md)).
 Every machine archives, observes, and uploads its observations; only the proposing machine runs the imports and proposes.
 Sync takes a lock under `~/.local/state/recall`, so two syncs never run at once.
 Every command that writes the rule ledger (`recall propose`, `learn reduce`, `learn apply`, and `learn rules sync`, but not their dry runs) takes the same lock, and exits 2 at once while another recall run holds it; `recall proposals` then lists this machine's copy without checking for new verdicts.
 A lock whose process has exited is taken over at once, and one older than two hours is taken over as abandoned.
-Propose runs a week after its last settled run, and a failed propose waits a day, so a reduce that keeps failing can't become a paid model call per sync.
-Propose runs at most once a week whatever the timer's schedule: the week is fixed, not a key, so a daily timer still proposes weekly, and a monthly one proposes monthly.
+Propose runs on each sync the timer starts, weekly by default, and skips a sync within 22 hours of its last run or try.
+A failed propose is retried by the next sync, and a reduce that keeps failing can't become a paid model call per sync.
+The gap is under a day, so a sync that reaches propose a little sooner than the last one still runs it.
 The plugin carries one harness hook, on session start, which prints the notes for the session's repo and nothing for a repo with no notes.
 
 - **Session start only reads a file.** `recall hook session-start` looks up the origin of the checkout the session starts in and prints that repo's notes as added context: no store, no network, and no model. A session that moves into a repo after it starts gets no repo note.
