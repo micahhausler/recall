@@ -289,7 +289,7 @@ func TestLearnRunWithoutAnEditorAppliesInTextMode(t *testing.T) {
 	if got := f.pending(t); got != 1 {
 		t.Errorf("pending reviews = %d, want 1", got)
 	}
-	got := gitIn(t, filepath.Join(f.home, ".claude"), "show", "learn-"+filepath.Base(day)+":CLAUDE.md")
+	got := gitIn(t, filepath.Join(f.home, ".claude"), "show", "learn-laptop-a-"+filepath.Base(day)+":CLAUDE.md")
 	if !strings.Contains(got, "- Run go vet before saying a change is done.") {
 		t.Errorf("the branch's CLAUDE.md = %q", got)
 	}
