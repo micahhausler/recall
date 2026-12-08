@@ -417,15 +417,15 @@ func TestSyncDueRules(t *testing.T) {
 		}
 	}
 
-	f.clk.T = monday.AddDate(0, 0, 6)
+	f.clk.T = monday.Add(21 * time.Hour)
 	f.sync(t, false)
 	if got := stampAt(t, f.stamp("learn-tried")); !got.Equal(tried) {
-		t.Error("a sync 6 days later proposed")
+		t.Error("a sync 21 hours later proposed")
 	}
-	f.clk.T = monday.AddDate(0, 0, 7)
+	f.clk.T = monday.Add(22 * time.Hour)
 	f.sync(t, false)
 	if got := stampAt(t, f.stamp("learn-tried")); !got.Equal(f.clk.T) {
-		t.Error("a sync 7 days later didn't propose")
+		t.Error("a sync 22 hours later didn't propose")
 	}
 }
 
@@ -458,29 +458,31 @@ func TestSyncRetriesAFailedProposeADayLater(t *testing.T) {
 	}
 }
 
-func TestSyncCarriesTheHookWeekOver(t *testing.T) {
+func TestSyncCarriesTheHookStampOver(t *testing.T) {
 	newSyncStore(t)
 	claim(t, "laptop-a")
 	f := newSyncFixture(t, "memtest", "laptop-a", "")
 	f.clk.T = monday
-	if err := state.Touch(f.stamp("learn"), monday.Add(-48*time.Hour)); err != nil {
+	if err := state.Touch(f.stamp("learn"), monday.Add(-21*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	f.transcript(t, "sess", monday.AddDate(0, 0, -2))
 	f.sync(t, false)
 	if reduces(f.runner.calls) != 0 || exists(f.stamp("learn-tried")) {
-		t.Error("a machine whose hook proposed 2 days ago proposed again")
+		t.Error("a machine whose hook proposed 21 hours ago proposed again")
 	}
 }
 
-func TestSyncProposesWeeklyAndNotDaily(t *testing.T) {
+func TestSyncProposesOnceTheGapHasPassed(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		last time.Duration
 		want bool
 	}{
-		{"a minute short of a week", -7*24*time.Hour + time.Minute, true},
-		{"six days", -6 * 24 * time.Hour, false},
+		{"a minute short of 22 hours", -22*time.Hour + time.Minute, false},
+		{"22 hours", -22 * time.Hour, true},
+		{"a minute short of a day", -24*time.Hour + time.Minute, true},
+		{"six days", -6 * 24 * time.Hour, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			newSyncStore(t)
@@ -628,8 +630,8 @@ func TestSyncFirstRunObservesTheWindow(t *testing.T) {
 	}
 }
 
-// A propose with no candidates to read isn't the week's run, so the first
-// sessions to arrive are proposed from a day later, not a week out.
+// A propose with no candidates to read isn't a settled run, so the first
+// sessions to arrive are proposed by a sync a day later.
 func TestSyncProposeWaitsForCandidates(t *testing.T) {
 	newSyncStore(t)
 	claim(t, "laptop-a")
@@ -637,7 +639,7 @@ func TestSyncProposeWaitsForCandidates(t *testing.T) {
 	f.clk.T = monday
 	f.sync(t, false)
 	if exists(f.stamp("learn")) {
-		t.Error("a propose over nothing was stamped as the week's run")
+		t.Error("a propose over nothing was stamped as a settled run")
 	}
 	if !exists(f.stamp("learn-tried")) {
 		t.Error("the empty propose wasn't marked as tried")

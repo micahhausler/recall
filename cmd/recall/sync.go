@@ -27,25 +27,19 @@ const syncUsage = `Usage:
         propose on the proposing machine only, then archive and observe on
         every machine. Imports run every sync; archive uploads each finished
         week the store lacks; observe reads sessions quiet for 6 hours and
-        uploads its observations; propose runs a week after its last run.
+        uploads its observations; propose runs on each sync, weekly by
+        default, and skips a sync within 22 hours of its last run or try.
         --force runs every step whether or not it is due, and observes
         sessions with no quiet period; it still never imports or proposes
         off the proposing machine.
 `
 
-// proposeEvery is how long after a propose run the next is due, less
-// proposeSlack, so a weekly timer that reaches propose a little sooner than
-// the week before still finds it due.
-const (
-	proposeEvery = 7 * 24 * time.Hour
-	proposeSlack = 12 * time.Hour
-)
-
-// A sync that hasn't finished in workerStale is taken for dead, and a
-// failed propose is tried again retryGap later.
+// A sync that hasn't finished in workerStale is taken for dead. proposeGap
+// spaces propose runs and tries; it is under a day so a daily timer's
+// propose isn't skipped when it reaches the step a little sooner.
 const (
 	workerStale = loop.LockStale
-	retryGap    = 24 * time.Hour
+	proposeGap  = 22 * time.Hour
 )
 
 type syncOpts struct {
@@ -307,9 +301,9 @@ func uploadObservations(ctx context.Context, env *archiveEnv) (int, error) {
 	return p.Upload(ctx, os.Stderr)
 }
 
-// proposeStep proposes on the proposing machine once a week, through two
-// stamps: hook-learn.stamp marks a settled run, and hook-learn-tried.stamp
-// spaces tries a day apart. force skips both, never the claim.
+// proposeStep proposes on the proposing machine at most once per
+// proposeGap, through two stamps: hook-learn.stamp marks a settled run, and
+// hook-learn-tried.stamp marks a try. force skips both, never the claim.
 func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, force bool) (result, detail string) {
 	say := func(result, detail string) (string, string) {
 		fmt.Printf("propose: %s; %s\n", result, scrubOut(detail))
@@ -323,22 +317,22 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 	done, tried := filepath.Join(dir, "hook-learn.stamp"), filepath.Join(dir, "hook-learn-tried.stamp")
 	now := env.clk.Now()
 	if !force {
-		if !state.Due(done, proposeEvery-proposeSlack, now) {
-			return say(resultNotDue, "proposals last ran "+stampTime(done)+"; the next run is a week after")
+		if !state.Due(done, proposeGap, now) {
+			return say(resultNotDue, "proposals last ran "+stampTime(done)+"; a sync within 22 hours of that skips them")
 		}
-		if !state.Due(tried, retryGap, now) {
-			return say(resultNotDue, "the last try at "+stampTime(tried)+" didn't finish; the next is a day after it")
+		if !state.Due(tried, proposeGap, now) {
+			return say(resultNotDue, "the last try at "+stampTime(tried)+" didn't finish; a sync within 22 hours of it skips proposals")
 		}
 	}
 	if err := loop.Waiting(env.loop()); err != nil {
 		return say(resultNotRun, err.Error())
 	}
 	if err := state.Touch(tried, now); err != nil {
-		fmt.Fprintf(os.Stderr, "recall: propose: recording this try: %v; the next sync may try again before a day passes\n", err)
+		fmt.Fprintf(os.Stderr, "recall: propose: recording this try: %v; the next sync may try again before 22 hours pass\n", err)
 	}
 	code, settled := learnRun(ctx, env, runner, "", loop.Window{}, false)
 	if code != 0 {
-		fmt.Println("propose: failed; the next sync a day from now tries again")
+		fmt.Println("propose: failed; the next sync 22 hours or more from now tries again")
 		return resultFailed, fmt.Sprintf("exit %d", code)
 	}
 	if settled {
