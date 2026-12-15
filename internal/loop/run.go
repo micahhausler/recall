@@ -11,50 +11,57 @@ import (
 	"github.com/micahhausler/recall/internal/store"
 )
 
+// RunResult is how a propose settled.
+type RunResult struct {
+	// Done reports whether the run settled its period: the reduce had
+	// candidates to read, and what it proposed applied or there was nothing
+	// to apply. A run that reduced nothing, whose proposals were dropped on
+	// an already-applied directory, or that left some unplaced shouldn't
+	// count as a period's pass.
+	Done     bool
+	Unplaced Unplaced
+}
+
 // Run is the scheduled loop on one host: put new or hand-edited rules on
-// the ledger, reduce, and apply what the reduce proposed. done reports
-// whether the run settled its period: the reduce had candidates to read,
-// and what it proposed applied or there was nothing to apply. A run that
-// reduced nothing, or whose proposals were dropped on an already-applied
-// directory, shouldn't count as a period's pass.
-func Run(ctx context.Context, env *Env, o ReduceOptions) (done bool, err error) {
+// the ledger, reduce, and apply what the reduce proposed.
+func Run(ctx context.Context, env *Env, o ReduceOptions) (RunResult, error) {
 	ctx, release, err := env.lock(ctx)
 	if err != nil {
-		return false, err
+		return RunResult{}, err
 	}
 	defer release()
 	env = env.locked()
 	if err := Waiting(env); err != nil {
-		return false, err
+		return RunResult{}, err
 	}
 	in, err := env.inputs(ctx)
 	if err != nil {
-		return false, err
+		return RunResult{}, err
 	}
 	if err := in.rulesSync(ctx); err != nil {
-		return false, err
+		return RunResult{}, err
 	}
 	o.DryRun = false
 	if err := Waiting(env); err != nil {
-		return false, err
+		return RunResult{}, err
 	}
 	red, err := in.reduce(ctx, o)
 	if err != nil {
-		return false, err
+		return RunResult{}, err
 	}
 	md, err := os.ReadFile(filepath.Join(red.Dir, "proposals.md"))
 	if err != nil {
-		return false, err
+		return RunResult{}, err
 	}
 	if len(learn.ParseProposals(string(md))) == 0 {
 		env.emit(NoProposals{})
-		return red.Read, nil
+		return RunResult{Done: red.Read}, nil
 	}
 	res, err := in.apply(ctx, red.Dir, false)
 	if err != nil {
-		return false, err
+		return RunResult{}, err
 	}
-	return red.Read && res.Done, nil
+	return RunResult{Done: red.Read && res.Done, Unplaced: res.Unplaced}, nil
 }
 
 // Waiting stops a propose while this machine has observations the store

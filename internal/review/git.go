@@ -158,6 +158,26 @@ func Tracked(ctx context.Context, root string) ([]string, error) {
 	return files, nil
 }
 
+// UntrackedLive reports whether path exists in a checkout whose index
+// doesn't hold it. A worktree starts without such a file, so an edit to it
+// would commit it as a new one.
+func UntrackedLive(ctx context.Context, path string) bool {
+	path = Resolve(path)
+	if _, err := os.Lstat(path); err != nil {
+		return false
+	}
+	root, ok := RepoRoot(ctx, path)
+	if !ok {
+		return false
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	_, gerr := git(ctx, root, "", "--literal-pathspecs", "ls-files", "--error-unmatch", "--", rel)
+	return gerr != nil
+}
+
 // Worktree is one repo's staged checkout on a new branch.
 type Worktree struct {
 	// Repo is the live checkout; Dir is the worktree edits go to.

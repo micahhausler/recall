@@ -80,7 +80,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 	} else if n > 0 {
 		say("upload: %d %s to the store\n", n, plural(n, "object", "objects"))
 	}
-	if res, _ := proposeStep(ctx, env, runner, true); res != resultOK && res != resultFailed {
+	if res, _ := proposeStep(ctx, env, runner, true); res != resultOK && res != resultFailed && res != resultHeld {
 		say("propose: the next sync proposes instead\n")
 	}
 	return true

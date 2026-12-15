@@ -660,11 +660,11 @@ func learnReviews(ctx context.Context, env *archiveEnv) int {
 
 // learnRun is Run; done reports a settled period.
 func learnRun(ctx context.Context, env *archiveEnv, runner model.Runner, outDir string, w loop.Window, force bool) (code int, done bool) {
-	done, err := loop.Run(ctx, env.loop(), loop.ReduceOptions{Runner: runner, OutDir: outDir, Window: w, Force: force})
+	res, err := loop.Run(ctx, env.loop(), loop.ReduceOptions{Runner: runner, OutDir: outDir, Window: w, Force: force})
 	if err != nil {
 		return failStep(env, err), false
 	}
-	return 0, done
+	return 0, res.Done
 }
 
 func printJSON(v any) error {

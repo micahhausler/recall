@@ -645,6 +645,22 @@ func TestPlanScheduleSkipsCronTZ(t *testing.T) {
 	}
 }
 
+// The last sync's failed and held steps each get a line with the reason.
+func TestStatusSyncDetails(t *testing.T) {
+	f := newStatusFixture(t, "")
+	writeAt(t, config.SyncStatePath(f.home), `{"started":"2026-11-16T12:00:00Z","steps":[`+
+		`{"step":"archive","result":"failed","detail":"open `+f.home+`/x: denied"},`+
+		`{"step":"observe","result":"ok","detail":"1 observed, 0 cached"},`+
+		`{"step":"propose","result":"held","detail":"1 proposal held back"}]}`, statusNow)
+	out := f.run(t)
+	wantLines(t, out, "sync:      last run 2026-11-16 12:00: archive failed, observe ok, propose held\n"+
+		"           archive: open ~/x: denied\n"+
+		"           propose: 1 proposal held back")
+	if strings.Contains(out, "1 observed") {
+		t.Errorf("a step that ran fine shows its detail:\n%s", out)
+	}
+}
+
 // On a shared store, upload is a step only `recall sync` runs.
 func TestStatusUploadStep(t *testing.T) {
 	s3 := "[store]\nkind = \"s3\"\n\n[store.s3]\nbucket = \"example-bucket\"\nregion = \"us-west-2\"\n"
