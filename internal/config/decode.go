@@ -24,6 +24,7 @@ func (c *Config) Settings(home, hostname string) (*Settings, error) {
 	})
 	d.learn(s)
 	d.review(s)
+	d.reviewRepos(s)
 	d.keep(s)
 	d.learnPaths(s)
 	d.list("recur.env", func(_ int, v string) bool {
@@ -204,6 +205,42 @@ func (d *decoder) review(s *Settings) {
 		} else {
 			r.Credentials.Timeout = t
 		}
+	}
+}
+
+// reviewRepos checks each entry's shape; doctor checks the directories,
+// since a shared config may name one this machine lacks.
+func (d *decoder) reviewRepos(s *Settings) {
+	first := map[string]string{} // work tree -> the entry that names it
+	for _, name := range d.c.tableNames("review.repos") {
+		var r ReviewRepo
+		pathKey, gitDir := "review.repos."+name+".path", "review.repos."+name+".git_dir"
+		d.path(pathKey, &r.Path)
+		d.path(gitDir, &r.GitDir)
+		if d.err != nil {
+			return
+		}
+		tree := filepath.Clean(r.Path)
+		switch {
+		case r == ReviewRepo{}:
+			continue
+		case r.Path == "":
+			d.fail(gitDir, "%s says where a checkout's git directory is, but not which checkout; set %s too", gitDir, pathKey)
+		case !filepath.IsAbs(r.Path):
+			d.fail(pathKey, "%s %q isn't an absolute path or one under ~", pathKey, r.Path)
+		case r.GitDir != "" && !filepath.IsAbs(r.GitDir):
+			d.fail(gitDir, "%s %q isn't an absolute path or one under ~", gitDir, r.GitDir)
+		case first[tree] != "":
+			d.fail(pathKey, "%s names the same directory as review.repos.%s.path", pathKey, first[tree])
+		}
+		if d.err != nil {
+			return
+		}
+		first[tree] = name
+		if s.Review.Repos == nil {
+			s.Review.Repos = map[string]ReviewRepo{}
+		}
+		s.Review.Repos[name] = r
 	}
 }
 

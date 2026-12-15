@@ -134,21 +134,24 @@ func ExpandScopePath(path, home string) string {
 // such as a removed worktree, is looked up from its nearest existing
 // ancestor. home, when set, bounds the walk: a checkout whose root is the
 // home directory claims no session, so a dotfiles repo at ~/.git doesn't
-// claim everything under it.
-func LocateCheckout(home string) Locator {
+// claim everything under it. dirs name the checkouts with no .git of their own.
+func LocateCheckout(home string, dirs review.GitDirs) Locator {
 	if home != "" {
 		home = filepath.Clean(home)
 	}
 	return func(dir string) (root, remote string) {
-		return locateCheckout(dir, home)
+		return locateCheckout(dir, home, dirs)
 	}
 }
 
-func locateCheckout(dir, home string) (root, remote string) {
+func locateCheckout(dir, home string, dirs review.GitDirs) (root, remote string) {
 	dir = filepath.Clean(dir)
 	for {
 		if home != "" && dir == home {
 			return "", ""
+		}
+		if gitdir := dirs.GitDir(dir); gitdir != "" {
+			return dir, originOf(filepath.Join(gitdir, "config"))
 		}
 		st, err := os.Lstat(filepath.Join(dir, ".git"))
 		switch {

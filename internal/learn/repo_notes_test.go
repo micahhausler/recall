@@ -75,7 +75,7 @@ func TestRepoNoteContext(t *testing.T) {
 	dir := filepath.Join(home, "src", "notes", "repo-notes")
 	writeFile(t, filepath.Join(dir, "example.com", "them", "upstream.md"), "- Run make test, not go test.\n")
 
-	got, err := RepoNoteContext(dir, mkdir(t, upstream, "pkg"), home)
+	got, err := RepoNoteContext(dir, mkdir(t, upstream, "pkg"), home, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,15 +83,15 @@ func TestRepoNoteContext(t *testing.T) {
 		t.Errorf("context = %q", got)
 	}
 	for name, cwd := range map[string]string{"another repo": other, "outside any repo": mkdir(t, home, "notes")} {
-		if got, err := RepoNoteContext(dir, cwd, home); err != nil || got != "" {
+		if got, err := RepoNoteContext(dir, cwd, home, nil); err != nil || got != "" {
 			t.Errorf("%s: context = %q, %v", name, got, err)
 		}
 	}
 	writeFile(t, filepath.Join(dir, "example.com", "them", "other.md"), "# other\n\n- Use tabs.\n")
-	if got, _ := RepoNoteContext(dir, other, home); strings.Count(got, "# ") != 1 || !strings.Contains(got, "- Use tabs.") {
+	if got, _ := RepoNoteContext(dir, other, home, nil); strings.Count(got, "# ") != 1 || !strings.Contains(got, "- Use tabs.") {
 		t.Errorf("a note's own heading: context = %q", got)
 	}
-	if got, _ := RepoNoteContext("", upstream, home); got != "" {
+	if got, _ := RepoNoteContext("", upstream, home, nil); got != "" {
 		t.Errorf("no repo notes directory: context = %q", got)
 	}
 }
@@ -162,7 +162,7 @@ func TestRepoNoteEndToEnd(t *testing.T) {
 	base := review.Resolve(t.TempDir())
 	notes := liveRepo(t, base, "notes", map[string]string{"CLAUDE.md": "# Notes\n", "repo-notes/README.md": "Repo notes.\n"})
 	upstream := liveRepo(t, base, "upstream", map[string]string{"CLAUDE.md": "# Upstream\n", "main.go": "package main\n"})
-	repo, err := DiscoverRepo(context.Background(), notes, testLayout)
+	repo, err := DiscoverRepo(context.Background(), nil, notes, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}

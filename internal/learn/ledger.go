@@ -204,7 +204,7 @@ func (l *Ledger) RecordReviews(plan *Plan, res *ApplyResult, via string) int {
 // merging. A publisher that can't answer, offline or signed out, leaves its
 // reviews pending and joins the error; the rest still refresh. Returns how
 // many reviews were decided.
-func (l *Ledger) RefreshReviews(ctx context.Context, publisher func(via string) (review.Publisher, error), today time.Time) (int, error) {
+func (l *Ledger) RefreshReviews(ctx context.Context, dirs review.GitDirs, publisher func(via string) (review.Publisher, error), today time.Time) (int, error) {
 	type answer struct {
 		v   review.Verdict
 		day string
@@ -218,6 +218,7 @@ func (l *Ledger) RefreshReviews(ctx context.Context, publisher func(via string) 
 	pubs := map[string]opened{} // one publisher per name
 	decided := 0
 	var errs []error
+	said := map[string]bool{} // one line per cause, not per proposal
 	for i := range l.Reviews {
 		rv := &l.Reviews[i]
 		if rv.Verdict != review.Pending {
@@ -240,7 +241,8 @@ func (l *Ledger) RefreshReviews(ctx context.Context, publisher func(via string) 
 				ans.err = err
 			}
 			asked[key] = ans
-			if ans.err != nil {
+			if ans.err != nil && !said[ans.err.Error()] {
+				said[ans.err.Error()] = true
 				errs = append(errs, ans.err)
 			}
 		}
@@ -258,7 +260,7 @@ func (l *Ledger) RefreshReviews(ctx context.Context, publisher func(via string) 
 			if r, isRanger := pub.p.(review.Ranger); isRanger {
 				scope, _ = r.Range(ctx, published)
 			}
-			if landed, ok := review.RuleLanded(ctx, published, rv.Rule, scope); ok && !landed {
+			if landed, ok := dirs.RuleLanded(ctx, published, rv.Rule, scope); ok && !landed {
 				v = review.Closed
 			}
 		}

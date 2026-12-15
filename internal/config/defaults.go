@@ -39,6 +39,7 @@ var segmentFields = map[string]string{
 // wildcardDefaults are instance defaults no empty instance can show.
 var wildcardDefaults = map[string]func() string{
 	"harness.*.import.timeout": func() string { return fmt.Sprintf("%q", shortDuration(DefaultImportTimeout)) },
+	"review.repos.*.git_dir":   func() string { return `"<path>/.git"` },
 	"recur.jobs.*.enabled":     func() string { return fmt.Sprint(DefaultJobEnabled) },
 }
 

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"time"
 )
 
@@ -27,6 +28,22 @@ type ReviewSettings struct {
 	// publisher opens. Empty assigns no one.
 	Assignees   []string
 	Credentials CredentialSettings
+	// Repos are the checkouts named by hand, so one can say where its git
+	// directory is.
+	Repos map[string]ReviewRepo
+}
+
+// ReviewRepo is one checkout. GitDir overrides where its git directory is;
+// empty is .git in the work tree.
+type ReviewRepo struct {
+	Path   string
+	GitDir string
+}
+
+// Separate reports whether the git directory is somewhere other than .git
+// in the work tree, where git alone won't find it.
+func (r ReviewRepo) Separate() bool {
+	return r.GitDir != "" && filepath.Clean(r.GitDir) != filepath.Join(r.Path, ".git")
 }
 
 // CredentialSettings name a command that supplies a credential per

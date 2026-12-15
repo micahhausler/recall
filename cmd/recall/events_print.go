@@ -152,7 +152,7 @@ func unplacedText(u loop.Unplaced, home string) string {
 		causes = append(causes, fmt.Sprintf("%s %s (%s)", cause, strings.Join(short, ", "), fix))
 	}
 	add(u.NoCheckout, "no git checkout holds", "keep each in a git checkout with a commit, "+
-		"or point learn.targets, learn.skills, learn.bin, or learn.settings into one")
+		"point learn.targets, learn.skills, learn.bin, or learn.settings into one, or name a checkout's separate git directory in review.repos")
 	add(u.Untracked, "git doesn't track", "commit each to its repo, or point its learn key at a file git tracks")
 	return fmt.Sprintf("%d %s held back: %s", u.Proposals, plural(u.Proposals, "proposal", "proposals"), strings.Join(causes, "; "))
 }

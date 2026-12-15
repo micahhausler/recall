@@ -261,7 +261,128 @@ func TestDoctorContextNotInGit(t *testing.T) {
 	f := newDoctorFixture(t, "[learn]\ntargets = [\"~/notes/AGENTS.md\"]\n")
 	f.write(t, filepath.Join(f.home, "notes", "AGENTS.md"), "# Notes\n")
 	_, out := f.run(t, doctorOpts{})
-	wantIn(t, out, "- ~/notes/AGENTS.md: not in a git checkout, and review needs one", "fix: `git init ~/notes`")
+	wantIn(t, out, "- ~/notes/AGENTS.md: not in a git checkout, and review needs one", "fix: `git init ~/notes`, or if its git directory is elsewhere, set review.repos.<name>.path")
+}
+
+// dotfilesAt makes a repo whose git directory is dir and whose work tree is
+// home, with no .git there.
+func dotfilesAt(t *testing.T, home, dir string) {
+	t.Helper()
+	gitIn(t, home, "init", "-q", "--bare", dir)
+	gitIn(t, home, "--git-dir", dir, "config", "core.bare", "false")
+	gitIn(t, home, "--git-dir", dir, "--work-tree", home, "commit", "-q", "--allow-empty", "-m", "seed")
+}
+
+// trackingRepo makes a repo at dir that tracks main.go and go.mod; noIndex
+// leaves it as a bare clone does.
+func trackingRepo(t *testing.T, f *doctorFixture, dir string, noIndex bool) {
+	t.Helper()
+	dir = strings.Replace(dir, "~", f.home, 1)
+	tree := t.TempDir()
+	dotfilesAt(t, tree, dir)
+	for _, name := range []string{"main.go", "go.mod"} {
+		f.write(t, filepath.Join(tree, name), "x\n")
+	}
+	gitIn(t, tree, "--git-dir", dir, "--work-tree", tree, "add", "-A")
+	gitIn(t, tree, "--git-dir", dir, "--work-tree", tree, "commit", "-q", "-m", "app")
+	if noIndex {
+		if err := os.Remove(filepath.Join(dir, "index")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+const dotfilesTOML = "[review.repos.dotfiles]\npath = \"~\"\ngit_dir = \"~/.dotfiles\"\n"
+
+func TestDoctorSeparateGitDir(t *testing.T) {
+	config := func(args ...string) func(*testing.T, *doctorFixture) {
+		return func(t *testing.T, f *doctorFixture) {
+			gitIn(t, f.home, append([]string{"--git-dir", filepath.Join(f.home, ".dotfiles"), "config"}, args...)...)
+		}
+	}
+	inNotes := func(t *testing.T, f *doctorFixture) { gitIn(t, filepath.Join(f.home, "notes"), "init", "-q") }
+	for _, tc := range []struct {
+		name, toml string
+		setup      []func(*testing.T, *doctorFixture)
+		want       []string
+	}{
+		{name: "healthy"},
+		{name: "bare", setup: []func(*testing.T, *doctorFixture){config("core.bare", "true")}},
+		{name: "no work tree", toml: "[review.repos.x]\npath = \"~/gone\"\ngit_dir = \"~/.dotfiles\"\n",
+			want: []string{"- review.repos.x.path: ~/gone isn't a directory", "fix: `recall config set review.repos.x.path <directory>`"}},
+		{name: "no git dir", toml: "[review.repos.x]\npath = \"~/notes\"\ngit_dir = \"~/gone\"\n",
+			want: []string{"- review.repos.x.git_dir: ~/gone isn't a directory", "fix: `recall config set review.repos.x.git_dir <directory>`"}},
+		{name: "not a git dir", toml: "[review.repos.x]\npath = \"~/notes\"\ngit_dir = \"~/.config\"\n",
+			want: []string{"- review.repos.x.git_dir: git can't use ~/.config: ", "not a git repository"}},
+		{name: "unrelated repo", toml: "[review.repos.x]\npath = \"~/notes\"\ngit_dir = \"~/app.git\"\n",
+			setup: []func(*testing.T, *doctorFixture){func(t *testing.T, f *doctorFixture) { trackingRepo(t, f, "~/app.git", false) }},
+			want: []string{"- review.repos.x.git_dir: ~/notes has none of the files ~/app.git tracks, so the two look unrelated",
+				"fix: `recall config set review.repos.x.git_dir <directory>`"}},
+		{name: "unrelated bare clone", toml: "[review.repos.x]\npath = \"~/notes\"\ngit_dir = \"~/app.git\"\n",
+			setup: []func(*testing.T, *doctorFixture){func(t *testing.T, f *doctorFixture) { trackingRepo(t, f, "~/app.git", true) }},
+			want:  []string{"- review.repos.x.git_dir: ~/notes has none of the files ~/app.git tracks"}},
+		{name: "one tracked file left", toml: "[review.repos.x]\npath = \"~/notes\"\ngit_dir = \"~/app.git\"\n",
+			setup: []func(*testing.T, *doctorFixture){func(t *testing.T, f *doctorFixture) {
+				trackingRepo(t, f, "~/app.git", false)
+				f.write(t, filepath.Join(f.home, "notes", "go.mod"), "module x\n")
+			}}},
+		{name: "git_dir unset", toml: "[review.repos.x]\npath = \"~/notes\"\n",
+			setup: []func(*testing.T, *doctorFixture){inNotes}},
+		{name: "git_dir unset, a .git file", toml: "[review.repos.x]\npath = \"~/notes\"\n",
+			setup: []func(*testing.T, *doctorFixture){func(t *testing.T, f *doctorFixture) {
+				gitIn(t, f.home, "init", "-q", "--separate-git-dir", filepath.Join(f.home, "notes-git"), filepath.Join(f.home, "notes"))
+			}}},
+		{name: "git_dir is .git", toml: "[review.repos.x]\npath = \"~/notes\"\ngit_dir = \"~/notes/.git\"\n",
+			setup: []func(*testing.T, *doctorFixture){inNotes}},
+		{name: "git_dir unset, no .git", toml: "[review.repos.x]\npath = \"~/notes\"\n",
+			want: []string{"- review.repos.x.path: ~/notes isn't a git checkout with its own .git: ",
+				"fix: `git init ~/notes`, or `recall config set review.repos.x.git_dir <directory>` if its git directory is elsewhere"}},
+		{name: "one tree twice", toml: "[review.repos.x]\npath = \"~/link\"\ngit_dir = \"~/.dotfiles\"\n",
+			setup: []func(*testing.T, *doctorFixture){func(t *testing.T, f *doctorFixture) {
+				if err := os.Symlink(f.home, filepath.Join(f.home, "link")); err != nil {
+					t.Fatal(err)
+				}
+			}},
+			want: []string{"- review.repos.x.path: ~/link is the same directory as review.repos.dotfiles.path", "fix: keep one of the two tables"}},
+		{name: "its own .git", setup: []func(*testing.T, *doctorFixture){func(t *testing.T, f *doctorFixture) { gitIn(t, f.home, "init", "-q") }},
+			want: []string{"- review.repos.dotfiles: ~ has its own .git, and recall uses ~/.dotfiles instead", "fix: remove review.repos.dotfiles.git_dir if ~/.git is the right one"}},
+		{name: "a .git that points to it", setup: []func(*testing.T, *doctorFixture){func(t *testing.T, f *doctorFixture) {
+			f.write(t, filepath.Join(f.home, ".git"), "gitdir: "+filepath.Join(f.home, ".dotfiles")+"\n")
+		}}},
+		{name: "another core.worktree", setup: []func(*testing.T, *doctorFixture){config("core.worktree", "../notes")},
+			want: []string{"- review.repos.dotfiles: core.worktree in ~/.dotfiles is ~/notes, and recall uses ~", "fix: `recall config set review.repos.dotfiles.path ~/notes` if git is right"}},
+		{name: "shared core.bare", setup: []func(*testing.T, *doctorFixture){config("core.bare", "true"), config("extensions.worktreeConfig", "true")},
+			want: []string{"- review.repos.dotfiles: core.bare in ~/.dotfiles breaks linked worktrees",
+				"fix: `git --git-dir ~/.dotfiles config --worktree core.bare true`, then `git config --file ~/.dotfiles/config --unset core.bare`"}},
+		{name: "shared core.worktree", setup: []func(*testing.T, *doctorFixture){config("core.worktree", ".."), config("extensions.worktreeConfig", "true")},
+			want: []string{"- review.repos.dotfiles: core.worktree in ~/.dotfiles breaks linked worktrees"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDoctorFixture(t, dotfilesTOML+tc.toml)
+			dotfilesAt(t, f.home, filepath.Join(f.home, ".dotfiles"))
+			if err := os.MkdirAll(filepath.Join(f.home, "notes"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, fn := range tc.setup {
+				fn(t, f)
+			}
+			_, out := f.run(t, doctorOpts{})
+			if n := strings.Count(out, "- review.repos."); (n == 0) != (tc.want == nil) || n > 1 {
+				t.Errorf("%d findings:\n%s", n, out)
+			}
+			wantIn(t, out, tc.want...)
+		})
+	}
+}
+
+// A context file in a listed work tree is in a checkout.
+func TestDoctorContextInSeparateGitDir(t *testing.T) {
+	f := newDoctorFixture(t, "[learn]\ntargets = [\"~/notes/AGENTS.md\"]\n"+dotfilesTOML)
+	f.write(t, filepath.Join(f.home, "notes", "AGENTS.md"), "# Notes\n")
+	dotfilesAt(t, f.home, filepath.Join(f.home, ".dotfiles"))
+	if _, out := f.run(t, doctorOpts{}); strings.Contains(out, "not in a git checkout") {
+		t.Errorf("doctor missed the listed work tree:\n%s", out)
+	}
 }
 
 func TestDoctorHostUnsetOnMacOS(t *testing.T) {

@@ -44,7 +44,7 @@ func TestLocateCheckout(t *testing.T) {
 	write(t, filepath.Join(repo, ".git", "worktrees", "feature", "commondir"), "../..\n")
 	write(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(repo, ".git", "worktrees", "feature")+"\n")
 
-	locate := LocateCheckout(home)
+	locate := LocateCheckout(home, nil)
 	for name, dir := range map[string]string{
 		"the root":           repo,
 		"a subdirectory":     sub,
@@ -67,7 +67,7 @@ func TestLocateCheckoutStopsAtHome(t *testing.T) {
 	home := t.TempDir()
 	write(t, filepath.Join(mkdir(t, home, ".git"), "config"),
 		"[remote \"origin\"]\n\turl = https://example.com/you/dotfiles.git\n")
-	locate := LocateCheckout(home)
+	locate := LocateCheckout(home, nil)
 	if root, remote := locate(mkdir(t, home, "notes", "x")); root != "" || remote != "" {
 		t.Errorf("~/.git claimed a session under home: root=%q remote=%q", root, remote)
 	}
@@ -93,7 +93,7 @@ func TestLocateCheckoutWorktreeByCommonDir(t *testing.T) {
 	write(t, filepath.Join(gitdir, "commondir"), "../..\n")
 	wt := mkdir(t, root, ".wt", "wt")
 	write(t, filepath.Join(wt, ".git"), "gitdir: "+gitdir+"\n")
-	if got, remote := LocateCheckout("")(wt); got != root || remote != "example.com/you/pkg" {
+	if got, remote := LocateCheckout("", nil)(wt); got != root || remote != "example.com/you/pkg" {
 		t.Errorf("worktree: root=%q remote=%q, want %q and its origin", got, remote, root)
 	}
 }

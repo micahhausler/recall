@@ -478,7 +478,7 @@ func (a *Applier) Run(ctx context.Context, plan *Plan) (*ApplyResult, error) {
 		}
 	}()
 	for i, repo := range plan.Repos {
-		w, err := review.AddWorktree(ctx, repo, plan.Worktrees[i], plan.Branch)
+		w, err := a.Git.AddWorktree(ctx, repo, plan.Worktrees[i], plan.Branch)
 		if err != nil {
 			return nil, err
 		}

@@ -60,6 +60,8 @@ type Options struct {
 	Assignees []string
 	// Credentials are who the publisher acts as; nil is the machine's login.
 	Credentials credential.Source
+	// GitDirs are review.repos.
+	GitDirs GitDirs
 }
 
 // publishers is the registry learn.review names.
@@ -67,7 +69,7 @@ var publishers = map[string]func(Options) Publisher{
 	"pr": func(o Options) Publisher {
 		return &PR{Assignees: o.Assignees, Credentials: o.Credentials}
 	},
-	"branch": func(Options) Publisher { return Branch{} },
+	"branch": func(o Options) Publisher { return Branch{Git: o.GitDirs} },
 }
 
 // New returns the publisher registered under name, configured by o.
@@ -356,7 +358,10 @@ func day(ts string) string {
 
 // Branch leaves the committed branch in the repo for the owner to review
 // and merge by hand; nothing leaves the machine.
-type Branch struct{}
+type Branch struct {
+	// Git says where each repo's git directory is.
+	Git GitDirs
+}
 
 func (Branch) Publish(ctx context.Context, c Change) (string, error) {
 	return "branch " + c.Worktree.Branch, nil
@@ -365,23 +370,27 @@ func (Branch) Publish(ctx context.Context, c Change) (string, error) {
 // Verdict reads the branch's fate from history: its commit reachable from
 // the base is merged, the branch still there is pending, and the branch
 // deleted without merging is closed. A squash or cherry-pick looks closed,
-// so merge the branch itself.
-func (Branch) Verdict(ctx context.Context, p Published) (Verdict, string, error) {
+// so merge the branch itself. A repo git can't read, such as one whose
+// review.repos entry is gone, is an error, never a verdict.
+func (b Branch) Verdict(ctx context.Context, p Published) (Verdict, string, error) {
 	if p.Commit == "" {
 		return Pending, "", nil
+	}
+	if err := b.Git.Check(ctx, p.Repo); err != nil {
+		return "", "", fmt.Errorf("%s: can't read its review branches; restore the checkout, or its review.repos entry if its git directory is elsewhere: %w", p.Repo, err)
 	}
 	bases := []string{p.Base}
 	if _, local, ok := strings.Cut(p.Base, "/"); ok {
 		bases = append(bases, local) // the owner may merge into the local branch
 	}
-	for _, b := range bases {
-		if exists(ctx, p.Repo, b) {
-			if _, err := git(ctx, p.Repo, "", "merge-base", "--is-ancestor", p.Commit, b); err == nil {
+	for _, base := range bases {
+		if b.Git.exists(ctx, p.Repo, base) {
+			if _, err := b.Git.git(ctx, p.Repo, "merge-base", "--is-ancestor", p.Commit, base); err == nil {
 				return Merged, "", nil
 			}
 		}
 	}
-	if exists(ctx, p.Repo, "refs/heads/"+p.Branch) {
+	if b.Git.exists(ctx, p.Repo, "refs/heads/"+p.Branch) {
 		return Pending, "", nil
 	}
 	return Closed, "", nil
@@ -399,8 +408,8 @@ type MergeRange struct {
 // or, for a rebase or squash merge, the commit the change's commits sit
 // on. A squash leaves one commit where the change had several, so that
 // reaches back past it, taking in a few commits merged before it.
-func (r MergeRange) from(ctx context.Context, repo string) (string, bool) {
-	parents, err := git(ctx, repo, "", "rev-list", "--parents", "-n", "1", r.To)
+func (r MergeRange) from(ctx context.Context, g GitDirs, repo string) (string, bool) {
+	parents, err := g.git(ctx, repo, "rev-list", "--parents", "-n", "1", r.To)
 	if err != nil {
 		return "", false
 	}
@@ -409,7 +418,7 @@ func (r MergeRange) from(ctx context.Context, repo string) (string, bool) {
 	}
 	n := max(r.Commits, 1)
 	from := fmt.Sprintf("%s~%d", r.To, n)
-	if !exists(ctx, repo, from) {
+	if !g.exists(ctx, repo, from) {
 		return "", false
 	}
 	return from, true
@@ -431,14 +440,14 @@ type Ranger interface {
 // owner reworded by hand before merging landed too (editedLanded). ok is
 // false when there is nothing to check against: no repo, no rule text, or a
 // remote base that can't be read.
-func RuleLanded(ctx context.Context, p Published, rule string, scope MergeRange) (landed, ok bool) {
+func (g GitDirs) RuleLanded(ctx context.Context, p Published, rule string, scope MergeRange) (landed, ok bool) {
 	// Rules are top-level bullets, one line each; sub-bullets under a rule
 	// are detail, so the first line identifies it.
 	rule = strings.TrimSpace(strings.Split(rule, "\n")[0])
 	if p.Repo == "" || p.Base == "" || rule == "" {
 		return false, false
 	}
-	if st, err := os.Stat(p.Repo); err != nil || !st.IsDir() {
+	if g.Check(ctx, p.Repo) != nil {
 		return false, false
 	}
 	bases := []string{p.Base}
@@ -446,28 +455,28 @@ func RuleLanded(ctx context.Context, p Published, rule string, scope MergeRange)
 		// The merge may have happened on the remote, as a pull request does;
 		// read it fresh. When the remote can't be read, judge by local refs
 		// alone rather than by a stale remote-tracking ref.
-		if _, err := git(ctx, p.Repo, "", "fetch", "-q", remote); err != nil {
+		if _, err := g.git(ctx, p.Repo, "fetch", "-q", remote); err != nil {
 			bases = bases[:0]
 		}
 		bases = append(bases, local)
 	}
 	checked := false
 	for _, b := range bases {
-		if b == "" || !exists(ctx, p.Repo, b) {
+		if b == "" || !g.exists(ctx, p.Repo, b) {
 			continue
 		}
 		checked = true
 		if p.Commit != "" {
-			if _, err := git(ctx, p.Repo, "", "merge-base", "--is-ancestor", p.Commit, b); err == nil {
+			if _, err := g.git(ctx, p.Repo, "merge-base", "--is-ancestor", p.Commit, b); err == nil {
 				return true, true
 			}
 		}
 		bullet := "^[-*][[:space:]]+" + regexp.QuoteMeta(rule) + "$"
-		if _, err := git(ctx, p.Repo, "", "grep", "-q", "-E", "-e", bullet, b); err == nil {
+		if _, err := g.git(ctx, p.Repo, "grep", "-q", "-E", "-e", bullet, b); err == nil {
 			return true, true
 		}
 	}
-	if checked && editedLanded(ctx, p, bases, rule, scope) {
+	if checked && g.editedLanded(ctx, p, bases, rule, scope) {
 		return true, true
 	}
 	return false, checked
@@ -496,7 +505,7 @@ const editedMinWords = 4
 // window also takes in anything else merged into the file since, and needs
 // the proposal's commit, which git prunes some weeks after its branch is
 // deleted.
-func editedLanded(ctx context.Context, p Published, bases []string, rule string, scope MergeRange) bool {
+func (g GitDirs) editedLanded(ctx context.Context, p Published, bases []string, rule string, scope MergeRange) bool {
 	want := tokens.Set(rule)
 	if len(want) < editedMinWords {
 		return false
@@ -504,20 +513,20 @@ func editedLanded(ctx context.Context, p Published, bases []string, rule string,
 	type window struct{ files, from, to string }
 	var windows []window
 	from, scoped := "", false
-	if scope.To != "" && exists(ctx, p.Repo, scope.To) {
-		from, scoped = scope.from(ctx, p.Repo)
+	if scope.To != "" && g.exists(ctx, p.Repo, scope.To) {
+		from, scoped = scope.from(ctx, g, p.Repo)
 	}
 	if scoped {
 		windows = append(windows, window{from + ".." + scope.To, from, scope.To})
-	} else if p.Commit != "" && exists(ctx, p.Repo, p.Commit) {
+	} else if p.Commit != "" && g.exists(ctx, p.Repo, p.Commit) {
 		for _, b := range bases {
-			if b != "" && exists(ctx, p.Repo, b) {
+			if b != "" && g.exists(ctx, p.Repo, b) {
 				windows = append(windows, window{p.Commit + "^.." + p.Commit, p.Commit + "^", b})
 			}
 		}
 	}
 	for _, w := range windows {
-		files, err := gitRaw(ctx, p.Repo, "", "diff", "-z", "--name-only", w.files)
+		files, err := g.gitRaw(ctx, p.Repo, "diff", "-z", "--name-only", w.files)
 		if err != nil {
 			continue
 		}
@@ -525,11 +534,11 @@ func editedLanded(ctx context.Context, p Published, bases []string, rule string,
 			if f == "" {
 				continue
 			}
-			after, err := gitRaw(ctx, p.Repo, "", "show", w.to+":"+f)
+			after, err := g.gitRaw(ctx, p.Repo, "show", w.to+":"+f)
 			if err != nil {
 				continue
 			}
-			before, _ := gitRaw(ctx, p.Repo, "", "show", w.from+":"+f)
+			before, _ := g.gitRaw(ctx, p.Repo, "show", w.from+":"+f)
 			old := map[string]bool{}
 			for _, b := range bullets(before) {
 				old[b] = true

@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/micahhausler/recall/internal/credential"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/review"
 )
 
@@ -28,5 +29,6 @@ func (e *archiveEnv) publisher(name string) (review.Publisher, error) {
 	return review.New(name, review.Options{
 		Assignees:   e.settings.Review.Assignees,
 		Credentials: e.credentials(),
+		GitDirs:     loop.GitDirs(e.settings),
 	})
 }

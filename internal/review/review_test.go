@@ -60,11 +60,11 @@ func TestRepoRoot(t *testing.T) {
 	ctx := context.Background()
 	live := clone(t)
 	for _, p := range []string{live, filepath.Join(live, "CLAUDE.md"), filepath.Join(live, "skills", "new", "SKILL.md")} {
-		if root, ok := RepoRoot(ctx, p); !ok || root != live {
+		if root, ok := GitDirs(nil).RepoRoot(ctx, p); !ok || root != live {
 			t.Errorf("RepoRoot(%s) = %q, %v; want %s", p, root, ok, live)
 		}
 	}
-	if _, ok := RepoRoot(ctx, filepath.Join(t.TempDir(), "x.md")); ok {
+	if _, ok := GitDirs(nil).RepoRoot(ctx, filepath.Join(t.TempDir(), "x.md")); ok {
 		t.Error("a path outside any checkout has a repo root")
 	}
 }
@@ -79,7 +79,7 @@ func TestWorktreeLifecycle(t *testing.T) {
 	run(t, live, "add", "-A")
 	run(t, live, "commit", "-q", "-m", "local only")
 
-	w, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-2026-11-11")
+	w, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-2026-11-11")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestWorktreeLifecycle(t *testing.T) {
 	}
 
 	// The same branch again is an earlier apply waiting for review.
-	if _, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt2"), w.Branch); err == nil {
+	if _, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt2"), w.Branch); err == nil {
 		t.Error("a second worktree reused an existing branch")
 	}
 
@@ -134,14 +134,14 @@ func TestWorktreeLifecycle(t *testing.T) {
 func TestRemoveDropsBranch(t *testing.T) {
 	ctx := context.Background()
 	live := clone(t)
-	w, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x")
+	w, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Remove(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	if exists(ctx, live, "refs/heads/learn-x") {
+	if GitDirs(nil).exists(ctx, live, "refs/heads/learn-x") {
 		t.Error("branch kept")
 	}
 }
@@ -152,7 +152,7 @@ func TestNoOriginBranchesFromHEAD(t *testing.T) {
 	repo := t.TempDir()
 	run(t, repo, "init", "-q", "-b", "trunk")
 	run(t, repo, "commit", "-q", "--allow-empty", "-m", "first")
-	w, err := AddWorktree(ctx, Resolve(repo), filepath.Join(t.TempDir(), "wt"), "learn-x")
+	w, err := GitDirs(nil).AddWorktree(ctx, Resolve(repo), filepath.Join(t.TempDir(), "wt"), "learn-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestNoOriginBranchesFromHEAD(t *testing.T) {
 func TestPRPushesAndOpens(t *testing.T) {
 	ctx := context.Background()
 	live := clone(t)
-	w, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x")
+	w, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestPRPushesAndOpens(t *testing.T) {
 func TestPROpensOnOrigin(t *testing.T) {
 	ctx := context.Background()
 	live := clone(t)
-	w, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-y")
+	w, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-y")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestPROpensOnOrigin(t *testing.T) {
 func TestPRDeletesPushedBranchWhenGHFails(t *testing.T) {
 	ctx := context.Background()
 	live := clone(t)
-	w, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x")
+	w, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestPRDeletesPushedBranchWhenGHFails(t *testing.T) {
 		t.Fatalf("publish err = %v, want gh's failure plus what became of the pushed branch", err)
 	}
 	run(t, live, "fetch", "-q", "--prune", "origin")
-	if exists(ctx, live, "refs/remotes/origin/learn-x") {
+	if GitDirs(nil).exists(ctx, live, "refs/remotes/origin/learn-x") {
 		t.Error("the pushed branch was left on origin")
 	}
 }
@@ -286,12 +286,12 @@ func TestPreexistingRemoteBranchRefusedAndKept(t *testing.T) {
 	ctx := context.Background()
 	live := clone(t)
 	run(t, live, "push", "-q", "origin", "HEAD:refs/heads/learn-x")
-	if _, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x"); err == nil ||
+	if _, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x"); err == nil ||
 		!strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("err = %v, want the existing-branch refusal", err)
 	}
 	run(t, live, "fetch", "-q", "--prune", "origin")
-	if !exists(ctx, live, "refs/remotes/origin/learn-x") {
+	if !GitDirs(nil).exists(ctx, live, "refs/remotes/origin/learn-x") {
 		t.Error("the pre-existing remote branch was deleted")
 	}
 }
@@ -355,7 +355,7 @@ func TestBranchVerdict(t *testing.T) {
 	ctx := context.Background()
 	live := clone(t)
 	commit := func(branch string) Published {
-		w, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), branch)
+		w, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), branch)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -420,16 +420,16 @@ func TestRuleLandedAncestryAndExactBullet(t *testing.T) {
 	p := Published{Repo: live, Base: "origin/main", Branch: "learn-x", Commit: dropped}
 	// A short rule whose text pre-existed in the base, inside a longer
 	// line, is not landed when its commit is absent.
-	if landed, ok := RuleLanded(ctx, p, "Run tests.", MergeRange{}); landed || !ok {
+	if landed, ok := GitDirs(nil).RuleLanded(ctx, p, "Run tests.", MergeRange{}); landed || !ok {
 		t.Errorf("short pre-existing text: landed=%v ok=%v, want false true", landed, ok)
 	}
 	// The exact whole bullet line still lands.
-	if landed, ok := RuleLanded(ctx, p, "one", MergeRange{}); !landed || !ok {
+	if landed, ok := GitDirs(nil).RuleLanded(ctx, p, "one", MergeRange{}); !landed || !ok {
 		t.Errorf("exact bullet: landed=%v ok=%v, want true true", landed, ok)
 	}
 	// An ancestor commit landed, even reworded past recognition.
 	p.Commit = head
-	if landed, ok := RuleLanded(ctx, p, "Totally reworded before merging.", MergeRange{}); !landed || !ok {
+	if landed, ok := GitDirs(nil).RuleLanded(ctx, p, "Totally reworded before merging.", MergeRange{}); !landed || !ok {
 		t.Errorf("ancestor commit: landed=%v ok=%v, want true true", landed, ok)
 	}
 }
@@ -462,7 +462,7 @@ func TestRuleLandedEditedByHand(t *testing.T) {
 	p := Published{Repo: live, Base: "origin/main", Branch: "learn-x", Commit: commit}
 
 	// Rejected: main still holds the old rule.
-	if landed, _ := RuleLanded(ctx, p, proposed, MergeRange{}); landed {
+	if landed, _ := GitDirs(nil).RuleLanded(ctx, p, proposed, MergeRange{}); landed {
 		t.Error("rejected reword read as landed")
 	}
 
@@ -471,7 +471,7 @@ func TestRuleLandedEditedByHand(t *testing.T) {
 		"If SSH auth fails on a machine, stop and help me set up SSH there; don't switch `origin` or scripts to HTTPS.\n")
 	run(t, live, "commit", "-q", "-am", "squashed")
 	run(t, live, "push", "-q", "origin", "HEAD:main")
-	if landed, ok := RuleLanded(ctx, p, proposed, MergeRange{}); !landed || !ok {
+	if landed, ok := GitDirs(nil).RuleLanded(ctx, p, proposed, MergeRange{}); !landed || !ok {
 		t.Errorf("hand-edited reword: landed=%v ok=%v, want true true", landed, ok)
 	}
 
@@ -479,7 +479,7 @@ func TestRuleLandedEditedByHand(t *testing.T) {
 	write("# rules\n\n" + old + "- Keep PR descriptions to a few short lines.\n")
 	run(t, live, "commit", "-q", "-am", "other")
 	run(t, live, "push", "-q", "origin", "HEAD:main")
-	if landed, _ := RuleLanded(ctx, p, proposed, MergeRange{}); landed {
+	if landed, _ := GitDirs(nil).RuleLanded(ctx, p, proposed, MergeRange{}); landed {
 		t.Error("unrelated new bullet read as the proposal")
 	}
 }
@@ -514,7 +514,7 @@ func TestRuleLandedElaboratedByHand(t *testing.T) {
 	run(t, live, "commit", "-q", "-am", "squashed")
 	run(t, live, "push", "-q", "origin", "HEAD:main")
 	p := Published{Repo: live, Base: "origin/main", Branch: "learn-x", Commit: commit}
-	if landed, ok := RuleLanded(ctx, p, proposed, MergeRange{}); !landed || !ok {
+	if landed, ok := GitDirs(nil).RuleLanded(ctx, p, proposed, MergeRange{}); !landed || !ok {
 		t.Errorf("elaborated rewording: landed=%v ok=%v, want true true", landed, ok)
 	}
 }
@@ -547,12 +547,12 @@ func TestRuleLandedScopedToTheMerge(t *testing.T) {
 
 	// No proposal commit at all: the range alone decides.
 	p := Published{Repo: live, Base: "origin/main", Branch: "learn-x"}
-	if landed, _ := RuleLanded(ctx, p, proposed, MergeRange{To: merge, Commits: 1}); landed {
+	if landed, _ := GitDirs(nil).RuleLanded(ctx, p, proposed, MergeRange{To: merge, Commits: 1}); landed {
 		t.Error("a similar rule added after the merge read as the proposal landing")
 	}
 	// The same rule inside the merge's own range is the proposal, edited.
 	later := run(t, live, "rev-parse", "HEAD")
-	if landed, ok := RuleLanded(ctx, p, proposed, MergeRange{To: later, Commits: 1}); !landed || !ok {
+	if landed, ok := GitDirs(nil).RuleLanded(ctx, p, proposed, MergeRange{To: later, Commits: 1}); !landed || !ok {
 		t.Errorf("edited rule in the merge's range: landed=%v ok=%v, want true true", landed, ok)
 	}
 }

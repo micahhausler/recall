@@ -262,7 +262,9 @@ func TestHookSessionStart(t *testing.T) {
 	if err := os.WriteFile(note, []byte("- Run make test.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := &archiveEnv{home: home, settings: &config.Settings{Learn: config.LearnSettings{RepoNotes: dir}}}
+	// A dotfiles repo at home claims no session and hides no repo under it.
+	env := &archiveEnv{home: home, settings: &config.Settings{Learn: config.LearnSettings{RepoNotes: dir},
+		Review: config.ReviewSettings{Repos: map[string]config.ReviewRepo{"dotfiles": {Path: home, GitDir: filepath.Join(home, ".dotfiles")}}}}}
 
 	var out strings.Builder
 	if err := sessionStart(hook.Input{CWD: upstream, Event: "SessionStart"}, env, &out); err != nil {
@@ -279,6 +281,16 @@ func TestHookSessionStart(t *testing.T) {
 	}
 	if got.HookSpecificOutput.HookEventName != "SessionStart" || !strings.Contains(got.HookSpecificOutput.AdditionalContext, "- Run make test.") {
 		t.Errorf("answer = %+v", got)
+	}
+
+	// A checkout with a separate git directory has its repo note too.
+	if err := os.Rename(filepath.Join(upstream, ".git"), upstream+"-git"); err != nil {
+		t.Fatal(err)
+	}
+	env.settings.Review.Repos["upstream"] = config.ReviewRepo{Path: upstream, GitDir: upstream + "-git"}
+	out.Reset()
+	if err := sessionStart(hook.Input{CWD: upstream, Event: "SessionStart"}, env, &out); err != nil || !strings.Contains(out.String(), "- Run make test.") {
+		t.Errorf("separate git directory: printed %q, %v", out.String(), err)
 	}
 
 	for name, e := range map[string]struct {

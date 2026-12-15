@@ -18,6 +18,9 @@ type Gates struct {
 	Targets []string
 	Repos   []Repo
 	Home    string
+	// Git say where the checkouts with a separate git directory keep it
+	// (review.repos).
+	Git review.GitDirs
 	// Layout is where the harnesses look inside a repo.
 	Layout RepoLayout
 	// Repo notes is the directory of the owner's files of rules for repos

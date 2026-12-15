@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestPublisherUsesTheCredentialCommandOnlyWhenConfigured(t *testing.T) {
 		t.Error("a second publisher got its own credential source")
 	}
 
-	if pub, err := env.publisher("branch"); err != nil || pub != (review.Branch{}) {
+	if pub, err := env.publisher("branch"); err != nil || !reflect.DeepEqual(pub, review.Branch{}) {
 		t.Errorf("branch publisher = %v, %v", pub, err)
 	}
 	if _, err := env.publisher("nope"); err == nil {

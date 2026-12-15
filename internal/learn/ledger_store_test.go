@@ -374,7 +374,7 @@ func TestHostReviewsReachTheReducer(t *testing.T) {
 
 	// The reducer tracks the folded review's verdict like any other.
 	pub := &review.Fake{Verdicts: map[string]review.Verdict{pending.Where: review.Closed}, Decided: "2026-11-06"}
-	n, err := got.RefreshReviews(ctx, func(string) (review.Publisher, error) { return pub, nil },
+	n, err := got.RefreshReviews(ctx, nil, func(string) (review.Publisher, error) { return pub, nil },
 		time.Date(2026, 11, 6, 0, 0, 0, 0, time.UTC))
 	if err != nil || n != 1 {
 		t.Fatalf("refresh decided %d review(s), %v; want 1", n, err)

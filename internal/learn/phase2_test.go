@@ -24,11 +24,11 @@ func TestPhase2GateRepoLessonEndToEnd(t *testing.T) {
 	base := review.Resolve(t.TempDir())
 	alpha := liveRepo(t, base, "alpha", map[string]string{"CLAUDE.md": "# Alpha\n\n- one\n"})
 	beta := liveRepo(t, base, "beta", map[string]string{"CLAUDE.md": "# Beta\n\n- two\n"})
-	repoA, err := DiscoverRepo(context.Background(), alpha, testLayout)
+	repoA, err := DiscoverRepo(context.Background(), nil, alpha, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	repoB, err := DiscoverRepo(context.Background(), beta, testLayout)
+	repoB, err := DiscoverRepo(context.Background(), nil, beta, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -151,9 +151,9 @@ func recurMain(cmd string, rest []string, quiet bool, scheduler, self string) (i
 	}
 }
 
-func sortedNames(jobs map[string]config.Job) []string {
-	names := make([]string, 0, len(jobs))
-	for n := range jobs {
+func sortedNames[V any](m map[string]V) []string {
+	names := make([]string, 0, len(m))
+	for n := range m {
 		names = append(names, n)
 	}
 	sort.Strings(names)

@@ -395,7 +395,7 @@ func TestRepoGraduateWritesRepoSettings(t *testing.T) {
 		"CLAUDE.md": "# Project\n\n- Ask before a push.\n- Never force-push.\n",
 	})
 	kit := liveRepo(t, base, "kit", map[string]string{"bin/README.md": "scripts\n"})
-	repo, err := DiscoverRepo(context.Background(), project, testLayout)
+	repo, err := DiscoverRepo(context.Background(), nil, project, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}

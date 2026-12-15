@@ -50,6 +50,10 @@ recall's config is layered TOML.
 - `learn.targets` and `learn.repos` count only files git tracks, so a checkout at `~` skips the untracked and ignored context files under it.
 - `learn.repo_notes` must sit inside a git checkout, and config load refuses a directory under a `keep.public` path, since repo notes describe other people's repos.
 - `learn.skills` and `learn.bin` must sit in git checkouts like every target, since the apply stages its edits in a worktree.
+- `review.repos.<name>.path` names a checkout, and `review.repos.<name>.git_dir` is an optional override for where its git directory is, which is `.git` under that path by default.
+- `review.repos.<name>.git_dir` is for a checkout with nothing in it that leads git to its directory, such as dotfiles at `~` kept with `git --git-dir ~/.dotfiles --work-tree ~`; an ordinary checkout needs no `review.repos` entry.
+- Both paths are absolute or under `~`, and config load refuses a `git_dir` without its `path`.
+- A file belongs to the nearest checkout above it, so an ordinary checkout under a `review.repos` path keeps its own files, and one git can't read holds its proposals back.
 - `learn.settings` must be tracked by git; when a generator writes `settings.json`, it points at the tracked layer the generator merges, and a graduate into an ignored file is held back.
 - A rule in a repo's own context file graduates into that repo's `.claude/settings.json` when every cited session ran there, whatever `learn.settings` says.
 - `learn.check` runs in each changed worktree before commit, with the staged diff on stdin, and a nonzero exit holds that repo's change back, staged in its worktree.
@@ -66,7 +70,7 @@ The learning loop's keys are covered in [learning.md](learning.md), the store's 
 
 ## Doctor checks each setting against the machine and the store
 
-- `recall config doctor` checks the timer against the declared jobs, a context file outside a git checkout, a `host` that drifted, a key the schema doesn't know, observations waiting more than 8 days to upload, a `gh` that isn't signed in, a runner CLI missing from `PATH` or from the `PATH` the timer runs with, and the stale paths and commands `recall lint` finds.
+- `recall config doctor` checks the timer against the declared jobs, a context file outside a git checkout, a `review.repos` entry git can't use or that disagrees with the repository's own settings, a `host` that drifted, a key the schema doesn't know, observations waiting more than 8 days to upload, a `gh` that isn't signed in, a runner CLI missing from `PATH` or from the `PATH` the timer runs with, and the stale paths and commands `recall lint` finds.
 - Doctor never changes a key `recall init` asks about: `recall init --reconfigure` changes those, and `recall init --claim` moves the proposing machine.
 - With `learn.review` set to `pr`, doctor checks that `gh` is installed and that `gh auth status` passes, and prints none of `gh`'s output.
 - Doctor never runs `review.credentials.command`, so with the command set it checks only that `gh` is installed.

@@ -371,7 +371,7 @@ func (p *ObservePass) mapperFor(runner model.Runner, ledger *learn.Ledger, scopi
 		if host == env.Settings.Host && env.Settings.Harnesses[h.Name()].Format != config.FormatEvents {
 			// Only this machine's own sessions name paths that exist here;
 			// an events harness's ran elsewhere.
-			m.Home, m.Locate = env.Home, learn.LocateCheckout(env.Home)
+			m.Home, m.Locate = env.Home, learn.LocateCheckout(env.Home, GitDirs(env.Settings))
 		}
 		p.mappers = append(p.mappers, m)
 		return m
@@ -526,7 +526,7 @@ func (p *ObservePass) putNotes(ctx context.Context) error {
 				mine = append(mine, m)
 			}
 		}
-		n, err := learn.PutMemories(ctx, p.st, mine, h.Name(), env.Settings.Host, env.Home, learn.LocateCheckout(env.Home), env.Clock.Now())
+		n, err := learn.PutMemories(ctx, p.st, mine, h.Name(), env.Settings.Host, env.Home, learn.LocateCheckout(env.Home, GitDirs(env.Settings)), env.Clock.Now())
 		if err != nil {
 			return err
 		}
