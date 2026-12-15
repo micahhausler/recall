@@ -124,9 +124,7 @@ func (p *PR) gh() string {
 func (p *PR) run(ctx context.Context, dir string, env []string, stdin string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, p.gh(), args...)
 	cmd.Dir = dir
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = Environ(env...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}

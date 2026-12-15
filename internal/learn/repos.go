@@ -1,12 +1,11 @@
 package learn
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -92,13 +91,13 @@ const nestedDepth = 3
 // every context file under the home directory. Two names for one file,
 // such as a symlink, count once. A repo with no root file offers a new
 // first root file, unless an untracked file already sits there.
-func DiscoverRepo(root string, layout RepoLayout) (Repo, error) {
+func DiscoverRepo(ctx context.Context, root string, layout RepoLayout) (Repo, error) {
 	root = review.Resolve(root)
 	repo := Repo{Root: root}
 	if _, remote := LocateCheckout("")(root); remote != "" {
 		repo.Remote = remote
 	}
-	tracked, err := trackedFiles(root)
+	tracked, err := review.Tracked(ctx, root)
 	if err != nil {
 		return repo, err
 	}
@@ -171,30 +170,6 @@ func nestedContextFile(rel string, names []string) bool {
 		}
 	}
 	return true
-}
-
-// trackedFiles lists the files git tracks in the checkout at root, relative
-// to it, in the platform's separator.
-func trackedFiles(root string) ([]string, error) {
-	cmd := exec.Command("git", "ls-files", "-z")
-	cmd.Dir = root
-	var out, errOut bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errOut
-	if err := cmd.Run(); err != nil {
-		detail := strings.TrimSpace(errOut.String())
-		if detail == "" {
-			detail = err.Error()
-		}
-		return nil, fmt.Errorf("git ls-files: %s", detail)
-	}
-	var files []string
-	for _, rel := range strings.Split(out.String(), "\x00") {
-		if rel != "" {
-			files = append(files, filepath.FromSlash(rel))
-		}
-	}
-	return files, nil
 }
 
 // ruleGlobs reads the paths a rules file's frontmatter scopes it to: an

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -30,14 +31,28 @@ func gitRaw(ctx context.Context, dir, stdin string, args ...string) (string, err
 	return gitEnv(ctx, dir, stdin, nil, args...)
 }
 
-// gitEnv is gitRaw with env added to the process's own environment: where
-// a key repeats, env wins.
+// repoVars are the variables that tell git which repository, index, or
+// object store to use, whatever directory it runs in. git exports them to
+// hooks and to rebase -x, so recall run from one would inherit them.
+var repoVars = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"}
+
+// Environ is the process's environment less repoVars, plus env: what a
+// command that works on the repository it runs in gets. Where a key
+// repeats, env wins.
+func Environ(env ...string) []string {
+	kept := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(repoVars, k)
+	})
+	return append(kept, env...)
+}
+
+// gitEnv is gitRaw with env added to Environ.
 func gitEnv(ctx context.Context, dir, stdin string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = Environ(env...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -125,6 +140,22 @@ func IgnoredLive(ctx context.Context, path string) bool {
 	}
 	_, gerr := git(ctx, root, "", "check-ignore", "-q", "--", rel)
 	return gerr == nil
+}
+
+// Tracked lists the files git tracks in the checkout at root, relative to
+// it, in the platform's separator.
+func Tracked(ctx context.Context, root string) ([]string, error) {
+	out, err := gitRaw(ctx, root, "", "ls-files", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, rel := range strings.Split(out, "\x00") {
+		if rel != "" {
+			files = append(files, filepath.FromSlash(rel))
+		}
+	}
+	return files, nil
 }
 
 // Worktree is one repo's staged checkout on a new branch.
@@ -258,6 +289,7 @@ func (w *Worktree) Ignored(ctx context.Context, paths []string) ([]string, error
 	}
 	cmd := exec.CommandContext(ctx, "git", "check-ignore", "-z", "--stdin")
 	cmd.Dir = w.Dir
+	cmd.Env = Environ()
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00"))
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
