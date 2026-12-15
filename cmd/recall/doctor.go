@@ -19,6 +19,7 @@ import (
 	"github.com/micahhausler/recall/internal/clock"
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness/adapters"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/prompt"
 	"github.com/micahhausler/recall/internal/recur"
 	"github.com/micahhausler/recall/internal/review"
@@ -161,6 +162,7 @@ func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int
 	fs = append(fs, doctorWaiting(env, d)...)
 	fs = append(fs, doctorGH(ctx, env, d)...)
 	fs = append(fs, doctorRunner(env, d)...)
+	fs = append(fs, doctorGitDirs(ctx, env)...)
 	fs = append(fs, doctorContexts(ctx, env)...)
 	return r.report(fs)
 }
@@ -871,11 +873,13 @@ func timerPATH(s *config.Settings, home, scheduler string) (dirs []string, set b
 func doctorContexts(ctx context.Context, env *archiveEnv) []finding {
 	t := func(p string) string { return tilde(p, env.home) }
 	var out []finding
+	dirs := loop.GitDirs(env.settings)
 	for _, target := range env.settings.Learn.Targets {
-		if _, ok := review.RepoRoot(ctx, target); !ok {
+		if _, ok := dirs.RepoRoot(ctx, target); !ok {
 			out = append(out, finding{
 				problem: t(target) + ": not in a git checkout, and review needs one",
-				fix:     gitInitFix(target, env.home),
+				fix: gitInitFix(target, env.home) + ", or if its git directory is elsewhere, set " +
+					"review.repos.<name>.path and review.repos.<name>.git_dir",
 			})
 		}
 	}
@@ -900,6 +904,80 @@ func doctorContexts(ctx context.Context, env *archiveEnv) []finding {
 	}
 	if err != nil {
 		out = append(out, finding{problem: "context files: lint failed: " + scrubStatus(firstLine(err), env.home), fix: "`recall lint` shows the whole error"})
+	}
+	return out
+}
+
+// doctorGitDirs checks each review.repos entry against the disk; it never
+// changes a git config.
+func doctorGitDirs(ctx context.Context, env *archiveEnv) []finding {
+	t := func(p string) string { return tilde(p, env.home) }
+	var out []finding
+	add := func(fix, problem string, args ...any) {
+		out = append(out, finding{problem: fmt.Sprintf(problem, args...), fix: fix})
+	}
+	dirs := loop.GitDirs(env.settings)
+	repos := env.settings.Review.Repos
+	first := map[string]string{} // real work tree -> its entry
+	for _, name := range sortedNames(repos) {
+		r, key := repos[name], "review.repos."+name
+		tree, gitDir := review.Resolve(r.Path), review.Resolve(r.GitDir)
+		if st, err := os.Stat(tree); err != nil || !st.IsDir() {
+			add("`recall config set "+key+".path <directory>`", "%s.path: %s isn't a directory", key, t(r.Path))
+			continue
+		}
+		if other := first[tree]; other != "" {
+			add("keep one of the two tables", "%s.path: %s is the same directory as review.repos.%s.path", key, t(r.Path), other)
+			continue
+		}
+		first[tree] = name
+		if !r.Separate() {
+			if err := dirs.Check(ctx, tree); err != nil {
+				add("`git init "+t(r.Path)+"`, or `recall config set "+key+".git_dir <directory>` if its git directory is elsewhere",
+					"%s.path: %s isn't a git checkout with its own .git: %s", key, t(r.Path), scrubStatus(firstLine(err), env.home))
+			}
+			continue
+		}
+		if st, err := os.Stat(gitDir); err != nil || !st.IsDir() {
+			add("`recall config set "+key+".git_dir <directory>`", "%s.git_dir: %s isn't a directory", key, t(r.GitDir))
+			continue
+		}
+		if err := dirs.Check(ctx, tree); err != nil {
+			add("`recall config set "+key+".git_dir <directory>`", "%s.git_dir: git can't use %s: %s", key, t(r.GitDir), scrubStatus(firstLine(err), env.home))
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(tree, ".git")); err == nil && !review.SameDir(review.FoundGitDir(ctx, tree), gitDir) {
+			own := t(filepath.Join(tree, ".git"))
+			add("remove "+key+".git_dir if "+own+" is the right one, or move "+own+" away",
+				"%s: %s has its own .git, and recall uses %s instead", key, t(r.Path), t(r.GitDir))
+		}
+		if dirs.Unrelated(ctx, tree) {
+			add("`recall config set "+key+".git_dir <directory>`",
+				"%s.git_dir: %s has none of the files %s tracks, so the two look unrelated", key, t(r.Path), t(r.GitDir))
+		}
+		coreTree := review.SharedConfig(ctx, gitDir, "path", "core.worktree")
+		if coreTree != "" {
+			at := coreTree
+			if !filepath.IsAbs(at) {
+				at = filepath.Join(gitDir, at)
+			}
+			if !review.SameDir(at, tree) {
+				add("`recall config set "+key+".path "+t(at)+"` if git is right",
+					"%s: core.worktree in %s is %s, and recall uses %s", key, t(r.GitDir), t(at), t(r.Path))
+			}
+		}
+		if review.SharedConfig(ctx, gitDir, "bool", "extensions.worktreeConfig") != "true" {
+			continue
+		}
+		// Both settings then reach the worktrees proposals are staged in.
+		for _, kv := range [][2]string{{"core.bare", review.SharedConfig(ctx, gitDir, "bool", "core.bare")}, {"core.worktree", coreTree}} {
+			if kv[1] == "" || kv[1] == "false" {
+				continue
+			}
+			add(fmt.Sprintf("`git --git-dir %s config --worktree %s %s`, then `git config --file %s --unset %s`",
+				t(gitDir), kv[0], t(kv[1]), t(filepath.Join(gitDir, "config")), kv[0]),
+				"%s: %s in %s breaks linked worktrees while extensions.worktreeConfig is on, so recall can't stage a proposal", key, kv[0], t(r.GitDir))
+		}
 	}
 	return out
 }

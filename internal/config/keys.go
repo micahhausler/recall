@@ -102,6 +102,8 @@ var schema = []keySpec{
 	{pattern: "review.assignees", kind: Strings, want: "an array of strings: the logins to assign"},
 	{pattern: "review.credentials.command", kind: Command},
 	{pattern: "review.credentials.timeout", kind: Duration},
+	{pattern: "review.repos.*.path", kind: Path},
+	{pattern: "review.repos.*.git_dir", kind: Path},
 	{pattern: "extensions.*", kind: Paths, want: "an array of file paths"},
 }
 

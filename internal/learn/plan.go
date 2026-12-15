@@ -184,15 +184,15 @@ func (a *Applier) Plan(ctx context.Context, dir string) (*Plan, error) {
 		if r, ok := roots[path]; ok {
 			return r
 		}
-		r, _ := review.RepoRoot(ctx, path)
+		r, _ := a.Git.RepoRoot(ctx, path)
 		roots[path] = r
 		return r
 	}
 	ignoredAt := func(path string) bool {
-		return review.IgnoredLive(ctx, path)
+		return a.Git.IgnoredLive(ctx, path)
 	}
 	untrackedAt := func(path string) bool {
-		return review.UntrackedLive(ctx, path)
+		return a.Git.UntrackedLive(ctx, path)
 	}
 	use := func(root string) {
 		for _, r := range p.Repos {
@@ -311,7 +311,7 @@ func (a *Applier) route(r *Route, rootOf func(string) string, ignoredAt, untrack
 		}
 		for _, path := range need {
 			if rootOf(path) == "" {
-				r.Skip = fmt.Sprintf("%s isn't in a git checkout, so there's nothing to review it in", path)
+				r.Skip = fmt.Sprintf("%s isn't in a git checkout, so there's nothing to review it in; review.repos names one whose git directory is elsewhere", path)
 				r.NoCheckout = path
 				return
 			}

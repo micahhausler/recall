@@ -104,6 +104,31 @@ func TestInitRepos(t *testing.T) {
 	}
 }
 
+// init's question ranks a checkout with a separate git directory, and its
+// summary says the context file there is in one.
+func TestInitReposSeparateGitDir(t *testing.T) {
+	h := newInitHome(t, nil)
+	dir := filepath.Join(h.home, "src", "alpha")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dotfilesAt(t, dir, dir+"-git")
+	writeInitSession(t, h.home, "a1", "run go vet before you say it's done", dir, 24*time.Hour)
+	dot := filepath.Join(h.home, ".claude")
+	if err := os.Rename(filepath.Join(dot, ".git"), dot+"-git"); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, h.home, "[review.repos.alpha]\npath = \"~/src/alpha\"\ngit_dir = \"~/src/alpha-git\"\n"+
+		"[review.repos.rules]\npath = \"~/.claude\"\ngit_dir = \"~/.claude-git\"\n")
+	out := h.runInit(t, enter+enter+enter+enter+"5"+enter+enter, "--reconfigure")
+	if !strings.Contains(out, "[ ] ~/src/alpha  1 session") {
+		t.Errorf("the repo isn't offered:\n%s", out)
+	}
+	if !strings.Contains(out, "~/.claude/CLAUDE.md: in the git checkout ~/.claude") {
+		t.Errorf("the summary misses the context file's checkout:\n%s", out)
+	}
+}
+
 // A yes to "Run automatically?" installs one crontab line.
 func TestInitInstallsTimer(t *testing.T) {
 	h := newInitHome(t, vetSessions)

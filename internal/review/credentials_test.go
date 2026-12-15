@@ -106,7 +106,7 @@ func fakeGHEnv(t *testing.T) (gh, log string) {
 func committed(t *testing.T, live, branch string) *Worktree {
 	t.Helper()
 	ctx := context.Background()
-	w, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), branch)
+	w, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), branch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestPRWithCredentialsRefusesUncoveredRepo(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "isn't installed") {
 		t.Fatalf("publish err = %v, want the credentials' refusal", err)
 	}
-	if exists(ctx, bare, "refs/heads/learn-x") {
+	if GitDirs(nil).exists(ctx, bare, "refs/heads/learn-x") {
 		t.Error("the branch was pushed as the machine's own login")
 	}
 	if _, err := os.Stat(ghLog); err == nil {
@@ -474,7 +474,7 @@ func TestWorktreeCommitsAsItsAuthor(t *testing.T) {
 	// The owner signs every commit; a bot's commit must not carry that
 	// signature, and here the signing program doesn't even exist.
 	global := os.Getenv("GIT_CONFIG_GLOBAL")
-	w, err := AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x")
+	w, err := GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x")
 	if err != nil {
 		t.Fatal(err)
 	}

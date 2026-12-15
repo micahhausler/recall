@@ -1903,12 +1903,67 @@ func TestSetWritesThroughDanglingLink(t *testing.T) {
 	}
 }
 
+func TestReviewRepos(t *testing.T) {
+	settings := func(text string) (*Settings, error) { return loadText(t, text).Settings("/home/you", "laptop-a") }
+	s, err := settings("[review.repos.dotfiles]\npath = \"~\"\ngit_dir = \"~/.dotfiles\"\n\n[review.repos.empty]\n" +
+		"[review.repos.notes]\npath = \"~/notes\"\n[review.repos.app]\npath = \"~/app/\"\ngit_dir = \"~/app/.git/\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Review.Repos["dotfiles"]; len(s.Review.Repos) != 3 || got != (ReviewRepo{Path: "/home/you", GitDir: "/home/you/.dotfiles"}) {
+		t.Errorf("repos = %+v", s.Review.Repos)
+	}
+	for name, want := range map[string]bool{"dotfiles": true, "notes": false, "app": false} {
+		if got := s.Review.Repos[name].Separate(); got != want {
+			t.Errorf("%s: separate = %v, want %v", name, got, want)
+		}
+	}
+	for text, want := range map[string]string{
+		"[review.repos.a]\npath = \"src\"\n":                     "2: review.repos.a.path \"src\" isn't an absolute path or one under ~",
+		"[review.repos.a]\ngit_dir = \"~/.a\"\n":                 "2: review.repos.a.git_dir says where a checkout's git directory is, but not which checkout; set review.repos.a.path too",
+		"[review.repos.a]\npath = \"src\"\ngit_dir = \"~/.a\"\n": "2: review.repos.a.path \"src\" isn't an absolute path or one under ~",
+		"[review.repos.a]\npath = \"~\"\ngit_dir = \".a\"\n":     "3: review.repos.a.git_dir \".a\" isn't an absolute path or one under ~",
+		"[review.repos.a]\npath = \"~\"\ngit_dir = \"~/.a\"\n[review.repos.b]\npath = \"/home/you/\"\ngit_dir = \"~/.b\"\n": "5: review.repos.b.path names the same directory as review.repos.a.path",
+	} {
+		if _, err := settings(text); err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", text, err, want)
+		}
+	}
+}
+
+// Set takes the two keys in either order; only a git_dir with no
+// path leaves a config that says what is missing.
+func TestSetReviewRepos(t *testing.T) {
+	const tree, dir = "review.repos.dotfiles.path", "review.repos.dotfiles.git_dir"
+	for _, order := range [][]string{{tree, dir}, {dir, tree}} {
+		b := base(t)
+		for i, key := range order {
+			value := map[string]string{tree: "~", dir: "~/.dotfiles"}[key]
+			if _, err := Set(b, key, value); err != nil {
+				t.Fatal(err)
+			}
+			c, err := Load(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v, _ := c.Get(key); v != value {
+				t.Errorf("%s = %v, want %s", key, v, value)
+			}
+			_, err = c.Settings("/home/you", "laptop-a")
+			if lone := i == 0 && key == dir; lone != (err != nil) || (lone && !strings.Contains(err.Error(), "set "+tree+" too")) {
+				t.Errorf("%v after %s: %v", order, key, err)
+			}
+		}
+	}
+}
+
 // handDecoded are the rows decoded by hand rather than through a field.
 var handDecoded = []string{
 	"harness.*.source", "harness.*.enabled", "harness.*.format", "harness.*.import.command", "harness.*.import.timeout",
 	"recur.env", "recur.jobs.*.schedule", "recur.jobs.*.command", "recur.jobs.*.enabled",
 	"learn.targets", "learn.repos", "learn.evidence", "lint.ignore", "keep.targets", "keep.public",
-	"review.assignees", "review.credentials.command", "review.credentials.timeout", "extensions.*",
+	"review.assignees", "review.credentials.command", "review.credentials.timeout",
+	"review.repos.*.path", "review.repos.*.git_dir", "extensions.*",
 }
 
 // Every row decodes: a scalar into its field, any other by hand.
@@ -2005,6 +2060,8 @@ func TestHandDecodedKinds(t *testing.T) {
 		"review.assignees":           "[review]\nassignees = \"you\"\n",
 		"review.credentials.command": "[review.credentials]\ncommand = \"x\"\n",
 		"review.credentials.timeout": "[review.credentials]\ntimeout = 30\n",
+		"review.repos.*.path":        "[review.repos.r]\npath = 1\ngit_dir = \"~/.r\"\n",
+		"review.repos.*.git_dir":     "[review.repos.r]\npath = \"~\"\ngit_dir = [\"~/.r\"]\n",
 		"extensions.*":               "[extensions]\nkeep = \"x\"\n",
 	}
 	for _, p := range handDecoded {

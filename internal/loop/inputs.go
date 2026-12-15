@@ -3,8 +3,10 @@ package loop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/harness"
@@ -19,15 +21,30 @@ func RepoLayout() learn.RepoLayout {
 	return learn.RepoLayout{Root: root, Rules: rules, Nested: nested, Settings: settings}
 }
 
+// GitDirs are the review.repos entries with a separate git directory, in
+// name order; git finds the rest by itself.
+func GitDirs(s *config.Settings) review.GitDirs {
+	var dirs []review.GitDir
+	for _, name := range slices.Sorted(maps.Keys(s.Review.Repos)) {
+		r := s.Review.Repos[name]
+		if !r.Separate() {
+			continue
+		}
+		dirs = append(dirs, review.GitDir{WorkTree: r.Path, Dir: r.GitDir})
+	}
+	return review.NewGitDirs(dirs...)
+}
+
 // Repos finds the context files of each learn.repos checkout, then the
 // repo notes under learn.repo_notes. An entry that isn't a git checkout is an
 // error, not a skip: a typo here would silently send a repo's lessons to
 // the global files.
 func Repos(ctx context.Context, env *Env) ([]learn.Repo, error) {
 	var repos []learn.Repo
+	dirs := GitDirs(env.Settings)
 	seen := map[string]bool{}
 	for _, path := range env.Settings.Learn.Repos {
-		root, ok := review.RepoRoot(ctx, path)
+		root, ok := dirs.RepoRoot(ctx, path)
 		if !ok {
 			return nil, fmt.Errorf("learn.repos: %s isn't in a git checkout", config.Tilde(path, env.Home))
 		}
@@ -35,7 +52,7 @@ func Repos(ctx context.Context, env *Env) ([]learn.Repo, error) {
 			continue
 		}
 		seen[root] = true
-		repo, err := learn.DiscoverRepo(ctx, root, RepoLayout())
+		repo, err := learn.DiscoverRepo(ctx, dirs, root, RepoLayout())
 		if err != nil {
 			return nil, fmt.Errorf("learn.repos: %s: %w", config.Tilde(path, env.Home), err)
 		}
@@ -45,7 +62,7 @@ func Repos(ctx context.Context, env *Env) ([]learn.Repo, error) {
 	if dir == "" {
 		return repos, nil
 	}
-	if _, ok := review.RepoRoot(ctx, existingAncestor(dir)); !ok {
+	if _, ok := dirs.RepoRoot(ctx, existingAncestor(dir)); !ok {
 		return nil, fmt.Errorf("learn.repo_notes: %s isn't in a git checkout, so no review could stage a change to it", config.Tilde(dir, env.Home))
 	}
 	notes, err := learn.DiscoverRepoNotes(dir)

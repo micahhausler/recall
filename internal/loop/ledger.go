@@ -155,7 +155,7 @@ func (in *inputs) ledgerAndHits(ctx context.Context, strict bool) (*learn.Ledger
 // publishers. A publisher that can't answer is a warning, not a stop: its
 // reviews stay pending and hold their proposals back.
 func refreshReviews(ctx context.Context, env *Env, ledger *learn.Ledger) {
-	n, err := ledger.RefreshReviews(ctx, env.Publisher, env.Clock.Now())
+	n, err := ledger.RefreshReviews(ctx, GitDirs(env.Settings), env.Publisher, env.Clock.Now())
 	if err != nil {
 		env.emit(ReviewCheckFailed{Err: err})
 	}

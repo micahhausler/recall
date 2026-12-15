@@ -715,7 +715,7 @@ func TestRecordAndRefreshReviews(t *testing.T) {
 		return pub, nil
 	}
 	today := time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)
-	n, err := l.RefreshReviews(ctx, lookup, today)
+	n, err := l.RefreshReviews(ctx, nil, lookup, today)
 	if err != nil || n != 3 || calls != 1 || pub.Asked != 3 {
 		t.Errorf("refresh decided %d, err %v, %d lookups, %d verdicts asked", n, err, calls, pub.Asked)
 	}
@@ -727,7 +727,7 @@ func TestRecordAndRefreshReviews(t *testing.T) {
 
 	// A publisher that can't answer leaves its reviews pending.
 	l2 := &Ledger{Reviews: []Review{{Title: "x", Via: "pr", Where: "u", Verdict: "pending"}}}
-	_, err = l2.RefreshReviews(ctx, func(string) (review.Publisher, error) {
+	_, err = l2.RefreshReviews(ctx, nil, func(string) (review.Publisher, error) {
 		return &review.Fake{}, errors.New("gh: not signed in")
 	}, today)
 	if err == nil || l2.Reviews[0].Verdict != "pending" {
@@ -806,7 +806,7 @@ func TestRefreshKeysByRepo(t *testing.T) {
 		{Title: "b", Via: "branch", Where: "branch learn-x", Repo: "/r/kit", Verdict: "pending"},
 	}}
 	pub := byRepo{"/r/rules": review.Closed, "/r/kit": review.Merged}
-	if _, err := l.RefreshReviews(context.Background(), func(string) (review.Publisher, error) { return pub, nil },
+	if _, err := l.RefreshReviews(context.Background(), nil, func(string) (review.Publisher, error) { return pub, nil },
 		time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
@@ -904,7 +904,7 @@ func TestPerProposalVerdictsOnABranch(t *testing.T) {
 	gitIn(t, repo, "merge", "-q", branchFirst)
 	gitIn(t, repo, "branch", "-q", "-D", plan.Branch)
 	lookup := func(string) (review.Publisher, error) { return review.Branch{}, nil }
-	n, err := l.RefreshReviews(ctx, lookup, time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC))
+	n, err := l.RefreshReviews(ctx, nil, lookup, time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC))
 	if err != nil || n != 2 {
 		t.Fatalf("refresh decided %d, %v", n, err)
 	}
@@ -945,7 +945,7 @@ func TestMergedWithoutProposalTextIsRejected(t *testing.T) {
 			Repo: repo, Base: "origin/main", Commit: dropped, Verdict: "pending"},
 	}}
 	pub := &review.Fake{Verdicts: map[string]review.Verdict{"branch learn-x": review.Merged}}
-	n, err := l.RefreshReviews(ctx, func(string) (review.Publisher, error) { return pub, nil },
+	n, err := l.RefreshReviews(ctx, nil, func(string) (review.Publisher, error) { return pub, nil },
 		time.Date(2026, 11, 18, 0, 0, 0, 0, time.UTC))
 	if err != nil || n != 2 {
 		t.Fatalf("refresh decided %d, %v", n, err)

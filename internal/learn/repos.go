@@ -91,13 +91,13 @@ const nestedDepth = 3
 // every context file under the home directory. Two names for one file,
 // such as a symlink, count once. A repo with no root file offers a new
 // first root file, unless an untracked file already sits there.
-func DiscoverRepo(ctx context.Context, root string, layout RepoLayout) (Repo, error) {
+func DiscoverRepo(ctx context.Context, dirs review.GitDirs, root string, layout RepoLayout) (Repo, error) {
 	root = review.Resolve(root)
 	repo := Repo{Root: root}
-	if _, remote := LocateCheckout("")(root); remote != "" {
+	if _, remote := LocateCheckout("", dirs)(root); remote != "" {
 		repo.Remote = remote
 	}
-	tracked, err := review.Tracked(ctx, root)
+	tracked, err := dirs.Tracked(ctx, root)
 	if err != nil {
 		return repo, err
 	}

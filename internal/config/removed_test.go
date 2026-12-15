@@ -155,8 +155,8 @@ func TestStatePathsUnderHome(t *testing.T) {
 }
 
 func TestSchemaPatternCount(t *testing.T) {
-	if len(schema) != 48 {
-		t.Errorf("schema has %d patterns, want 48", len(schema))
+	if len(schema) != 50 {
+		t.Errorf("schema has %d patterns, want 50", len(schema))
 	}
 }
 

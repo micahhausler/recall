@@ -105,79 +105,6 @@ func Resolve(path string) string {
 	}
 }
 
-// RepoRoot returns the top of the git checkout that holds path, which need
-// not exist yet. ok is false when no checkout holds it.
-func RepoRoot(ctx context.Context, path string) (root string, ok bool) {
-	dir := Resolve(path)
-	for {
-		if st, err := os.Stat(dir); err == nil && st.IsDir() {
-			break
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", false
-		}
-		dir = parent
-	}
-	top, err := git(ctx, dir, "", "rev-parse", "--show-toplevel")
-	if err != nil || top == "" {
-		return "", false
-	}
-	return Resolve(top), true
-}
-
-// IgnoredLive reports whether an ignore rule matches path in the checkout
-// that holds it and the index doesn't already track it. A path outside any
-// checkout is not ignored, and the path need not exist yet.
-func IgnoredLive(ctx context.Context, path string) bool {
-	root, ok := RepoRoot(ctx, path)
-	if !ok {
-		return false
-	}
-	rel, err := filepath.Rel(root, Resolve(path))
-	if err != nil {
-		return false
-	}
-	_, gerr := git(ctx, root, "", "check-ignore", "-q", "--", rel)
-	return gerr == nil
-}
-
-// Tracked lists the files git tracks in the checkout at root, relative to
-// it, in the platform's separator.
-func Tracked(ctx context.Context, root string) ([]string, error) {
-	out, err := gitRaw(ctx, root, "", "ls-files", "-z")
-	if err != nil {
-		return nil, err
-	}
-	var files []string
-	for _, rel := range strings.Split(out, "\x00") {
-		if rel != "" {
-			files = append(files, filepath.FromSlash(rel))
-		}
-	}
-	return files, nil
-}
-
-// UntrackedLive reports whether path exists in a checkout whose index
-// doesn't hold it. A worktree starts without such a file, so an edit to it
-// would commit it as a new one.
-func UntrackedLive(ctx context.Context, path string) bool {
-	path = Resolve(path)
-	if _, err := os.Lstat(path); err != nil {
-		return false
-	}
-	root, ok := RepoRoot(ctx, path)
-	if !ok {
-		return false
-	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	_, gerr := git(ctx, root, "", "--literal-pathspecs", "ls-files", "--error-unmatch", "--", rel)
-	return gerr != nil
-}
-
 // Worktree is one repo's staged checkout on a new branch.
 type Worktree struct {
 	// Repo is the live checkout; Dir is the worktree edits go to.
@@ -192,6 +119,8 @@ type Worktree struct {
 	AuthorName, AuthorEmail string
 	// start is the commit the branch started from, for Committed.
 	start string
+	// dirs say where Repo's git directory is, for Remove.
+	dirs GitDirs
 }
 
 // commitEnv is the environment a commit runs with: nothing, or the
@@ -212,9 +141,9 @@ func (w *Worktree) commitEnv() []string {
 // branch at dir from origin's default branch, or from HEAD without an
 // origin. A branch that already exists, here or on origin, is an error:
 // it is an earlier apply's, waiting for review.
-func AddWorktree(ctx context.Context, root, dir, branch string) (*Worktree, error) {
-	w := &Worktree{Repo: root, Dir: dir, Branch: branch, Base: "HEAD"}
-	remotes, err := git(ctx, root, "", "remote")
+func (g GitDirs) AddWorktree(ctx context.Context, root, dir, branch string) (*Worktree, error) {
+	w := &Worktree{Repo: root, Dir: dir, Branch: branch, Base: "HEAD", dirs: g}
+	remotes, err := g.git(ctx, root, "remote")
 	if err != nil {
 		return nil, err
 	}
@@ -224,24 +153,31 @@ func AddWorktree(ctx context.Context, root, dir, branch string) (*Worktree, erro
 		}
 	}
 	if w.Remote != "" {
-		if _, err := git(ctx, root, "", "fetch", "-q", w.Remote); err != nil {
+		if _, err := g.git(ctx, root, "fetch", "-q", w.Remote); err != nil {
 			return nil, err
 		}
-		w.Base = defaultBranch(ctx, root, w.Remote)
-		if exists(ctx, root, "refs/remotes/"+w.Remote+"/"+branch) {
+		w.Base = g.defaultBranch(ctx, root, w.Remote)
+		if g.exists(ctx, root, "refs/remotes/"+w.Remote+"/"+branch) {
 			return nil, fmt.Errorf("%s: branch %s already exists on %s; review or delete it first", root, branch, w.Remote)
 		}
 	}
-	if exists(ctx, root, "refs/heads/"+branch) {
+	if g.exists(ctx, root, "refs/heads/"+branch) {
 		return nil, fmt.Errorf("%s: branch %s already exists; review or delete it first", root, branch)
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, err
 	}
-	if _, err := git(ctx, root, "", "worktree", "add", "-q", "--no-track", "-b", branch, dir, w.Base); err != nil {
+	if _, err := g.git(ctx, root, "worktree", "add", "-q", "--no-track", "-b", branch, dir, w.Base); err != nil {
 		return nil, err
 	}
 	w.Dir = Resolve(dir)
+	// With extensions.worktreeConfig on, a core.worktree or core.bare in the
+	// shared config reaches this worktree too: git would edit the live tree,
+	// or refuse to run.
+	if err := GitDirs(nil).Check(ctx, w.Dir); err != nil {
+		return nil, errors.Join(fmt.Errorf("%s: git can't use a linked worktree of it; move core.bare and core.worktree to its config.worktree (git help worktree): %w", root, err),
+			w.Remove(ctx, false))
+	}
 	w.start, err = git(ctx, w.Dir, "", "rev-parse", "HEAD")
 	if err != nil {
 		return nil, err
@@ -251,21 +187,16 @@ func AddWorktree(ctx context.Context, root, dir, branch string) (*Worktree, erro
 
 // defaultBranch is the remote's HEAD, like origin/main, or origin/main or
 // origin/master when the remote's HEAD isn't recorded locally.
-func defaultBranch(ctx context.Context, root, remote string) string {
-	if ref, err := git(ctx, root, "", "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD"); err == nil && ref != "" {
+func (g GitDirs) defaultBranch(ctx context.Context, root, remote string) string {
+	if ref, err := g.git(ctx, root, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD"); err == nil && ref != "" {
 		return ref
 	}
 	for _, b := range []string{"main", "master"} {
-		if exists(ctx, root, "refs/remotes/"+remote+"/"+b) {
+		if g.exists(ctx, root, "refs/remotes/"+remote+"/"+b) {
 			return remote + "/" + b
 		}
 	}
 	return "HEAD"
-}
-
-func exists(ctx context.Context, root, ref string) bool {
-	_, err := git(ctx, root, "", "rev-parse", "--verify", "--quiet", ref)
-	return err == nil
 }
 
 // BaseBranch is Base without the remote, like main: the branch a pull
@@ -420,9 +351,9 @@ func (w *Worktree) Restore(ctx context.Context, rel string) error {
 
 // Remove deletes the worktree, and the branch too unless keepBranch.
 func (w *Worktree) Remove(ctx context.Context, keepBranch bool) error {
-	_, err := git(ctx, w.Repo, "", "worktree", "remove", "--force", w.Dir)
+	_, err := w.dirs.git(ctx, w.Repo, "worktree", "remove", "--force", w.Dir)
 	if !keepBranch {
-		_, berr := git(ctx, w.Repo, "", "branch", "-q", "-D", w.Branch)
+		_, berr := w.dirs.git(ctx, w.Repo, "branch", "-q", "-D", w.Branch)
 		err = errors.Join(err, berr)
 	}
 	return err

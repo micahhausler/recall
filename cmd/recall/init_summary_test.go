@@ -188,6 +188,20 @@ func TestWriteInitSummaryTouchesNothing(t *testing.T) {
 	}
 }
 
+// The summary names the directory a review branch lands in.
+func TestInitSummaryNamesTheGitDir(t *testing.T) {
+	const home = "/home/you"
+	s := &config.Settings{Learn: config.LearnSettings{Review: "branch"}}
+	for gitDir, want := range map[string]string{"": "  - ~/.git/: a review branch", home + "/.dotfiles": "  - ~/.dotfiles/: a review branch"} {
+		var b bytes.Buffer
+		writeInitSummary(&b, &initSummary{home: home, s: s, proposeNow: true,
+			contexts: []initContext{{path: home + "/.claude/CLAUDE.md", root: home, gitDir: gitDir}}})
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("summary lacks %q:\n%s", want, b.String())
+		}
+	}
+}
+
 // On a terminal, init asks once; n writes nothing and y writes.
 func TestInitConfirms(t *testing.T) {
 	h := newInitHome(t, vetSessions)

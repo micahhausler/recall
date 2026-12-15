@@ -52,6 +52,10 @@
 # learn.targets = ["~/.claude/CLAUDE.md", "~/.kiro/steering/AGENTS.md"]  # example
 # A directory in a private git checkout for notes on repos recall doesn't change. Default: unset.
 # learn.repo_notes = "~/src/notes/repo-notes"  # example
+# A checkout whose git directory git can't find from its path, such as a dotfiles repo at ~. Default: none.
+# review.repos.dotfiles.path = "~"  # example
+# Overrides where that checkout's git directory is. Default: .git under its path.
+# review.repos.dotfiles.git_dir = "~/.dotfiles"  # example
 # The agent whose CLI runs observe, propose, and apply, and whose skills directory and trailer the loop uses: "claude", "codex", or "kiro".
 # Default: the first enabled agent; recall init asks when more than one is enabled.
 # learn.runner = "claude"

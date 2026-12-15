@@ -56,14 +56,14 @@ func TestChangeUnderAnotherReposEnvironment(t *testing.T) {
 		t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 		t.Setenv("GIT_WORK_TREE", other)
 		t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
-		if root, ok := RepoRoot(ctx, filepath.Join(live, "CLAUDE.md")); !ok || root != live {
+		if root, ok := GitDirs(nil).RepoRoot(ctx, filepath.Join(live, "CLAUDE.md")); !ok || root != live {
 			t.Errorf("RepoRoot = %q, %v; want %q", root, ok, live)
 		}
-		if files, err := Tracked(ctx, live); err != nil || strings.Join(files, ",") != "CLAUDE.md" {
+		if files, err := GitDirs(nil).Tracked(ctx, live); err != nil || strings.Join(files, ",") != "CLAUDE.md" {
 			t.Errorf("Tracked = %v, %v", files, err)
 		}
 		var err error
-		if w, err = AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x"); err != nil {
+		if w, err = GitDirs(nil).AddWorktree(ctx, live, filepath.Join(t.TempDir(), "wt"), "learn-x"); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := w.Ignored(ctx, []string{"a.log", "CLAUDE.md"}); err != nil || strings.Join(got, ",") != "a.log" {

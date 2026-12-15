@@ -38,7 +38,7 @@ func TestDiscoverRepo(t *testing.T) {
 	write(t, filepath.Join(rules, "managed.md"), "- someone else's rules\n")
 	write(t, filepath.Join(mkdir(t, root, "scratch"), "AGENTS.md"), "- untracked\n")
 
-	repo, err := DiscoverRepo(context.Background(), root, testLayout)
+	repo, err := DiscoverRepo(context.Background(), nil, root, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,19 +68,19 @@ func TestDiscoverRepo(t *testing.T) {
 	// target until it exists.
 	bare := review.Resolve(t.TempDir())
 	gitIn(t, bare, "init", "-q")
-	empty, err := DiscoverRepo(context.Background(), bare, testLayout)
+	empty, err := DiscoverRepo(context.Background(), nil, bare, testLayout)
 	if err != nil || len(empty.Files) != 1 || !empty.Files[0].New || empty.Files[0].Path != filepath.Join(bare, "CLAUDE.md") || len(empty.Paths()) != 0 {
 		t.Errorf("empty repo = %+v, %v", empty, err)
 	}
 
 	// An untracked root file is neither a target nor overwritten as a new one.
 	write(t, filepath.Join(bare, "CLAUDE.md"), "- untracked\n")
-	if untracked, err := DiscoverRepo(context.Background(), bare, testLayout); err != nil || len(untracked.Files) != 0 {
+	if untracked, err := DiscoverRepo(context.Background(), nil, bare, testLayout); err != nil || len(untracked.Files) != 0 {
 		t.Errorf("repo with an untracked CLAUDE.md = %+v, %v", untracked, err)
 	}
 
 	// A directory that isn't a checkout is an error, not an empty repo.
-	if _, err := DiscoverRepo(context.Background(), review.Resolve(t.TempDir()), testLayout); err == nil {
+	if _, err := DiscoverRepo(context.Background(), nil, review.Resolve(t.TempDir()), testLayout); err == nil {
 		t.Error("DiscoverRepo outside a checkout succeeded")
 	}
 
@@ -135,7 +135,7 @@ func TestRepoTargetNeedsRepoEvidence(t *testing.T) {
 	base := review.Resolve(t.TempDir())
 	project := liveRepo(t, base, "project", map[string]string{"CLAUDE.md": "# Project\n\n- one\n"})
 	dotfiles := liveRepo(t, base, "dotfiles", map[string]string{"CLAUDE.md": "- global\n"})
-	repo, err := DiscoverRepo(context.Background(), project, testLayout)
+	repo, err := DiscoverRepo(context.Background(), nil, project, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}

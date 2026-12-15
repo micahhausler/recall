@@ -128,7 +128,8 @@ func TestCompleteValuesFollowKinds(t *testing.T) {
 	}
 	wantBools := []string{"archive-chats.redact", "harness.*.enabled", "recur.jobs.*.enabled", "learn.replay"}
 	wantPaths := []string{"store.path", "harness.*.source", "learn.targets", "learn.repos", "learn.repo_notes",
-		"learn.skills", "learn.bin", "learn.settings", "lint.ignore", "keep.targets", "keep.bin", "keep.public", "extensions.*"}
+		"learn.skills", "learn.bin", "learn.settings", "lint.ignore", "keep.targets", "keep.bin", "keep.public",
+		"review.repos.*.path", "review.repos.*.git_dir", "extensions.*"}
 	if !slices.Equal(bools, wantBools) {
 		t.Errorf("bool keys = %v, want %v", bools, wantBools)
 	}

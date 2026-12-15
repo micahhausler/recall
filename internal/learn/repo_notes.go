@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/micahhausler/recall/internal/review"
 )
 
 // A repo note is the owner's file of rules for one repo recall doesn't
@@ -189,11 +191,11 @@ func harnessList(names []string) string {
 // RepoNoteContext is what the SessionStart hook adds for a session that
 // starts in cwd: the repo note for the repo holding it, under one heading
 // naming that repo, or "" when there is none.
-func RepoNoteContext(dir, cwd, home string) (string, error) {
+func RepoNoteContext(dir, cwd, home string, dirs review.GitDirs) (string, error) {
 	if dir == "" || cwd == "" {
 		return "", nil
 	}
-	_, remote := LocateCheckout(home)(cwd)
+	_, remote := LocateCheckout(home, dirs)(cwd)
 	path := RepoNotePath(dir, remote)
 	if path == "" {
 		return "", nil

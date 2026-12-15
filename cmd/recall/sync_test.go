@@ -608,6 +608,59 @@ func TestSyncHoldsAnUntrackedTarget(t *testing.T) {
 	}
 }
 
+// A target in a dotfiles repo at ~ with no ~/.git goes out for review
+// through review.repos. Without the entry the proposal is held and the
+// review it already has stays pending, and neither fails the sync.
+func TestSyncProposesToASeparateGitDir(t *testing.T) {
+	newSyncStore(t)
+	claim(t, "laptop-a")
+	f := newSyncFixture(t, "memtest", "laptop-a", "")
+	dir := filepath.Join(f.home, ".dotfiles")
+	if err := os.RemoveAll(filepath.Join(f.home, ".claude", ".git")); err != nil {
+		t.Fatal(err)
+	}
+	dotfilesAt(t, f.home, dir)
+	dotfiles := func(args ...string) string {
+		return gitIn(t, f.home, append([]string{"--git-dir", dir, "--work-tree", f.home}, args...)...)
+	}
+	dotfiles("add", ".claude/CLAUDE.md")
+	dotfiles("commit", "-q", "-m", "rules")
+	repos := map[string]config.ReviewRepo{"dotfiles": {Path: f.home, GitDir: dir}}
+
+	f.clk.T = monday
+	f.transcript(t, "sess", monday.AddDate(0, 0, -2))
+	if code, out, errOut := f.sync(t, false); code != 0 || proposeState(t, f).Result != resultHeld {
+		t.Fatalf("with no entry: sync = %d, %+v\n%s\n%s", code, proposeState(t, f), out, errOut)
+	}
+	f.env.settings.Review.Repos = repos
+	f.clk.T = monday.Add(23 * time.Hour)
+	if code, out, errOut := f.sync(t, false); code != 0 || proposeState(t, f).Result != resultOK || f.pending(t) != 1 {
+		t.Fatalf("with the entry: sync = %d, %d pending\n%s\n%s", code, f.pending(t), out, errOut)
+	}
+	branch := "learn-laptop-a-" + f.clk.T.Format("2006-01-02")
+	if got := dotfiles("diff", "--name-only", "HEAD", branch); got != ".claude/CLAUDE.md" {
+		t.Errorf("%s changes %q", branch, got)
+	}
+
+	f.env.settings.Review.Repos = nil
+	f.clk.T = monday.Add(46 * time.Hour)
+	code, out, errOut := f.sync(t, false)
+	if code != 0 || f.pending(t) != 1 {
+		t.Errorf("with the entry gone: sync = %d, %d pending\n%s\n%s", code, f.pending(t), out, errOut)
+	}
+	if !strings.Contains(errOut, "restore the checkout, or its review.repos entry") {
+		t.Errorf("the unreadable repo went unreported:\n%s", errOut)
+	}
+
+	// The real publisher reads the merge through the entry.
+	f.env.settings.Review.Repos = repos
+	dotfiles("merge", "-q", branch)
+	f.clk.T = monday.Add(69 * time.Hour)
+	if code, out, errOut := f.sync(t, false); code != 0 || f.pending(t) != 0 || !strings.Contains(out, "proposals: 1 decided") {
+		t.Errorf("after the merge: sync = %d, %d pending\n%s\n%s", code, f.pending(t), out, errOut)
+	}
+}
+
 func TestSyncCarriesTheHookStampOver(t *testing.T) {
 	newSyncStore(t)
 	claim(t, "laptop-a")

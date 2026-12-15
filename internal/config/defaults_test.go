@@ -16,6 +16,7 @@ var noDefault = map[string]bool{
 	"harness.<name>.format":         true,
 	"harness.<name>.import.command": true,
 	"recur.env":                     true,
+	"review.repos.<name>.path":      true,
 	"recur.cron_tz":                 true,
 	"recur.jobs.<name>.schedule":    true,
 	"recur.jobs.<name>.command":     true,
@@ -101,6 +102,8 @@ func TestDefaultsFollowSettings(t *testing.T) {
 		"harness.kiro.source":           `"~/.kiro/sessions"`,
 		"harness.codex.source":          `"~/.codex/sessions"`,
 		"recur.jobs.<name>.enabled":     "true",
+		"review.repos.<name>.path":      Unset,
+		"review.repos.<name>.git_dir":   `"<path>/.git"`,
 		"keep.bin":                      `"~/bin"`,
 		"keep.targets":                  `["~/.claude/CLAUDE.md"]`,
 	} {

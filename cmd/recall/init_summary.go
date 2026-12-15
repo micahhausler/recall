@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -17,7 +18,6 @@ import (
 	"github.com/micahhausler/recall/internal/learn"
 	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/recur"
-	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/store"
 	"github.com/micahhausler/recall/internal/wrap"
 )
@@ -81,8 +81,8 @@ type initSummary struct {
 }
 
 // initContext is one context file and the checkout it is in; root is ""
-// outside one.
-type initContext struct{ path, root string }
+// outside one, and gitDir is its git directory when review.repos names it.
+type initContext struct{ path, root, gitDir string }
 
 // sessionEstimate counts the last mapWindowDays: sessions with an owner
 // prompt, those not yet observed, and observed ones to judge against rules.
@@ -111,9 +111,10 @@ func gatherInitSummary(ctx context.Context, env *archiveEnv, after *config.Setti
 	if _, declared := after.Recur.Jobs[config.SyncJob]; declared || recurPlanned(plan) {
 		sum.sched, sum.schedStale, sum.schedErr = planSchedule(env.home, after)
 	}
+	dirs := loop.GitDirs(after)
 	for _, target := range after.Learn.Targets {
-		root, _ := review.RepoRoot(ctx, target)
-		sum.contexts = append(sum.contexts, initContext{path: target, root: root})
+		root, _ := dirs.RepoRoot(ctx, target)
+		sum.contexts = append(sum.contexts, initContext{path: target, root: root, gitDir: dirs.GitDir(root)})
 	}
 	if _, on := after.Harnesses[config.HarnessKiro]; on {
 		if names, err := kiropower.PowerSkills(recall.KiroPower()); err == nil {
@@ -272,7 +273,7 @@ func tallySurvey(ctx context.Context, env *archiveEnv, p *loop.ObservePass) sess
 	}
 	sv := sessionSurvey{windows: map[string]sessionEstimate{}}
 	pace := fmt.Sprintf("%dd", mapWindowDays)
-	locate := learn.LocateCheckout(env.home)
+	locate := learn.LocateCheckout(env.home, loop.GitDirs(env.settings))
 	counts := map[string]int{}
 	p.Each(func(s loop.PlannedSession) {
 		in := func(w string) bool { return w == "all" || loop.InWindow(s.Events, cutoffs[w]) }
@@ -654,8 +655,14 @@ func (v *summaryView) writes() {
 		fmt.Fprintf(w, "  - state in %s\n", state)
 	}
 	if sum.proposeNow && s.Learn.Review == "branch" {
+		gitDirs := map[string]string{}
+		for _, c := range sum.contexts {
+			if c.gitDir != "" {
+				gitDirs[t(c.root)] = t(c.gitDir)
+			}
+		}
 		for _, root := range roots {
-			fmt.Fprintf(w, "  - %s/.git/: a review branch with the proposals\n", root)
+			fmt.Fprintf(w, "  - %s/: a review branch with the proposals\n", cmp.Or(gitDirs[root], root+"/.git"))
 		}
 	}
 }
