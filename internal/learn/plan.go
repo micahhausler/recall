@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/micahhausler/recall/internal/review"
@@ -35,6 +36,12 @@ type Route struct {
 	// Skip, when set, is why the binary holds the proposal back from the
 	// model.
 	Skip string
+	// NoCheckout, set with Skip, is the path that held the proposal back
+	// because no git checkout holds it.
+	NoCheckout string
+	// Untracked, set with Skip, is the live file that held the proposal
+	// back because its repo doesn't track it.
+	Untracked string
 }
 
 // Plan is what an apply will do, before any worktree exists.
@@ -60,6 +67,24 @@ func (p *Plan) route(id string) *Route {
 		}
 	}
 	return nil
+}
+
+// Unplaced lists the paths no git checkout holds and the files git doesn't
+// track, each once in route order, and how many proposals they hold back.
+func (p *Plan) Unplaced() (noCheckout, untracked []string, proposals int) {
+	add := func(paths []string, path string) []string {
+		if path == "" || slices.Contains(paths, path) {
+			return paths
+		}
+		return append(paths, path)
+	}
+	for _, r := range p.Routes {
+		if r.NoCheckout != "" || r.Untracked != "" {
+			proposals++
+		}
+		noCheckout, untracked = add(noCheckout, r.NoCheckout), add(untracked, r.Untracked)
+	}
+	return noCheckout, untracked, proposals
 }
 
 // allowed reports whether a live file is one the plan's routes may change.
@@ -166,6 +191,9 @@ func (a *Applier) Plan(ctx context.Context, dir string) (*Plan, error) {
 	ignoredAt := func(path string) bool {
 		return review.IgnoredLive(ctx, path)
 	}
+	untrackedAt := func(path string) bool {
+		return review.UntrackedLive(ctx, path)
+	}
 	use := func(root string) {
 		for _, r := range p.Repos {
 			if r == root {
@@ -188,7 +216,7 @@ func (a *Applier) Plan(ctx context.Context, dir string) (*Plan, error) {
 			r.Skip = replayHold(replays, prop)
 		}
 		if r.Skip == "" {
-			a.route(&r, rootOf, ignoredAt)
+			a.route(&r, rootOf, ignoredAt, untrackedAt)
 		}
 		if r.Skip == "" && a.textMode() {
 			if why := textSize(a.textPaths(r)); why != "" {
@@ -248,7 +276,7 @@ func (g *Gates) replaces(prop Proposal, targets ...string) string {
 }
 
 // route sets the live files r changes, or why it can't be applied.
-func (a *Applier) route(r *Route, rootOf func(string) string, ignoredAt func(string) bool) {
+func (a *Applier) route(r *Route, rootOf func(string) string, ignoredAt, untrackedAt func(string) bool) {
 	prop := r.Proposal
 	switch prop.Kind {
 	case "add", "reword", "retire":
@@ -268,7 +296,7 @@ func (a *Applier) route(r *Route, rootOf func(string) string, ignoredAt func(str
 			r.Edit = []string{t}
 		}
 	case "graduate":
-		a.routeGraduate(r, rootOf, ignoredAt)
+		a.routeGraduate(r, rootOf, ignoredAt, untrackedAt)
 	}
 	if r.Skip == "" {
 		need := r.Edit
@@ -284,14 +312,24 @@ func (a *Applier) route(r *Route, rootOf func(string) string, ignoredAt func(str
 		for _, path := range need {
 			if rootOf(path) == "" {
 				r.Skip = fmt.Sprintf("%s isn't in a git checkout, so there's nothing to review it in", path)
-				break
+				r.NoCheckout = path
+				return
+			}
+		}
+		// A live file git doesn't track may be one the owner keeps out of
+		// the repo. One that doesn't exist yet is the proposal's to create.
+		for _, path := range append(slices.Clone(r.Edit), r.Script) {
+			if path != "" && untrackedAt(path) {
+				r.Skip = fmt.Sprintf("git doesn't track %s, so the change would commit it as a new file", path)
+				r.Untracked = path
+				return
 			}
 		}
 	}
 }
 
 // routeGraduate sets the live files a graduate changes, or why it can't be applied.
-func (a *Applier) routeGraduate(r *Route, rootOf func(string) string, ignoredAt func(string) bool) {
+func (a *Applier) routeGraduate(r *Route, rootOf func(string) string, ignoredAt, untrackedAt func(string) bool) {
 	prop := r.Proposal
 	e, why := parseEnforcement(prop.Enforce, prop.Hook, prop.Permission)
 	if why != "" {
@@ -370,7 +408,8 @@ func (a *Applier) routeGraduate(r *Route, rootOf func(string) string, ignoredAt 
 		r.Edit = append(r.Edit, review.Resolve(rule.Target))
 	} else {
 		for _, t := range a.Targets {
-			if t := a.norm(t); rootOf(t) != "" {
+			// An untracked target is left out, unless it holds the rule.
+			if t := a.norm(t); rootOf(t) != "" && (t == review.Resolve(rule.Target) || !untrackedAt(t)) {
 				r.Edit = append(r.Edit, t)
 			}
 		}

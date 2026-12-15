@@ -31,6 +31,7 @@ func TestProposalTextCannotRouteAroundChecks(t *testing.T) {
 	writeFile(t, filepath.Join(base, ".zshrc"), "export A=1\n")
 	settings := filepath.Join(base, "settings.json")
 	writeFile(t, settings, "{}\n")
+	gitIn(t, base, "add", "-A")
 	run := filepath.Join(base, "state", "2026-11-11")
 	writeFile(t, filepath.Join(run, "proposals.md"), "## Proposals\n\n"+
 		"### skill: Shell startup\n- target: "+filepath.Join(base, ".zshrc")+"\n- rule: x\n\n"+
@@ -136,6 +137,7 @@ func TestGraduateNeedsReplaces(t *testing.T) {
 	writeFile(t, rules, "- one\n")
 	writeFile(t, other, "- two\n")
 	writeFile(t, settings, "{}\n")
+	gitIn(t, base, "add", "-A")
 	run := filepath.Join(base, "state", "2026-11-11")
 	writeFile(t, filepath.Join(run, "proposals.md"), "## Proposals\n\n"+
 		"### graduate: No lineage\n- target: bin/check-a\n- enforce: hook\n- hook: PreToolUse Bash\n- rule: x\n\n"+
@@ -181,6 +183,7 @@ func TestGraduateHookNeedsOwnerEvidence(t *testing.T) {
 	settings := filepath.Join(base, "settings.json")
 	writeFile(t, rules, "- one\n")
 	writeFile(t, settings, "{}\n")
+	gitIn(t, base, "add", "-A")
 	run := filepath.Join(base, "state", "2026-11-11")
 	writeFile(t, filepath.Join(run, "proposals.md"), "## Proposals\n\n"+
 		"### graduate: Tool-derived hook\n- target: bin/check-a\n- enforce: hook\n- hook: PreToolUse Bash\n- replaces: r-0001\n- rule: x\n- evidence: c-0002\n\n"+

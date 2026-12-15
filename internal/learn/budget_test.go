@@ -26,6 +26,7 @@ func TestBudgetMakesAnAddDisplace(t *testing.T) {
 	if err := os.WriteFile(target, []byte("- "+old+"\n- "+strings.Repeat("padding ", 40)+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	gitIn(t, dir, "add", "-A")
 	rules := []Rule{
 		{ID: "r-0001", Target: target, Text: old, TextHash: textHash(old), Created: "2026-01-01", LastRelevant: "2026-11-01"},
 		{ID: "r-0002", Target: other, Text: "Elsewhere.", Created: "2026-01-01", LastRelevant: "2026-11-01"},

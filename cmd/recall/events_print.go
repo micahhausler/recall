@@ -122,6 +122,8 @@ func printEvent(out, errw io.Writer, home string, ev loop.Event) {
 		fmt.Fprintf(errw, "recall: saving the review ledger: %v\n", ev.Err)
 	case loop.Applied:
 		printApplied(out, errw, home, ev)
+	case loop.Unplaced:
+		fmt.Fprintf(out, "apply: %s\n", unplacedText(ev, home))
 	case loop.ReviewCheckFailed:
 		fmt.Fprintf(errw, "recall: warning: checking proposals: %v\n", ev.Err)
 	case loop.ReviewsDecided:
@@ -133,6 +135,26 @@ func printEvent(out, errw io.Writer, home string, ev loop.Event) {
 	default:
 		fmt.Fprintf(errw, "recall: unhandled event %T\n", ev)
 	}
+}
+
+// unplacedText names the paths that held proposals back, each cause with
+// its fix.
+func unplacedText(u loop.Unplaced, home string) string {
+	var causes []string
+	add := func(paths []string, cause, fix string) {
+		if len(paths) == 0 {
+			return
+		}
+		short := make([]string, len(paths))
+		for i, p := range paths {
+			short[i] = tilde(p, home)
+		}
+		causes = append(causes, fmt.Sprintf("%s %s (%s)", cause, strings.Join(short, ", "), fix))
+	}
+	add(u.NoCheckout, "no git checkout holds", "keep each in a git checkout with a commit, "+
+		"or point learn.targets, learn.skills, learn.bin, or learn.settings into one")
+	add(u.Untracked, "git doesn't track", "commit each to its repo, or point its learn key at a file git tracks")
+	return fmt.Sprintf("%d %s held back: %s", u.Proposals, plural(u.Proposals, "proposal", "proposals"), strings.Join(causes, "; "))
 }
 
 // printObserveTotals prints the observe line: counts and model usage.

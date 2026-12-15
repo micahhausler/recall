@@ -440,6 +440,9 @@ func TestSyncRetriesAFailedProposeADayLater(t *testing.T) {
 	if code, _, _ := f.sync(t, false); code == 0 {
 		t.Error("a failed propose exited 0")
 	}
+	if got := proposeState(t, f); got.Result != resultFailed || !strings.Contains(got.Detail, "model unavailable") {
+		t.Errorf("recorded %+v, want failed with the reason", got)
+	}
 	if reduces(f.runner.calls) != 1 || exists(f.stamp("learn")) {
 		t.Fatal("the failing propose didn't run once, or was stamped done")
 	}
@@ -455,6 +458,153 @@ func TestSyncRetriesAFailedProposeADayLater(t *testing.T) {
 	}
 	if reduces(f.runner.calls) != 2 || f.pending(t) != 1 {
 		t.Error("a sync a day later didn't retry the propose")
+	}
+}
+
+// placingRunner proposes a rule and a skill on every reduce with a
+// candidate, however often they were proposed before.
+type placingRunner struct{ reduces int }
+
+func (r *placingRunner) Run(_ context.Context, _ model.Call, input string) (string, model.Usage, error) {
+	if !strings.Contains(input, "# CANDIDATES") {
+		if strings.Contains(input, "force push") {
+			return "Observation[correction]: Ask the owner before any force push.\n", model.Usage{}, nil
+		}
+		return "Observation[correction]: Run go vet before saying a change is done.\n", model.Usage{}, nil
+	}
+	r.reduces++
+	if !strings.Contains(input, "Candidate[") {
+		return "## Proposals\n\n(none)\n", model.Usage{}, nil
+	}
+	ids := map[bool]string{} // keyed by whether it is the skill's
+	for _, l := range strings.Split(input, "\n") {
+		if i := strings.Index(l, "Candidate["); i >= 0 {
+			id, _, _ := strings.Cut(l[i+len("Candidate["):], "]")
+			ids[strings.Contains(l, "force push")] = id
+		}
+	}
+	return "## Proposals\n\n### add: Run go vet before done\n- target: ~/.claude/CLAUDE.md\n" +
+		"- rule: Run go vet before saying a change is done.\n- evidence: " + ids[false] + "\n\n" +
+		"### skill: Ask before a force push\n- name: ask-push\n- rule: Ask first.\n- evidence: " + ids[true] + "\n", model.Usage{}, nil
+}
+
+// placingEditor makes both of placingRunner's edits.
+func placingEditor(input string, _ []string) (string, error) {
+	var out []string
+	for _, l := range strings.Split(input, "\n") {
+		p, ok := strings.CutPrefix(l, "- edit: ")
+		if !ok {
+			continue
+		}
+		line := "Applied[add]: Run go vet before done -- " + p
+		if filepath.Base(p) == "SKILL.md" {
+			line = "Applied[skill]: Ask before a force push -- " + p
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(p, []byte("# Rules\n\n- Run go vet before saying a change is done.\n"), 0o644); err != nil {
+			return "", err
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n"), nil
+}
+
+func proposeState(t *testing.T, f *syncFixture) syncStep {
+	t.Helper()
+	st, ok := loadSyncState(config.SyncStatePath(f.home))
+	if !ok {
+		t.Fatal("no sync state")
+	}
+	return st.Steps[len(st.Steps)-1]
+}
+
+// A proposal no git checkout can take is held, not failed: the rest
+// publishes, the sync exits 0, and later syncs try again without staging
+// the published one twice.
+func TestSyncHoldsAProposalWithNoCheckout(t *testing.T) {
+	newSyncStore(t)
+	claim(t, "laptop-a")
+	f := newSyncFixture(t, "memtest", "laptop-a", "")
+	f.env.settings.Learn.Skills = filepath.Join(f.home, "skills")
+	runner := &placingRunner{}
+	f.env.runner = runner
+	f.editor.Apply = placingEditor
+	dot := filepath.Join(f.home, ".claude")
+	branches := func(dir string) string {
+		return gitIn(t, dir, "branch", "--format=%(refname:short)", "--list", "learn-*")
+	}
+
+	f.clk.T = monday
+	f.transcript(t, "sess-vet", monday.AddDate(0, 0, -2))
+	promptTranscript(t, f.hookFixture, "sess-push", "ask me before any force push", monday.AddDate(0, 0, -2))
+	held := func(when string) {
+		t.Helper()
+		code, out, errOut := f.sync(t, false)
+		if code != 0 {
+			t.Fatalf("%s: sync = %d\n%s\n%s", when, code, out, errOut)
+		}
+		const detail = "1 proposal held back: no git checkout holds ~/skills/ask-push/SKILL.md"
+		if !strings.Contains(out, "apply: "+detail) || !strings.Contains(out, "propose: held; ") {
+			t.Errorf("%s: the output doesn't say what was held:\n%s", when, out)
+		}
+		if got := proposeState(t, f); got.Result != resultHeld || !strings.HasPrefix(got.Detail, detail) {
+			t.Errorf("%s: recorded %+v, want held", when, got)
+		}
+		if exists(f.stamp("learn")) || !stampAt(t, f.stamp("learn-tried")).Equal(f.clk.T) {
+			t.Errorf("%s: a held propose was stamped done, or not stamped tried", when)
+		}
+		if got := branches(dot); f.pending(t) != 1 || got != "learn-laptop-a-"+monday.Format("2006-01-02") {
+			t.Errorf("%s: %d pending on branches %q, want the rule's alone", when, f.pending(t), got)
+		}
+	}
+	held("first sync")
+
+	f.clk.T = monday.Add(time.Hour)
+	if _, out, _ := f.sync(t, false); runner.reduces != 1 || !strings.Contains(out, "propose: not due") {
+		t.Errorf("a sync an hour later proposed again:\n%s", out)
+	}
+	f.clk.T = monday.Add(25 * time.Hour)
+	held("a day later")
+
+	// With the skills directory in a checkout, a forced sync the same day
+	// sends the held one alone.
+	skills := f.env.settings.Learn.Skills
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, skills, "init", "-q")
+	gitIn(t, skills, "commit", "-q", "--allow-empty", "-m", "seed")
+	f.clk.T = monday.Add(26 * time.Hour)
+	if code, out, errOut := f.sync(t, true); code != 0 {
+		t.Fatalf("sync after the fix = %d\n%s\n%s", code, out, errOut)
+	}
+	if got := proposeState(t, f); got.Result != resultOK || !exists(f.stamp("learn")) {
+		t.Errorf("after the fix: recorded %+v, want ok and stamped", got)
+	}
+	if a, b := branches(dot), branches(skills); f.pending(t) != 2 || strings.Contains(a, "\n") || b == "" {
+		t.Errorf("after the fix: %d pending, branches %q and %q", f.pending(t), a, b)
+	}
+}
+
+// A target the owner keeps out of its repo is held the same way.
+func TestSyncHoldsAnUntrackedTarget(t *testing.T) {
+	newSyncStore(t)
+	claim(t, "laptop-a")
+	f := newSyncFixture(t, "memtest", "laptop-a", "")
+	dot := filepath.Join(f.home, ".claude")
+	gitIn(t, dot, "rm", "-q", "--cached", "CLAUDE.md")
+	gitIn(t, dot, "commit", "-q", "-m", "keep it here")
+	f.clk.T = monday
+	f.transcript(t, "sess", monday.AddDate(0, 0, -2))
+	code, out, errOut := f.sync(t, false)
+	if code != 0 || f.pending(t) != 0 || gitIn(t, dot, "branch", "--list", "learn-*") != "" {
+		t.Fatalf("sync = %d, %d pending\n%s\n%s", code, f.pending(t), out, errOut)
+	}
+	const detail = "1 proposal held back: git doesn't track ~/.claude/CLAUDE.md"
+	if got := proposeState(t, f); got.Result != resultHeld || !strings.HasPrefix(got.Detail, detail) || !strings.Contains(out, detail) {
+		t.Errorf("recorded %+v, want held; printed\n%s", got, out)
 	}
 }
 

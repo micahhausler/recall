@@ -55,6 +55,13 @@ type Applied struct {
 	Held   map[string]bool
 }
 
+// Unplaced: Proposals were held back because no git checkout holds
+// NoCheckout or git doesn't track Untracked; the rest of the run applied.
+type Unplaced struct {
+	Proposals             int
+	NoCheckout, Untracked []string
+}
+
 // ReviewCheckFailed: a publisher couldn't say what became of its reviews.
 type ReviewCheckFailed struct{ Err error }
 
@@ -78,6 +85,7 @@ func (WouldStage) event()          {}
 func (NothingToApply) event()      {}
 func (LedgerSaveFailed) event()    {}
 func (Applied) event()             {}
+func (Unplaced) event()            {}
 func (ReviewCheckFailed) event()   {}
 func (ReviewsDecided) event()      {}
 func (NoProposals) event()         {}

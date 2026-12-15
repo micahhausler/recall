@@ -96,6 +96,15 @@ var printEventCases = []struct {
 	}},
 		stdout: "not applied add: Run lint: no edit\n~/src/app: https://example.com/pr/1\napply: 2 change(s) for review (1000 in, 50 out)\n",
 		stderr: "recall: ~/src/lib: push failed\n"},
+	{ev: loop.Unplaced{Proposals: 1, NoCheckout: []string{printHome + "/bin/vet"}},
+		stdout: "apply: 1 proposal held back: no git checkout holds ~/bin/vet (keep each in a git checkout with a commit, " +
+			"or point learn.targets, learn.skills, learn.bin, or learn.settings into one)\n"},
+	{ev: loop.Unplaced{Proposals: 1, Untracked: []string{printHome + "/CLAUDE.md"}},
+		stdout: "apply: 1 proposal held back: git doesn't track ~/CLAUDE.md (commit each to its repo, or point its learn key at a file git tracks)\n"},
+	{ev: loop.Unplaced{Proposals: 4, NoCheckout: []string{printHome + "/bin/vet", "/srv/skills/vet/SKILL.md"}, Untracked: []string{printHome + "/CLAUDE.md"}},
+		stdout: "apply: 4 proposals held back: no git checkout holds ~/bin/vet, /srv/skills/vet/SKILL.md (keep each in a git checkout with a commit, " +
+			"or point learn.targets, learn.skills, learn.bin, or learn.settings into one); " +
+			"git doesn't track ~/CLAUDE.md (commit each to its repo, or point its learn key at a file git tracks)\n"},
 	{ev: loop.ReviewCheckFailed{Err: boom}, stderr: "recall: warning: checking proposals: boom\n"},
 	{ev: loop.ReviewsDecided{N: 2}, stdout: "proposals: 2 decided since the last check\n"},
 	{ev: loop.NoProposals{}, stdout: "run: no proposals this time\n"},

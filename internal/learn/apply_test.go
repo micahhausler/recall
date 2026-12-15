@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -269,6 +270,12 @@ func TestApplyEndToEnd(t *testing.T) {
 			t.Errorf("%s skip = %q, want %q", title, skips[title], want)
 		}
 	}
+	// Three more held for their paths, one at a path already held.
+	more := *plan
+	more.Routes = append(slices.Clone(plan.Routes), Route{Skip: "x", NoCheckout: "/y"}, Route{Skip: "x", NoCheckout: "/y"}, Route{Skip: "x", Untracked: "/z"})
+	if none, untracked, n := more.Unplaced(); n != 4 || len(none) != 2 || !strings.HasPrefix(none[0], "/") || none[1] != "/y" || strings.Join(untracked, ",") != "/z" {
+		t.Errorf("unplaced = %v and %v, %d proposals", none, untracked, n)
+	}
 
 	res, err := f.applier.Run(ctx, plan)
 	if err != nil {
@@ -433,6 +440,102 @@ func TestApplyNothingChangedDropsBranches(t *testing.T) {
 	}
 	if unreported != 2 {
 		t.Errorf("outcomes = %+v, want the two unreported proposals named", res.Outcomes)
+	}
+}
+
+// A live file its repo doesn't track is held back, whatever kind of
+// proposal would change it, since the change would commit it as a new file.
+// One that doesn't exist yet is the proposal's to create.
+func TestPlanHoldsUntrackedFiles(t *testing.T) {
+	f := newApplyFixture(t, `## Proposals
+
+### add: Branch first
+- target: ~/dotfiles/.claude/CLAUDE.md
+- rule: Branch first.
+
+### add: A private rule
+- target: ~/dotfiles/private.md
+- rule: Keep it here.
+
+### add: Ignored too
+- target: ~/dotfiles/ignored.md
+- rule: Keep it here.
+
+### skill: Changed skill
+- target: ~/kit/skills/mine/SKILL.md
+- rule: steps
+
+### skill: New skill
+- name: fresh
+- rule: steps
+
+### graduate: Existing script
+- target: ~/kit/bin/mine
+- replaces: r-0001
+- rule: sketch
+
+### graduate: New script
+- target: ~/kit/bin/fresh
+- replaces: r-0001
+- rule: sketch
+
+### graduate: A rule in an untracked file
+- target: ~/kit/bin/other
+- replaces: r-0009
+- rule: sketch
+
+### graduate: Ask before a push
+- replaces: r-0007
+- enforce: permission
+- permission: ask Bash(git push:*)
+- rule: none
+`)
+	private, ignored := filepath.Join(f.dot, "private.md"), filepath.Join(f.dot, "ignored.md")
+	skill, script := filepath.Join(f.kit, "skills", "mine", "SKILL.md"), filepath.Join(f.kit, "bin", "mine")
+	settings := filepath.Join(f.dot, ".claude", "settings.json")
+	for _, p := range []string{private, ignored, skill, script} {
+		writeFile(t, p, "- mine alone\n")
+	}
+	writeFile(t, settings, "{}\n")
+	// Ignore rules that match everything, as in a dotfiles repo, must not
+	// hold back a file that doesn't exist yet.
+	writeFile(t, filepath.Join(f.kit, ".git", "info", "exclude"), "*\n")
+	writeFile(t, filepath.Join(f.dot, ".git", "info", "exclude"), "ignored.md\n")
+	a := f.applier
+	a.Targets = []string{"~/dotfiles/.claude/CLAUDE.md", "~/dotfiles/private.md", "~/dotfiles/ignored.md"}
+	a.Settings = settings
+	a.Ledger.Rules = append(a.Ledger.Rules, Rule{ID: "r-0009", Target: private, Text: "mine alone"})
+
+	plan, err := a.Plan(context.Background(), f.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"Branch first": "", "A private rule": private, "Ignored too": ignored,
+		"Changed skill": skill, "New skill": "",
+		"Existing script": script, "New script": "", "A rule in an untracked file": private,
+		"Ask before a push": settings,
+	}
+	for _, r := range plan.Routes {
+		if r.Untracked != want[r.Title] || (r.Skip == "") != (r.Untracked == "") || r.NoCheckout != "" {
+			t.Errorf("%s: untracked %q, skip %q; want %q", r.Title, r.Untracked, r.Skip, want[r.Title])
+		}
+		// A graduate edits the target that holds its rule, not a bystander
+		// git doesn't track.
+		if r.Title == "New script" && strings.Join(r.Edit, ",") != filepath.Join(f.dot, ".claude", "CLAUDE.md") {
+			t.Errorf("the graduate edits %v", r.Edit)
+		}
+	}
+	if none, untracked, n := plan.Unplaced(); len(none) != 0 || n != 6 || len(untracked) != 5 {
+		t.Errorf("unplaced = %v, %v, %d proposals", none, untracked, n)
+	}
+
+	// Tracked, the same files go ahead.
+	gitIn(t, f.dot, "add", "-f", "-A")
+	gitIn(t, f.dot, "add", "-f", "ignored.md")
+	gitIn(t, f.kit, "add", "-f", "skills", "bin")
+	if plan, err = a.Plan(context.Background(), f.run); err != nil || plan.Ready() != len(want) {
+		t.Errorf("tracked: %d ready, %v: %+v", plan.Ready(), err, plan.Routes)
 	}
 }
 

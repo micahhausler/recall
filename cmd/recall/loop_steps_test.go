@@ -71,6 +71,10 @@ func TestApplyAndRunEventOrder(t *testing.T) {
 		{"nothing to apply", func(t *testing.T, f *hookFixture) string {
 			return runDir(t, f, map[string]string{"proposals.md": "## Proposals\n"})
 		}, []string{"Planned", "NothingToApply", "Applied"}, true, false},
+		{"unplaced", func(t *testing.T, f *hookFixture) string {
+			f.env.settings.Learn.Skills = filepath.Join(f.home, "skills")
+			return runDir(t, f, map[string]string{"proposals.md": "## Proposals\n\n### skill: Ask first\n- name: ask-first\n- evidence: c-0001\n"})
+		}, []string{"Planned", "NothingToApply", "Applied", "Unplaced"}, false, false},
 		{"applied", reduced, []string{"Planned", "Applied"}, true, false},
 		{"ledger save fails", func(t *testing.T, f *hookFixture) string {
 			dir := reduced(t, f)
@@ -105,7 +109,9 @@ func TestApplyAndRunEventOrder(t *testing.T) {
 			env, got := recorded(f)
 			var done, already bool
 			if dir == "" {
-				done, err = loop.Run(context.Background(), env, loop.ReduceOptions{Runner: f.runner})
+				var res loop.RunResult
+				res, err = loop.Run(context.Background(), env, loop.ReduceOptions{Runner: f.runner})
+				done = res.Done
 			} else {
 				var res loop.ApplyResult
 				res, err = loop.Apply(context.Background(), env, dir, false)

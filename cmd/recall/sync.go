@@ -67,6 +67,7 @@ const (
 	resultNotDue  = "not due"
 	resultSkipped = "skipped"
 	resultFailed  = "failed"
+	resultHeld    = "held" // the rest of the step ran; nothing failed
 	resultNotRun  = "not run"
 )
 
@@ -304,6 +305,7 @@ func uploadObservations(ctx context.Context, env *archiveEnv) (int, error) {
 // proposeStep proposes on the proposing machine at most once per
 // proposeGap, through two stamps: hook-learn.stamp marks a settled run, and
 // hook-learn-tried.stamp marks a try. force skips both, never the claim.
+// A run that held proposals no git checkout could take isn't settled.
 func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, force bool) (result, detail string) {
 	say := func(result, detail string) (string, string) {
 		fmt.Printf("propose: %s; %s\n", result, scrubOut(detail))
@@ -321,7 +323,7 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 			return say(resultNotDue, "proposals last ran "+stampTime(done)+"; a sync within 22 hours of that skips them")
 		}
 		if !state.Due(tried, proposeGap, now) {
-			return say(resultNotDue, "the last try at "+stampTime(tried)+" didn't finish; a sync within 22 hours of it skips proposals")
+			return say(resultNotDue, "proposals were last tried "+stampTime(tried)+"; a sync within 22 hours of that skips them")
 		}
 	}
 	if err := loop.Waiting(env.loop()); err != nil {
@@ -330,12 +332,17 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 	if err := state.Touch(tried, now); err != nil {
 		fmt.Fprintf(os.Stderr, "recall: propose: recording this try: %v; the next sync may try again before 22 hours pass\n", err)
 	}
-	code, settled := learnRun(ctx, env, runner, "", loop.Window{}, false)
-	if code != 0 {
+	res, err := loop.Run(ctx, env.loop(), loop.ReduceOptions{Runner: runner})
+	if err != nil {
+		failStep(env, err)
 		fmt.Println("propose: failed; the next sync 22 hours or more from now tries again")
-		return resultFailed, fmt.Sprintf("exit %d", code)
+		return resultFailed, firstLine(err)
 	}
-	if settled {
+	if res.Unplaced.Proposals > 0 {
+		fmt.Println("propose: held; the next sync 22 hours or more from now tries again")
+		return resultHeld, unplacedText(res.Unplaced, env.home)
+	}
+	if res.Done {
 		if err := state.Touch(done, now); err != nil {
 			fmt.Fprintf(os.Stderr, "recall: propose: recording this run: %v; the next sync proposes again\n", err)
 		}

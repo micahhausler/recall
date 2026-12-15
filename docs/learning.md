@@ -114,7 +114,12 @@ The apply makes both edits in one change, so the owner reviews the trade as one 
 Nothing it does writes a live file.
 The reduce proposes and the apply edits, as two stages behind one command.
 
-- **The binary routes each proposal before a model sees it** and holds back one that is off target, reuses a taken name, or lands outside a git checkout.
+- **The binary routes each proposal before a model sees it** and holds back one that is off target, reuses a taken name, lands outside a git checkout, or changes a live file git doesn't track.
+- **A proposal whose file git can't take is held, and nothing fails.** The file is outside any checkout, or it exists and its repo doesn't track it, so the change would commit a file the owner may keep out of the repo.
+  A file that doesn't exist yet goes through.
+  The rest of the run goes out for review, and `recall propose` and `recall sync` exit 0.
+  Both print the paths and the fix for each cause, and `recall status` shows `propose held` with them after a sync.
+  The next sync 22 hours or more later proposes again, and a proposal already waiting for review is never sent twice.
 - **`proposals.md` is the contract between them.** The owner can read it, `--dry-run` stops at it, and a failed apply retries from it without re-running the reduce.
 - **The model that decides what to change never holds the pen.** The reduce runs with no tools, and the apply edits only staged git worktrees.
 - **Each repo gets a fresh worktree** on a `learn-<host>-<date>` branch, so two machines that propose the same day never share one.

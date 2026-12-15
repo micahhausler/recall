@@ -147,6 +147,8 @@ type runFacts struct {
 	ran  bool
 	when time.Time
 	note string
+	// details say why each step of the whole sync failed or held proposals.
+	details []string
 }
 
 type importFacts struct {
@@ -262,9 +264,40 @@ func gatherStatus(ctx context.Context, env *archiveEnv, d statusDeps) statusFact
 	return f
 }
 
+// lastRunFacts is the one place status learns when a step last ran.
 func lastRunFacts(env *archiveEnv, src runSource) runFacts {
-	when, note, ran := lastRun(env, src)
-	return runFacts{ran: ran, when: when, note: note}
+	switch {
+	case src.job != "":
+		when, note, ran := lastJobRun(filepath.Join(recur.StateDir(env.home), src.job+".log"))
+		return runFacts{ran: ran, when: when, note: note}
+	case src.syncStep != "":
+		return lastSyncRun(env, src.syncStep)
+	}
+	return runFacts{}
+}
+
+// lastSyncRun is one step of the last `recall sync`, or all of it.
+func lastSyncRun(env *archiveEnv, name string) runFacts {
+	st, ok := loadSyncState(config.SyncStatePath(env.home))
+	if !ok {
+		return runFacts{}
+	}
+	if name != syncAll {
+		for _, step := range st.Steps {
+			if step.Step == name {
+				return runFacts{ran: true, when: step.Time, note: ", " + step.Result}
+			}
+		}
+		return runFacts{}
+	}
+	var parts, details []string
+	for _, step := range st.Steps {
+		parts = append(parts, step.Step+" "+step.Result)
+		if step.Detail != "" && (step.Result == resultFailed || step.Result == resultHeld) {
+			details = append(details, step.Step+": "+step.Detail)
+		}
+	}
+	return runFacts{ran: true, when: st.Started, note: ": " + strings.Join(parts, ", "), details: details}
 }
 
 // statusPrinter writes status lines, each label in a column of ten.
@@ -434,6 +467,9 @@ func (f statusFacts) printSteps(p statusPrinter) {
 func (f statusFacts) printSync(p statusPrinter) {
 	if f.sync.ran {
 		p.line("sync:", "last run %s%s", p.at(f.sync.when), f.sync.note)
+		for _, d := range f.sync.details {
+			p.more("%s", scrubStatus(d, p.home))
+		}
 	} else {
 		p.line("sync:", "never run; `recall sync` runs each step that's due")
 	}
@@ -514,33 +550,6 @@ type runSource struct {
 
 // syncAll is the whole last sync, as a syncStep.
 const syncAll = "*"
-
-// lastRun is the one place status learns when a step last ran.
-func lastRun(env *archiveEnv, src runSource) (when time.Time, note string, ok bool) {
-	switch {
-	case src.job != "":
-		return lastJobRun(filepath.Join(recur.StateDir(env.home), src.job+".log"))
-	case src.syncStep != "":
-		st, ok := loadSyncState(config.SyncStatePath(env.home))
-		if !ok {
-			return time.Time{}, "", false
-		}
-		if src.syncStep == syncAll {
-			var parts []string
-			for _, step := range st.Steps {
-				parts = append(parts, step.Step+" "+step.Result)
-			}
-			return st.Started, ": " + strings.Join(parts, ", "), true
-		}
-		for _, step := range st.Steps {
-			if step.Step == src.syncStep {
-				return step.Time, ", " + step.Result, true
-			}
-		}
-		return time.Time{}, "", false
-	}
-	return time.Time{}, "", false
-}
 
 // lastJobRun reads the newest start marker in a job's log and its exit.
 func lastJobRun(path string) (when time.Time, note string, ok bool) {

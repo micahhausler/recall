@@ -17,15 +17,18 @@ import (
 
 // ApplyResult is how an apply settled.
 type ApplyResult struct {
-	Done    bool   // applied, or nothing to apply
-	Already bool   // an earlier apply finished this run
-	Input   string // dry run only
+	Done     bool   // applied, or nothing to apply, with nothing unplaced
+	Already  bool   // an earlier apply finished this run
+	Input    string // dry run only
+	Unplaced Unplaced
 }
 
 // Apply applies one reduce run. Done reports whether the run is settled:
 // it applied, or there was genuinely nothing to apply; a run an earlier
 // apply already finished is not this run's success, so a caller pacing
-// itself by the result never counts a dropped run as done.
+// itself by the result never counts a dropped run as done. Neither is a run
+// with proposals held back for where their files are: the rest applied, and
+// Unplaced names those paths.
 func Apply(ctx context.Context, env *Env, dir string, dryRun bool) (ApplyResult, error) {
 	if !dryRun {
 		var release func()
@@ -96,7 +99,11 @@ func (in *inputs) apply(ctx context.Context, dir string, dryRun bool) (ApplyResu
 	if err := errors.Join(err, perr); err != nil {
 		return ApplyResult{}, err
 	}
-	return ApplyResult{Done: true}, nil
+	var un Unplaced
+	if un.NoCheckout, un.Untracked, un.Proposals = plan.Unplaced(); un.Proposals > 0 {
+		env.emit(un)
+	}
+	return ApplyResult{Done: un.Proposals == 0, Unplaced: un}, nil
 }
 
 // gates builds the checks the reduce and the apply share (learn.Gates)
