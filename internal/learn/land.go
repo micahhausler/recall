@@ -89,6 +89,7 @@ func (a *Applier) land(ctx context.Context, plan *Plan, res *ApplyResult, m mapp
 	if a.Check != "" {
 		cmd := exec.CommandContext(ctx, "sh", "-c", a.Check)
 		cmd.Dir = w.Dir
+		cmd.Env = review.Environ()
 		cmd.Stdin = strings.NewReader(diff)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			l.Error = fmt.Sprintf("learn.check failed (%v); the change is staged in %s: %s", err, w.Dir, strings.TrimSpace(string(out)))

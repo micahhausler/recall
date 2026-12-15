@@ -162,7 +162,7 @@ func TestRepoNoteEndToEnd(t *testing.T) {
 	base := review.Resolve(t.TempDir())
 	notes := liveRepo(t, base, "notes", map[string]string{"CLAUDE.md": "# Notes\n", "repo-notes/README.md": "Repo notes.\n"})
 	upstream := liveRepo(t, base, "upstream", map[string]string{"CLAUDE.md": "# Upstream\n", "main.go": "package main\n"})
-	repo, err := DiscoverRepo(notes, testLayout)
+	repo, err := DiscoverRepo(context.Background(), notes, testLayout)
 	if err != nil {
 		t.Fatal(err)
 	}

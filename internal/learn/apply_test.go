@@ -460,6 +460,26 @@ func TestApplyCheckHoldsChange(t *testing.T) {
 	}
 }
 
+// learn.check reads the worktree's repo even when recall runs from another
+// repo's hook.
+func TestApplyCheckSeesItsOwnRepo(t *testing.T) {
+	ctx := context.Background()
+	f := newApplyFixture(t, "### add: Branch first\n- target: ~/dotfiles/.claude/CLAUDE.md\n- rule: Branch first.\n")
+	seen := filepath.Join(f.home, "seen")
+	f.applier.Check = "git rev-parse --absolute-git-dir >" + seen
+	t.Setenv("GIT_DIR", filepath.Join(f.kit, ".git"))
+	plan, err := f.applier.Plan(ctx, f.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.applier.Run(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(seen); !strings.HasPrefix(string(got), f.dot+"/.git/") {
+		t.Errorf("learn.check read %q, want %s", got, f.dot)
+	}
+}
+
 func TestApplyModelFailureCleansUp(t *testing.T) {
 	ctx := context.Background()
 	f := newApplyFixture(t, mixedProposals)

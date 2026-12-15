@@ -35,7 +35,7 @@ func Repos(ctx context.Context, env *Env) ([]learn.Repo, error) {
 			continue
 		}
 		seen[root] = true
-		repo, err := learn.DiscoverRepo(root, RepoLayout())
+		repo, err := learn.DiscoverRepo(ctx, root, RepoLayout())
 		if err != nil {
 			return nil, fmt.Errorf("learn.repos: %s: %w", config.Tilde(path, env.Home), err)
 		}
