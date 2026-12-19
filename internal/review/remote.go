@@ -14,8 +14,27 @@ var scpRemoteRE = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):(.+)$`)
 func RemoteSlug(remote string) string {
 	remote = strings.TrimSpace(remote)
 	var host, path string
-	if u, err := url.Parse(remote); err == nil && u.Scheme != "" && u.Host != "" {
+	u, err := url.Parse(remote)
+	if err == nil && u.Scheme != "" && u.Host != "" {
 		host, path = u.Hostname(), u.Path
+	} else if _, rest, isURL := strings.Cut(remote, "://"); err != nil && isURL {
+		// A URL git takes and net/url refuses, such as one with a raw % in
+		// its password: drop the user and password by hand.
+		authority, p, _ := strings.Cut(rest, "/")
+		if strings.Contains(p, "@") {
+			return ""
+		}
+		host = authority[strings.LastIndex(authority, "@")+1:]
+		if v6, _, ok := strings.Cut(strings.TrimPrefix(host, "["), "]"); ok && strings.HasPrefix(host, "[") {
+			host = v6 // an IPv6 literal, as Hostname gives it
+		} else {
+			host, _, _ = strings.Cut(host, ":")
+		}
+		// No query or fragment, as u.Path has none.
+		if i := strings.IndexAny(p, "?#"); i >= 0 {
+			p = p[:i]
+		}
+		path = p
 	} else if m := scpRemoteRE.FindStringSubmatch(remote); m != nil {
 		host, path = m[1], m[2]
 	} else {

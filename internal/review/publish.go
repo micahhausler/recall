@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -176,6 +177,11 @@ func (p *PR) Publish(ctx context.Context, c Change) (string, error) {
 	if w.Remote == "" {
 		return "", fmt.Errorf("%s has no origin remote to open a pull request on; set learn.review = \"branch\"", w.Repo)
 	}
+	// A base that isn't origin's is the checked-out branch, unpushed
+	// commits included: nothing is pushed or opened against it.
+	if !strings.HasPrefix(w.Base, w.Remote+"/") {
+		return "", fmt.Errorf("%s: can't tell %s's default branch, so a pull request has no base to merge into; name it with git remote set-head %s <branch>", w.Repo, w.Remote, w.Remote)
+	}
 	slug := originSlug(ctx, w)
 	// Without credentials the push goes to origin as the machine's own
 	// login. With them it goes to origin's HTTPS URL, named outright so the
@@ -285,6 +291,11 @@ func (p *PR) requestReview(ctx context.Context, where, login string, env []strin
 // view runs gh pr view on a published pull request, as the credentials
 // when there are any.
 func (p *PR) view(ctx context.Context, where, fields string) ([]byte, error) {
+	// where is a pull request URL, never an option to gh, nor a number or
+	// branch gh would look up in the repo it happens to run in.
+	if u, err := url.Parse(strings.TrimSpace(where)); err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("gh pr view %s: not a pull request URL", where)
+	}
 	var env []string
 	if p.Credentials != nil {
 		slug, ok := pullRequestSlug(where)
@@ -370,8 +381,10 @@ func (Branch) Publish(ctx context.Context, c Change) (string, error) {
 // Verdict reads the branch's fate from history: its commit reachable from
 // the base is merged, the branch still there is pending, and the branch
 // deleted without merging is closed. A squash or cherry-pick looks closed,
-// so merge the branch itself. A repo git can't read, such as one whose
-// review.repos entry is gone, is an error, never a verdict.
+// so merge the branch itself. A checkout that never held the commit, such
+// as another machine's at the same path, leaves the change pending. A repo
+// git can't read, such as one whose review.repos entry is gone, is an
+// error, never a verdict.
 func (b Branch) Verdict(ctx context.Context, p Published) (Verdict, string, error) {
 	if p.Commit == "" {
 		return Pending, "", nil
@@ -380,10 +393,19 @@ func (b Branch) Verdict(ctx context.Context, p Published) (Verdict, string, erro
 		return "", "", fmt.Errorf("%s: can't read its review branches; restore the checkout, or its review.repos entry if its git directory is elsewhere: %w", p.Repo, err)
 	}
 	bases := []string{p.Base}
-	if _, local, ok := strings.Cut(p.Base, "/"); ok {
+	if remote, local, ok := strings.Cut(p.Base, "/"); ok && b.Git.remoteBase(ctx, p.Repo, p.Base, remote) {
 		bases = append(bases, local) // the owner may merge into the local branch
 	}
+	if !slices.ContainsFunc(bases, func(base string) bool { return b.Git.exists(ctx, p.Repo, base) }) {
+		bases = append(bases, "HEAD") // the base is gone: judge by what is checked out
+	}
 	for _, base := range bases {
+		if base == "HEAD" {
+			// Reading the review branch is not a merge.
+			if ref, err := b.Git.git(ctx, p.Repo, "symbolic-ref", "-q", "HEAD"); err == nil && ref == "refs/heads/"+p.Branch {
+				continue
+			}
+		}
 		if b.Git.exists(ctx, p.Repo, base) {
 			if _, err := b.Git.git(ctx, p.Repo, "merge-base", "--is-ancestor", p.Commit, base); err == nil {
 				return Merged, "", nil
@@ -393,7 +415,23 @@ func (b Branch) Verdict(ctx context.Context, p Published) (Verdict, string, erro
 	if b.Git.exists(ctx, p.Repo, "refs/heads/"+p.Branch) {
 		return Pending, "", nil
 	}
+	if _, err := b.Git.git(ctx, p.Repo, "cat-file", "-e", p.Commit+"^{commit}"); err != nil {
+		return Pending, "", nil // the change waits where it was made
+	}
 	return Closed, "", nil
+}
+
+// isRemote reports whether name is one of the repo's remotes.
+func (g GitDirs) isRemote(ctx context.Context, root, name string) bool {
+	_, err := g.git(ctx, root, "config", "--get", "remote."+name+".url")
+	return err == nil
+}
+
+// remoteBase reports whether base, like origin/main, names a remote's
+// branch: its first segment is a remote, or was one that is gone with its
+// refs. Any other base with a slash is a local branch's whole name.
+func (g GitDirs) remoteBase(ctx context.Context, root, base, remote string) bool {
+	return g.isRemote(ctx, root, remote) || !g.exists(ctx, root, base)
 }
 
 // MergeRange names what one merged change added to its base: the commit
@@ -451,12 +489,14 @@ func (g GitDirs) RuleLanded(ctx context.Context, p Published, rule string, scope
 		return false, false
 	}
 	bases := []string{p.Base}
-	if remote, local, isRemote := strings.Cut(p.Base, "/"); isRemote {
+	if remote, local, cut := strings.Cut(p.Base, "/"); cut && g.remoteBase(ctx, p.Repo, p.Base, remote) {
 		// The merge may have happened on the remote, as a pull request does;
 		// read it fresh. When the remote can't be read, judge by local refs
 		// alone rather than by a stale remote-tracking ref.
-		if _, err := g.git(ctx, p.Repo, "fetch", "-q", remote); err != nil {
-			bases = bases[:0]
+		if g.isRemote(ctx, p.Repo, remote) {
+			if _, err := g.git(ctx, p.Repo, "fetch", "-q", remote); err != nil {
+				bases = bases[:0]
+			}
 		}
 		bases = append(bases, local)
 	}
@@ -472,7 +512,8 @@ func (g GitDirs) RuleLanded(ctx context.Context, p Published, rule string, scope
 			}
 		}
 		bullet := "^[-*][[:space:]]+" + regexp.QuoteMeta(rule) + "$"
-		if _, err := g.git(ctx, p.Repo, "grep", "-q", "-E", "-e", bullet, b); err == nil {
+		// The -- keeps a path named like the base from making it ambiguous.
+		if _, err := g.git(ctx, p.Repo, "grep", "-q", "-E", "-e", bullet, b, "--"); err == nil {
 			return true, true
 		}
 	}
