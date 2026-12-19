@@ -8,7 +8,9 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -174,6 +176,81 @@ func TestTokenFillsInAMinimalConfig(t *testing.T) {
 	if after, _ := os.ReadFile(config.Path(f.env.home, testName)); string(after) != string(before) {
 		t.Error("token rewrote the config")
 	}
+}
+
+// A token minted for an answer that is never printed doesn't stay live:
+// the lookups a minimal config needs can fail after the mint.
+func TestTokenEndsATokenItNeverPrints(t *testing.T) {
+	f := newFixture(t)
+	f.configured(config.Config{})
+	f.github.NoBot = true
+	if code := f.token(request); code != 1 || f.stdout.Len() != 0 || !strings.Contains(f.stderr.String(), "rate limit") {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want exit 1 and the failed lookup", code, f.stdout, f.stderr)
+	}
+	if minted, live := len(f.github.Requests), len(f.github.Live()); minted != 1 || live != 0 {
+		t.Errorf("%d minted, %d left live; want 1 and 0", minted, live)
+	}
+	f.noTokenOnStderr()
+	// One that can't be ended is named beside the lookup.
+	f.github.NoRevoke = true
+	if code := f.token(request); code != 1 || f.stdout.Len() != 0 || !strings.Contains(f.stderr.String(), "rate limit") || !strings.Contains(f.stderr.String(), "revoking a token") {
+		t.Errorf("unrevoked: exit %d, stdout %q, stderr %q; want exit 1 and both failures", code, f.stdout, f.stderr)
+	}
+	f.noTokenOnStderr()
+}
+
+// fullWriter is a stdout that takes nothing, like a full disk.
+type fullWriter struct{}
+
+func (fullWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+// A token whose answer can't be written doesn't stay live either.
+func TestTokenEndsATokenItCantWrite(t *testing.T) {
+	f := newFixture(t)
+	f.configured(config.Config{AppID: 7, Slug: "recall-you", BotUserID: 4242, Owner: "you"})
+	f.env.stdout = fullWriter{}
+	if code := f.token(request); code != 1 || !strings.Contains(f.stderr.String(), "no space left") {
+		t.Fatalf("exit %d, stderr %q; want exit 1 and the failed write", code, f.stderr)
+	}
+	if minted, live := len(f.github.Requests), len(f.github.Live()); minted != 1 || live != 0 {
+		t.Errorf("%d minted, %d left live; want 1 and 0", minted, live)
+	}
+	f.noTokenOnStderr()
+	// One that can't be ended is named beside the write.
+	f.github.NoRevoke = true
+	if code := f.token(request); code != 1 || !strings.Contains(f.stderr.String(), "no space left") || !strings.Contains(f.stderr.String(), "revoking a token") {
+		t.Errorf("unrevoked: exit %d, stderr %q; want exit 1 and both failures", code, f.stderr)
+	}
+	f.noTokenOnStderr()
+}
+
+// An interrupt during the lookup that follows the mint still ends the
+// token.
+func TestTokenEndsATokenAfterAnInterrupt(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	github := f.github.Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The interrupt arrives while GitHub is asked for the bot user.
+		if strings.HasPrefix(r.URL.Path, "/users/") {
+			cancel()
+			<-r.Context().Done()
+			return
+		}
+		github.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	f.env.api, f.env.client = srv.URL, srv.Client()
+	f.configured(config.Config{AppID: 7, Slug: "recall-you", Owner: "you"})
+	f.env.execInfo = request
+	if code := f.env.run(ctx, []string{"token"}); code != 1 || f.stdout.Len() != 0 {
+		t.Fatalf("exit %d, %d bytes on stdout; want exit 1 and nothing printed", code, f.stdout.Len())
+	}
+	if minted, live := len(f.github.Requests), len(f.github.Live()); minted != 1 || live != 0 {
+		t.Errorf("%d minted, %d left live; want 1 and 0", minted, live)
+	}
+	f.noTokenOnStderr()
 }
 
 // A failure exits non-zero with the reason on stderr and nothing on

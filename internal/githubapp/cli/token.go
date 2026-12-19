@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"time"
 
 	credentialsv1 "github.com/micahhausler/recall/api/credentials/v1"
 	"github.com/micahhausler/recall/api/credentials/v1/command"
@@ -20,6 +21,9 @@ import (
 // requested repository, with what every token uses plus the asked
 // permissions the config's extra_permissions hold.
 func (e *env) token(ctx context.Context, asked map[string]string) error {
+	// minted is the token the answer holds, and by the App that ends it.
+	var minted *app.Token
+	var by *app.App
 	err := command.Run(ctx, e.execInfo, e.stdout, func(ctx context.Context, req command.Request) (credentialsv1.Status, error) {
 		none := credentialsv1.Status{}
 		if req.Host != "github.com" {
@@ -47,18 +51,38 @@ func (e *env) token(ctx context.Context, asked map[string]string) error {
 		// A config written by hand may lack what GitHub can tell us; ask,
 		// but don't write: this command only reads.
 		if err := describe(ctx, a, cfg, t.Value); err != nil {
-			return none, err
+			// Nothing is printed, so the token ends here.
+			return none, end(ctx, a, t, err)
 		}
 		bot := app.User{ID: cfg.BotUserID, Login: cfg.Slug + "[bot]"}
 		botName, botEmail := bot.CommitIdentity()
+		minted, by = &t, a
 		return credentialsv1.Status{
 			Token: t.Value, ExpirationTimestamp: &t.Expires,
 			CommitIdentity: &credentialsv1.CommitIdentity{Name: botName, Email: botEmail},
 			Owner:          cfg.Owner,
 		}, nil
 	})
+	if err != nil && minted != nil {
+		// The answer wasn't written, so the token ends here.
+		err = end(ctx, by, *minted, err)
+	}
 	if errors.Is(err, command.ErrTerminal) {
 		return fmt.Errorf("%w, or run `status` to check the App without showing one", err)
+	}
+	return err
+}
+
+// revokeTimeout bounds the revoke of a token nothing printed.
+const revokeTimeout = 10 * time.Second
+
+// end revokes a token nothing printed and returns err, joined with the
+// revoke's own failure. An interrupt doesn't stop the revoke.
+func end(ctx context.Context, a *app.App, t app.Token, err error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
+	if rerr := a.Revoke(ctx, t); rerr != nil {
+		err = errors.Join(err, rerr)
 	}
 	return err
 }
