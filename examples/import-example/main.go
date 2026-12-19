@@ -98,6 +98,9 @@ func run(ctx context.Context, args []string, info string, stdout, stderr io.Writ
 }
 
 func write(out *command.Output, id string, evs []eventsv1.Event) error {
+	if len(evs) == 0 {
+		return nil // nothing to map
+	}
 	s, err := out.Session(id)
 	if err != nil {
 		return err
@@ -160,7 +163,9 @@ func seconds(s float64) string {
 func millis(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) }
 
 // flatEvents maps one flat session, sorted by event time, since a tool
-// message's call and result happen at its start and end.
+// message's call and result happen at its start and end. A tool message
+// with no start takes its message's time, and one with no end has no
+// result yet, unless it failed.
 func flatEvents(s flatSession) []eventsv1.Event {
 	type timed struct {
 		at time.Time
@@ -187,13 +192,23 @@ func flatEvents(s flatSession) []eventsv1.Event {
 			}
 			var raw map[string]any
 			json.Unmarshal(c.RawInput, &raw)
+			started := seconds(m.SentAt)
+			if c.StartedAt != 0 {
+				started = millis(c.StartedAt)
+			}
 			if skill, ok := raw["skillName"].(string); ok && skill != "" {
-				add(millis(c.StartedAt), eventsv1.Event{Kind: eventsv1.SkillInvoked, Role: "assistant", Skill: skill})
+				add(started, eventsv1.Event{Kind: eventsv1.SkillInvoked, Role: "assistant", Skill: skill})
 				continue
 			}
 			tool, input := toolOf(c, raw)
-			add(millis(c.StartedAt), eventsv1.Event{Kind: eventsv1.ToolCall, Role: "assistant", Tool: tool, Input: input})
-			add(millis(c.CompletedAt), eventsv1.Event{Kind: eventsv1.ToolResult, Role: "assistant", Tool: tool, Input: input,
+			add(started, eventsv1.Event{Kind: eventsv1.ToolCall, Role: "assistant", Tool: tool, Input: input})
+			ended := started
+			if c.CompletedAt != 0 {
+				ended = millis(c.CompletedAt)
+			} else if c.Status != "failed" {
+				continue // no result yet
+			}
+			add(ended, eventsv1.Event{Kind: eventsv1.ToolResult, Role: "assistant", Tool: tool, Input: input,
 				OK: eventsv1.Bool(c.Status != "failed"), Text: outputText(c.RawOutput)})
 		}
 	}
@@ -315,14 +330,20 @@ type block struct {
 const rootSentinel = "00000000-0000-4000-8000-000000000000"
 
 // treeEvents maps one conversation: every branch, parents before children,
-// with each message's id and its parent's.
+// with each message's id and its parent's. A message that maps to no event
+// passes its parent on to its replies.
 func treeEvents(c conversation) []eventsv1.Event {
 	var evs []eventsv1.Event
+	silent := map[string]string{}
 	for _, m := range c.Messages {
 		parent := m.Parent
 		if parent == rootSentinel {
 			parent = ""
 		}
+		if p, ok := silent[parent]; ok {
+			parent = p
+		}
+		before := len(evs)
 		base := eventsv1.Event{MessageID: m.UUID, ParentID: parent}
 		at := func(b block) string {
 			if b.Start != "" {
@@ -341,6 +362,8 @@ func treeEvents(c conversation) []eventsv1.Event {
 				e := base
 				e.Timestamp, e.Kind, e.Role, e.Text = m.CreatedAt, eventsv1.UserPrompt, "user", strings.Join(texts, "\n\n")
 				evs = append(evs, e)
+			} else {
+				silent[m.UUID] = parent
 			}
 			continue
 		}
@@ -374,6 +397,9 @@ func treeEvents(c conversation) []eventsv1.Event {
 				continue
 			}
 			evs = append(evs, e)
+		}
+		if len(evs) == before {
+			silent[m.UUID] = parent
 		}
 	}
 	return evs

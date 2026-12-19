@@ -185,9 +185,15 @@ func (s *syncRun) imports(ctx context.Context, claim string, claimErr error,
 			s.record(step, resultSkipped, why)
 			continue
 		}
-		if err := runImport(ctx, s.env, name, importFlags{}, newSource); err != nil {
+		res, err := runImport(ctx, s.env, name, importFlags{}, newSource)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "recall: import %s: %v\n", name, err)
 			s.record(step, resultFailed, firstLine(err))
+			continue
+		}
+		if n := len(res.Held); n > 0 {
+			// since stays put until --replace.
+			s.record(step, resultHeld, fmt.Sprintf("%d session(s) held as shorter than the stored copy; `recall import %s --replace` accepts them", n, name))
 			continue
 		}
 		s.record(step, resultOK, "")

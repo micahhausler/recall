@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -58,6 +59,16 @@ func helper(mode string) int {
 	case "sleep":
 		fmt.Fprintln(os.Stderr, "starting a long fetch")
 		time.Sleep(time.Minute)
+	case "child":
+		// A child that outlives the plugin and holds its output.
+		child := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
+		child.Env = append(os.Environ(), helperEnv+"=sleep")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		answer(`{"sessions":0}`)
 	case "noanswer":
 	case "notjson":
 		fmt.Println("done!")
@@ -144,6 +155,19 @@ func TestExecTimesOut(t *testing.T) {
 	}
 	if d := time.Since(began); d > 10*time.Second {
 		t.Errorf("the timeout took %s", d)
+	}
+}
+
+// A plugin that exits 0 with an answer keeps it when a child it started
+// still holds its output.
+func TestExecKeepsTheAnswerWhenAChildHoldsItsOutput(t *testing.T) {
+	began := time.Now()
+	status, _, err := fetch(t, &Exec{Command: helperCommand(t, "child"), Timeout: time.Minute})
+	if err != nil || status != (importsv1.Status{}) {
+		t.Errorf("status = %+v, err = %v", status, err)
+	}
+	if d := time.Since(began); d > 10*time.Second {
+		t.Errorf("the run took %s", d)
 	}
 }
 

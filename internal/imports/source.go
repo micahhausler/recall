@@ -107,6 +107,10 @@ func (e *Exec) Fetch(ctx context.Context, spec importsv1.Spec) (importsv1.Status
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	err = cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// It exited 0; something it started still holds its output.
+		err = nil
+	}
 	if cmd.Process != nil {
 		// Nothing it started may keep writing while recall reads.
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
