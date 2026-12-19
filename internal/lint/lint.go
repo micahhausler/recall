@@ -7,6 +7,7 @@ package lint
 import (
 	"bufio"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +48,9 @@ var importRE = regexp.MustCompile(`^@(\S+)$`)
 var linkRE = regexp.MustCompile(`\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 var slashRE = regexp.MustCompile(`^/[a-z0-9][a-z0-9-]*$`)
 var commandishRE = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
+// maxLine is the longest line walk reads.
+const maxLine = 16 << 20
 
 // Run lints the files and every file they pull in, depth first: @imports,
 // the CLAUDE.md way, and links to local Markdown files, the way AGENTS.md
@@ -101,6 +105,7 @@ func (l *Linter) walk(files []string, report func(Finding)) (map[string]bool, er
 		defer f.Close()
 		read[abs] = true
 		sc := bufio.NewScanner(f)
+		sc.Buffer(nil, maxLine)
 		n := 0
 		var imports []string
 		for sc.Scan() {
@@ -111,11 +116,11 @@ func (l *Linter) walk(files []string, report func(Finding)) (map[string]bool, er
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(filepath.Dir(abs), target)
 				}
-				if _, err := os.Stat(target); err != nil {
+				if st, err := os.Stat(target); err != nil {
 					if report != nil && !l.Ignore[target] {
 						report(Finding{abs, n, fmt.Sprintf("import @%s: %s doesn't exist", m[1], target)})
 					}
-				} else {
+				} else if !st.IsDir() {
 					imports = append(imports, target)
 				}
 				continue
@@ -130,17 +135,18 @@ func (l *Linter) walk(files []string, report func(Finding)) (map[string]bool, er
 				if !ok {
 					continue
 				}
-				if _, err := os.Stat(target); err != nil {
+				if st, err := os.Stat(target); err != nil {
 					if report != nil && !l.Ignore[target] {
 						report(Finding{abs, n, fmt.Sprintf("link %s: %s doesn't exist", m[1], target)})
 					}
-				} else if strings.HasSuffix(target, ".md") {
+				} else if strings.HasSuffix(target, ".md") && !st.IsDir() {
 					imports = append(imports, target)
 				}
 			}
 		}
-		if err := sc.Err(); err != nil {
-			return err
+		// Reach keeps a file it read part of, and what that part pulls in.
+		if err := sc.Err(); err != nil && report != nil {
+			return fmt.Errorf("%s: %w", abs, err)
 		}
 		for _, imp := range imports {
 			if err := walk(imp); err != nil {
@@ -164,11 +170,28 @@ func (l *Linter) linkTarget(file, link string) (string, bool) {
 	if link == "" || strings.Contains(link, ":") || strings.ContainsAny(link, "<>*?$") {
 		return "", false
 	}
-	target := l.expand(link)
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(filepath.Dir(file), target)
+	resolve := func(p string) string {
+		p = l.expand(p)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(filepath.Dir(file), p)
+		}
+		return p
+	}
+	target := resolve(link)
+	// A name with a space is linked with URL escapes.
+	if u, err := url.PathUnescape(link); err == nil && u != link {
+		if _, err := os.Stat(target); err != nil {
+			if t := resolve(u); exists(t) {
+				target = t
+			}
+		}
 	}
 	return target, true
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func (l *Linter) lintLine(file string, n int, line string) []Finding {
