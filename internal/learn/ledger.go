@@ -26,8 +26,13 @@ import (
 // A rule's id is stable: rewording the bullet keeps the id, the dates, and
 // the violation history, and records the text it replaced under Supersedes.
 type Rule struct {
-	ID             string   `json:"id"`
-	Target         string   `json:"target"`
+	ID     string `json:"id"`
+	Target string `json:"target"`
+	// Repo is the origin, as host/path, of the repo whose context file or
+	// repo note holds the rule, empty for a file outside every repo. A
+	// machine that holds the repo at another path, or not at all, scopes
+	// the rule by Repo.
+	Repo           string   `json:"repo,omitempty"`
 	Text           string   `json:"text"`
 	TextHash       string   `json:"text_hash"`
 	SourceSessions []string `json:"source_sessions,omitempty"`
@@ -475,7 +480,7 @@ func (l *Ledger) SyncTargets(targets []string, today time.Time) (Sync, error) {
 			res.Reworded++
 		}
 		if r.Target != b.target {
-			r.Target = b.target
+			r.Target, r.Repo = b.target, ""
 			res.Moved++
 		}
 	}

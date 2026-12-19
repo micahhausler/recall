@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/micahhausler/recall/internal/review"
 	"github.com/micahhausler/recall/internal/version"
 	"github.com/micahhausler/recall/internal/wrap"
 )
@@ -204,6 +205,7 @@ func exactly(n int) cobra.PositionalArgs {
 func usageOnly(c *cobra.Command, _ []string) error { return usageError{c, ""} }
 
 func main() {
+	review.UseSystemRemotes()
 	os.Exit(run(os.Args[1:]))
 }
 

@@ -21,11 +21,30 @@ import (
 
 // RepoNotePath is the repo note file for the repo whose origin is remote, as
 // host/path, under dir; empty when remote isn't a key a path can hold.
+// A note an earlier recall keyed by the origin's own case is found by a
+// lowercased origin too.
 func RepoNotePath(dir, remote string) string {
 	if dir == "" || !repoNoteKey(remote) {
 		return ""
 	}
-	return filepath.Join(dir, filepath.FromSlash(remote)+".md")
+	path := filepath.Join(dir, filepath.FromSlash(remote)+".md")
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	cur := dir
+	parts := strings.Split(remote+".md", "/")
+	for _, part := range parts {
+		entries, err := os.ReadDir(cur)
+		if err != nil {
+			return path
+		}
+		i := slices.IndexFunc(entries, func(e os.DirEntry) bool { return strings.EqualFold(e.Name(), part) })
+		if i < 0 {
+			return path
+		}
+		cur = filepath.Join(cur, entries[i].Name())
+	}
+	return cur
 }
 
 // repoNoteKey reports whether remote is a host/path origin whose every
@@ -53,7 +72,7 @@ func repoNoteRemote(dir, path string) string {
 	if err != nil || !strings.HasSuffix(rel, ".md") {
 		return ""
 	}
-	remote := filepath.ToSlash(strings.TrimSuffix(rel, ".md"))
+	remote := strings.ToLower(filepath.ToSlash(strings.TrimSuffix(rel, ".md")))
 	if !repoNoteKey(remote) {
 		return ""
 	}
@@ -107,7 +126,7 @@ func (g *Gates) addRepoNotes(remotes []string) {
 		}
 		known := false
 		for _, r := range g.Repos {
-			known = known || r.Remote == remote
+			known = known || review.SameRemote(r.Remote, remote)
 		}
 		if !known {
 			g.Repos = append(g.Repos[:len(g.Repos):len(g.Repos)], repoNoteRepo(g.RepoNotes, remote))
@@ -150,7 +169,7 @@ func repoNoteRemotes(open []Cluster, loaders []string) []string {
 			continue
 		}
 		for _, ev := range k.Evidence {
-			if slices.Contains(loaders, ev.Harness) && ev.Scope.Remote == k.Repos[0] {
+			if slices.Contains(loaders, ev.Harness) && review.SameRemote(ev.Scope.Remote, k.Repos[0]) {
 				seen[k.Repos[0]] = true
 				out = append(out, k.Repos[0])
 				break

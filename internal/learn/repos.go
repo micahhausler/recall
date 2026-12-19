@@ -233,7 +233,7 @@ func (r Repo) holds(key, home string) bool {
 	if key == "" {
 		return false
 	}
-	if r.Remote != "" && key == r.Remote {
+	if review.SameRemote(r.Remote, key) {
 		return true
 	}
 	if r.RepoNote {
@@ -258,6 +258,39 @@ func (r Repo) Paths() []string {
 type Scoping struct {
 	Repos []Repo
 	Home  string
+	// Readers maps each enabled harness to the files it loads, as
+	// Gates.Readers does. A rule in a file outside every repo then applies
+	// only to the sessions of a harness that loads the file.
+	Readers map[string][]string
+}
+
+// Loads reports whether a session of harness had target in its context.
+// A repo's file is left to Applies. With fewer than two harnesses, a
+// harness whose files aren't known, or a file no harness here loads, every
+// file counts as loaded.
+func (s *Scoping) Loads(harness string, r Rule) bool {
+	target := r.Target
+	if s == nil || len(s.Readers) < 2 || r.Repo != "" || repoOf(s.Repos, target) != nil {
+		return true
+	}
+	files := s.Readers[harness]
+	if len(files) == 0 {
+		return true
+	}
+	// a target another machine wrote: the same file under this home
+	target = normReader(underHome(target, s.Home), s.Home)
+	reads := func(files []string) bool {
+		return slices.ContainsFunc(files, func(f string) bool { return normReader(f, s.Home) == target })
+	}
+	if reads(files) {
+		return true
+	}
+	for _, other := range s.Readers {
+		if reads(other) {
+			return false
+		}
+	}
+	return true
 }
 
 // repoOf returns the repo whose context file path is, or nil for a global
@@ -269,6 +302,46 @@ func repoOf(repos []Repo, path string) *Repo {
 		}
 	}
 	return nil
+}
+
+// AppliesRule reports whether r applies to a session with scope sc: by
+// the repo's origin when the ledger names it, else by r's target.
+func (s *Scoping) AppliesRule(r Rule, sc Scope) bool {
+	if s == nil || r.Repo == "" {
+		return s.Applies(r.Target, sc)
+	}
+	key := sc.Key()
+	if review.SameRemote(r.Repo, key) {
+		return true
+	}
+	// A session with no origin still ran in this machine's checkout of it.
+	for _, repo := range s.Repos {
+		if !repo.RepoNote && review.SameRemote(repo.Remote, r.Repo) && repo.holds(key, s.Home) {
+			return true
+		}
+	}
+	return false
+}
+
+// TagRepos names, on each rule whose target is a listed repo's file here,
+// that repo's origin, so another machine can scope the rule by origin. A target under another machine's home is read
+// under this one's.
+func TagRepos(rules []Rule, repos []Repo, home string) {
+	for i := range rules {
+		r := &rules[i]
+		repo := repoOf(repos, r.Target)
+		target := r.Target
+		if repo == nil {
+			if local := underHome(r.Target, home); local != r.Target {
+				target = review.Resolve(local)
+				repo = repoOf(repos, target)
+			}
+		}
+		if repo == nil || repo.Remote == "" {
+			continue
+		}
+		r.Repo = repo.Remote
+	}
 }
 
 // Applies reports whether a rule in target applies to a session with scope

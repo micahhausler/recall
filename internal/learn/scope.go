@@ -32,10 +32,11 @@ type Scope struct {
 
 // Key names the repo a session ran in: its origin when it has one, since
 // that is the same on every machine, and its path otherwise. Empty means
-// the session ran outside any checkout the map could see.
+// the session ran outside any checkout the map could see. An origin is
+// lowercased, as one an earlier recall stored may not be.
 func (s Scope) Key() string {
 	if s.Remote != "" {
-		return s.Remote
+		return strings.ToLower(s.Remote)
 	}
 	return s.Repo
 }
@@ -219,29 +220,38 @@ func readGitdir(file, dir string) string {
 }
 
 // originOf reads the origin remote's URL from a git config file and returns
-// it as host/path.
+// it as host/path, after the file's own insteadOf rewrites.
 func originOf(config string) string {
 	f, err := os.Open(config)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
-	inOrigin := false
+	section, origin := "", ""
+	insteadOf := map[string]string{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if strings.HasPrefix(line, "[") {
-			inOrigin = strings.Join(strings.Fields(line), " ") == `[remote "origin"]`
+			section = strings.Join(strings.Fields(line), " ")
 			continue
 		}
-		if !inOrigin {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
 			continue
 		}
-		if key, value, ok := strings.Cut(line, "="); ok && strings.TrimSpace(key) == "url" {
-			return review.RemoteSlug(strings.TrimSpace(value))
+		key, value = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value)
+		switch {
+		case section == `[remote "origin"]` && key == "url" && origin == "":
+			origin = value
+		case strings.HasPrefix(section, `[url "`) && strings.HasSuffix(section, `"]`) && key == "insteadof":
+			insteadOf[strings.Trim(value, `"`)] = section[len(`[url "`) : len(section)-len(`"]`)]
 		}
 	}
-	return ""
+	if origin == "" {
+		return ""
+	}
+	return review.RemoteSlugWith(strings.Trim(origin, `"`), insteadOf)
 }
 
 // harnessScope says why an add can't go to its target, if it can't, when
