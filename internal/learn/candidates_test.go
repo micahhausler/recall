@@ -246,3 +246,40 @@ func TestReduceReadsBoundedCandidates(t *testing.T) {
 		t.Errorf("cited candidates = %d, want 2", cited)
 	}
 }
+
+// Candidate text re-tokenizes under each stemmer, but assignments are kept
+// by observation, so a stemmer change keeps every candidate id and lets a
+// new observation that differs only by a silent e join its candidate.
+func TestStemmerChangeKeepsCandidateIDs(t *testing.T) {
+	const (
+		old   = "Generated files are changed only through their generator, never by hand."
+		other = "Tests run with the race detector before a change is called done."
+		fresh = "Never edit a generated file."
+	)
+	oldObs := session("s1", "2026-11-01", old)
+	otherObs := session("s2", "2026-11-02", other)
+	key := func(so SessionObservations) string {
+		return Evidence{Harness: so.Harness, Session: so.Session, Observation: so.Observations[0]}.key()
+	}
+	cl := &CandidateLedger{
+		Candidates: []Candidate{
+			{ID: "c-0001", Category: "correction", Text: old, Created: "2026-11-01"},
+			{ID: "c-0002", Category: "correction", Text: other, Created: "2026-11-02"},
+		},
+		Assigned: map[string]string{key(oldObs): "c-0001", key(otherObs): "c-0002"},
+	}
+	window := append(filler(), oldObs, otherObs, session("s3", "2026-11-05", fresh))
+	byID := map[string]Cluster{}
+	for _, k := range cl.Cluster(window, "2026-08-13", "2026-11-11") {
+		byID[k.ID] = k
+	}
+	if k := byID["c-0001"]; k.Sessions != 2 {
+		t.Errorf("c-0001 sessions = %d, want the old observation and the new file one", k.Sessions)
+	}
+	if k := byID["c-0002"]; k.Sessions != 1 || k.Text != other {
+		t.Errorf("c-0002 = %+v, want it unchanged", k)
+	}
+	if cl.Assigned[key(oldObs)] != "c-0001" || cl.Assigned[key(otherObs)] != "c-0002" {
+		t.Errorf("assignments moved: %+v", cl.Assigned)
+	}
+}

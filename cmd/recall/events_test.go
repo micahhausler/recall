@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/micahhausler/recall/internal/config"
@@ -51,6 +53,34 @@ func TestHarnessForReadsAnArchiveKey(t *testing.T) {
 	} {
 		if got := harnessFor(hs, path).Name(); got != want {
 			t.Errorf("harnessFor(%s) = %s, want %s", path, got, want)
+		}
+	}
+}
+
+// One session that can't be read is skipped with a warning, the rest print,
+// and the exit code is 1.
+func TestEventsSkipsAnUnreadableSession(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file with no permissions")
+	}
+	home := tempHome(t, "")
+	dir := filepath.Join(home, ".claude", "projects", "p")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"s1", "s2"} {
+		line := `{"type":"user","uuid":"u-` + id + `","sessionId":"` + id + `","timestamp":"2026-11-01T10:00:00Z","cwd":"/home/you/src/project","message":{"role":"user","content":"fix the flaky test"}}` + "\n"
+		if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(dir, "s2.jsonl"), 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"events"}, {"events", dir}} {
+		code, out, errText := capture(t, args...)
+		if code != 1 || !strings.Contains(out, `"session":"s1"`) || !strings.Contains(errText, "s2.jsonl") {
+			t.Errorf("%v = %d, stdout %q, stderr %q; want s1 printed, s2 named, and exit 1", args, code, out, errText)
 		}
 	}
 }

@@ -574,6 +574,9 @@ func ParseObservations(out string) ([]Observation, []RuleHit) {
 	quote := ""
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
+		if line == "" {
+			continue // a blank line keeps the quote for the next observation
+		}
 		if m := quoteRE.FindStringSubmatch(line); m != nil && strings.HasPrefix(line, "Quote:") {
 			quote = m[1]
 			continue

@@ -72,6 +72,28 @@ type block struct {
 var commandNameRE = regexp.MustCompile(`<command-name>\s*/?([^<\s]+)\s*</command-name>`)
 var commandArgsRE = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
 
+// pasteRE is a paste block at the start of a prompt.
+var pasteRE = regexp.MustCompile(`(?s)^\s*<pasted_content\b[^>]*>.*?</pasted_content\b[^>]*>\s*`)
+
+// afterPaste is what a person typed after the paste blocks a prompt opens
+// with, and whether it opens with one.
+func afterPaste(text string) (string, bool) {
+	if !strings.HasPrefix(strings.TrimSpace(text), "<pasted_content") {
+		return text, false
+	}
+	for {
+		loc := pasteRE.FindStringIndex(text)
+		if loc == nil {
+			break
+		}
+		text = text[loc[1]:]
+	}
+	if strings.HasPrefix(strings.TrimSpace(text), "<pasted_content") {
+		return "", true // a paste with no end tag
+	}
+	return strings.TrimSpace(text), true
+}
+
 // Sessions lists this harness's transcript files on disk.
 func (c *adapter) Sessions() ([]harness.SessionFile, error) {
 	return harness.SessionsUnder(c.source, filepath.Dir(c.source), func(rel string) bool {
@@ -267,7 +289,12 @@ func classifyCommand(l *line, msg *message, cmd *events.Event, idx int) int {
 		case l.IsMeta && strings.HasPrefix(text, skillBaseDirPrefix):
 			cmd.SkillDir, _ = skillBaseDir(text)
 			return -1
-		case l.IsMeta || text == "" || strings.HasPrefix(text, "<"):
+		case l.IsMeta || text == "":
+			return idx
+		case strings.HasPrefix(text, "<"):
+			if _, paste := afterPaste(text); paste {
+				return -1 // a prompt that opens with a paste
+			}
 			return idx // caveats, reminders, and other wrappers in between
 		}
 		return -1
@@ -328,7 +355,11 @@ func (c *adapter) userEvents(l *line, msg *message, base func(*line) events.Even
 		}
 		return append(out, e)
 	}
-	if strings.HasPrefix(text, "<") {
+	if typed, paste := afterPaste(text); paste {
+		if text = typed; text == "" {
+			return out // a paste with nothing typed after it
+		}
+	} else if strings.HasPrefix(text, "<") {
 		return out // command wrappers, local command output, reminders
 	}
 	if (orCLI(l.Entrypoint)) == "sdk-cli" {

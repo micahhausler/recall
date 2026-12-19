@@ -42,7 +42,7 @@ For example, a typed prompt and the tool call that followed it:
 The transcript details in this section and the next are Claude Code's.
 The Kiro and Codex sections below say how their transcripts map onto the same kinds.
 
-- `user_prompt`: text a person typed into the harness's interface, the interactive CLI or a product's chat window. For Claude Code, what counts as typed: a user turn with text, on the `cli` entrypoint, not meta, not a compaction summary, not wrapped in `<...>` tags. A `sdk-cli` session (a scripted `claude -p` run) emits no user prompts.
+- `user_prompt`: text a person typed into the harness's interface, the interactive CLI or a product's chat window. For Claude Code, what counts as typed: a user turn with text, on the `cli` entrypoint, not meta, not a compaction summary, not wrapped in `<...>` tags. A turn that opens with a `<pasted_content>` block is a prompt of the words typed after the paste, and emits nothing when only the paste is there. A `sdk-cli` session (a scripted `claude -p` run) emits no user prompts.
   A `queued_command` attachment with a `human` origin, which holds what a person typed while the agent worked, is a `user_prompt` too.
   One whose words a user line also holds as whole lines is that same message and emits nothing.
 - `assistant_text`: prose the model wrote.

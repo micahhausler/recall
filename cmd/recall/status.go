@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -96,6 +98,8 @@ type statusFacts struct {
 	pending       int
 	pendingErr    error
 	waitingErr    error
+	failures      loop.Failures
+	failuresErr   error
 }
 
 type storeFacts struct {
@@ -261,6 +265,7 @@ func gatherStatus(ctx context.Context, env *archiveEnv, d statusDeps) statusFact
 
 	f.pending, f.pendingErr = pendingProposals(ctx, st, config.LedgerPath(env.home), s.Host, f.claim)
 	f.waitingErr = loop.Waiting(env.loop())
+	f.failures, f.failuresErr = loop.LoadFailures(env.home)
 	return f
 }
 
@@ -331,6 +336,7 @@ func (f statusFacts) write(w io.Writer, home string, loc *time.Location, width i
 	f.printTimer(p)
 	f.printSteps(p)
 	f.printSync(p)
+	f.printFailures(p)
 	f.printImports(p)
 	f.printProposals(p)
 	f.printWaiting(p)
@@ -474,6 +480,33 @@ func (f statusFacts) printSync(p statusPrinter) {
 		p.line("sync:", "never run; `recall sync` runs each step that's due")
 	}
 }
+
+// printFailures names the sessions observe failed to map, at most
+// shownFailures of them.
+func (f statusFacts) printFailures(p statusPrinter) {
+	if f.failuresErr != nil {
+		p.line("failing:", "unknown: %s", p.clean(f.failuresErr))
+		return
+	}
+	if len(f.failures) == 0 {
+		return
+	}
+	labels := slices.Sorted(maps.Keys(f.failures))
+	p.line("failing:", "%d session(s) observe failed to map; it tries them after the rest", len(labels))
+	for i, l := range labels {
+		if i == shownFailures {
+			p.more("and %d more", len(labels)-i)
+			break
+		}
+		if fl := f.failures[l]; fl.Held() {
+			p.more("%s: skipped until it changes, after %d failed passes: %s", l, fl.Tries, scrubStatus(fl.Err, p.home))
+		} else {
+			p.more("%s: %s", l, scrubStatus(fl.Err, p.home))
+		}
+	}
+}
+
+const shownFailures = 5
 
 func (f statusFacts) printImports(p statusPrinter) {
 	if len(f.imports) == 0 {

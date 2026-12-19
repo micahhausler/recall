@@ -49,6 +49,8 @@ var printEventCases = []struct {
 		stdout: "[1/3] judged claude/s1 @laptop-a: 2 rule hit(s) (1000 in, 50 out)\n"},
 	{ev: loop.SessionFailed{Err: fmt.Errorf("claude/s1: %w", boom)}, stderr: "recall: claude/s1: boom (failed)\n"},
 	{ev: loop.FailStreak{N: 3}, stderr: "recall: 3 sessions failed in a row; stopping\n"},
+	{ev: loop.FailuresUnread{Err: errors.New("bad json")}, stderr: "recall: warning: couldn't read the failing sessions: bad json\n"},
+	{ev: loop.SessionHeld{Label: "claude/s1 @laptop-a", Tries: 3, Err: "boom"}, stderr: "recall: claude/s1 @laptop-a: failed to map on 3 passes, skipped until it changes: boom\n"},
 	{ev: loop.NotesStored{Read: 4, Changed: 1}, stdout: "memory: 4 native note(s) read, 1 new or changed\n"},
 	{ev: loop.EvidenceFailed{Source: "github", Err: boom}, stderr: "recall: warning: evidence github: boom\n"},
 	{ev: loop.EvidenceStored{Source: "github", Items: 5, Changed: 2}, stdout: "evidence github: 5 item(s) read, 2 new or changed pull request(s)\n"},

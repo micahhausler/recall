@@ -31,7 +31,7 @@ func TestReadPathFollowsALinkedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{kept, linked} {
-		evs, err := readPath([]harness.Harness{h}, path, "laptop-a")
+		evs, err := readPath([]harness.Harness{h}, path, "laptop-a", func(p string, err error) { t.Errorf("skipped %s: %v", p, err) })
 		if err != nil {
 			t.Fatal(err)
 		}

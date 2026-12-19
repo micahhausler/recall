@@ -22,7 +22,8 @@ Prints normalized transcript events as JSONL. With no PATH, every session of
 every enabled harness on this machine. A PATH is a transcript, a directory
 of them, or a week's .tar.zst archive. The harness whose source directory
 holds the PATH reads it, or the one --harness names. --since takes RFC 3339,
-a date, or a window like 90d or 24h.
+a date, or a window like 90d or 24h. A session that can't be read is named
+on stderr and skipped, and the exit code is then 1.
 `
 
 func newEventsCmd() *cobra.Command {
@@ -61,6 +62,11 @@ func cmdEvents(since, harnessName string, paths []string) int {
 	}
 
 	var all []events.Event
+	skipped := 0
+	skip := func(path string, err error) {
+		skipped++
+		fmt.Fprintf(os.Stderr, "recall: warning: skipped %s: %s\n", path, scrubOut(err.Error()))
+	}
 	if len(paths) == 0 {
 		for _, h := range hs {
 			sessions, err := h.Sessions()
@@ -70,16 +76,18 @@ func cmdEvents(since, harnessName string, paths []string) int {
 			for _, s := range sessions {
 				evs, err := h.ReadSessionFile(s.Path, env.settings.Host)
 				if err != nil {
-					return fail(err)
+					skip(s.Path, err)
+					continue
 				}
 				all = append(all, evs...)
 			}
 		}
 	}
 	for _, path := range paths {
-		evs, err := readPath(hs, path, env.settings.Host)
+		evs, err := readPath(hs, path, env.settings.Host, skip)
 		if err != nil {
-			return fail(err)
+			skip(path, err)
+			continue
 		}
 		all = append(all, evs...)
 	}
@@ -94,6 +102,10 @@ func cmdEvents(since, harnessName string, paths []string) int {
 	}
 	if err := events.WriteJSONL(os.Stdout, all); err != nil {
 		return fail(err)
+	}
+	if skipped > 0 {
+		fmt.Fprintf(os.Stderr, "recall: skipped %d session(s) that couldn't be read\n", skipped)
+		return 1
 	}
 	return 0
 }
@@ -134,7 +146,9 @@ func harnessFor(hs []harness.Harness, path string) harness.Harness {
 	return hs[0]
 }
 
-func readPath(hs []harness.Harness, path, host string) ([]events.Event, error) {
+// readPath reads path; a session in a directory that can't be read goes to
+// skip, and the walk goes on.
+func readPath(hs []harness.Harness, path, host string, skip func(string, error)) ([]events.Event, error) {
 	h := harnessFor(hs, path)
 	st, err := os.Stat(path)
 	if err != nil {
@@ -160,7 +174,8 @@ func readPath(hs []harness.Harness, path, host string) ([]events.Event, error) {
 			}
 			evs, err := h.ReadSessionFile(p, host)
 			if err != nil {
-				return err
+				skip(p, err)
+				return nil
 			}
 			all = append(all, evs...)
 			return nil

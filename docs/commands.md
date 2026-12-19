@@ -246,7 +246,8 @@ Prints normalized transcript events as JSONL. With no PATH, every session of
 every enabled harness on this machine. A PATH is a transcript, a directory
 of them, or a week's .tar.zst archive. The harness whose source directory
 holds the PATH reads it, or the one --harness names. --since takes RFC 3339,
-a date, or a window like 90d or 24h.
+a date, or a window like 90d or 24h. A session that can't be read is named
+on stderr and skipped, and the exit code is then 1.
 ```
 
 ### recall hook

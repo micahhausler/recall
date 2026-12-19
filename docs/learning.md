@@ -53,6 +53,8 @@ A small model then reads the session and records corrections, repeated context, 
   `recall sync` uploads what the store lacks; the map itself never uploads.
   A propose stops before any model call while any of these objects wait on this machine, since it reads them only from the store.
   On a local store the map writes straight to the store, and nothing waits.
+- **A session that fails to map goes last.** Three failures in a row stop a pass, since they look like an outage, so a session that failed before is tried after every other session, and after three passes that each mapped something else and failed it, it is skipped until its content changes.
+  `~/.local/state/recall/observe-failures.json` holds them, and `recall status` names them.
 - **A refused session is mapped as far as the model accepts,** and the same content is never retried on another model.
 
 ## Candidates: the binary groups and counts observations first
