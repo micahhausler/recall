@@ -368,6 +368,8 @@ func hunkStart(header string) int {
 // newSidePath reads a diff's +++ header: the new side's path with git's b/
 // prefix dropped, or "" for a deleted file.
 func newSidePath(name string) string {
+	// git ends the line with a tab when the path holds a space.
+	name = strings.TrimSuffix(name, "\t")
 	if unquoted, err := strconv.Unquote(name); err == nil && strings.HasPrefix(name, `"`) {
 		name = unquoted
 	}
@@ -397,7 +399,8 @@ func addedLines(diff string) map[string]map[int]bool {
 			}
 			added[file][line] = true
 			line++
-		case strings.HasPrefix(l, " "):
+		case strings.HasPrefix(l, " "), l == "":
+			// An empty line is a blank context line under diff.suppressBlankEmpty.
 			line++
 		}
 	}

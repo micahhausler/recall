@@ -48,11 +48,15 @@ func Environ(env ...string) []string {
 	return append(kept, env...)
 }
 
-// gitEnv is gitRaw with env added to Environ.
+// pathspecsOff turns off the pathspec switches the environment may carry:
+// every path recall hands git names one file.
+var pathspecsOff = []string{"GIT_GLOB_PATHSPECS=0", "GIT_NOGLOB_PATHSPECS=0", "GIT_ICASE_PATHSPECS=0", "GIT_LITERAL_PATHSPECS=0"}
+
+// gitEnv is gitRaw with env added to Environ, and pathspecsOff.
 func gitEnv(ctx context.Context, dir, stdin string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = Environ(env...)
+	cmd.Env = append(Environ(env...), pathspecsOff...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -164,10 +168,16 @@ func (g GitDirs) AddWorktree(ctx context.Context, root, dir, branch string) (*Wo
 	if g.exists(ctx, root, "refs/heads/"+branch) {
 		return nil, fmt.Errorf("%s: branch %s already exists; review or delete it first", root, branch)
 	}
+	if err := ctx.Err(); err != nil {
+		// A lookup that ctx stopped reads as no branch.
+		return nil, fmt.Errorf("%s: %w", root, err)
+	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, err
 	}
+	_, statErr := os.Lstat(dir)
 	if _, err := g.git(ctx, root, "worktree", "add", "-q", "--no-track", "-b", branch, dir, w.Base); err != nil {
+		g.undoAdd(context.WithoutCancel(ctx), root, dir, branch, w.Base, os.IsNotExist(statErr))
 		return nil, fmt.Errorf("%s: %w", root, err)
 	}
 	w.Dir = Resolve(dir)
@@ -176,20 +186,51 @@ func (g GitDirs) AddWorktree(ctx context.Context, root, dir, branch string) (*Wo
 	// or refuse to run.
 	if err := GitDirs(nil).Check(ctx, w.Dir); err != nil {
 		return nil, errors.Join(fmt.Errorf("%s: git can't use a linked worktree of it; move core.bare and core.worktree to its config.worktree (git help worktree): %w", root, err),
-			w.Remove(ctx, false))
+			w.Remove(context.WithoutCancel(ctx), false))
 	}
 	w.start, err = git(ctx, w.Dir, "", "rev-parse", "HEAD")
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, w.Remove(context.WithoutCancel(ctx), false))
+	}
+	if w.Base == "HEAD" {
+		// Record the branch by name: a verdict read later mustn't depend
+		// on what is checked out then.
+		if b, err := g.git(ctx, root, "symbolic-ref", "-q", "--short", "HEAD"); err == nil && b != "" {
+			w.Base = b
+		}
 	}
 	return w, nil
 }
 
-// defaultBranch is the remote's HEAD, like origin/main, or origin/main or
-// origin/master when the remote's HEAD isn't recorded locally.
+// undoAdd removes what a failed worktree add left, so a retry can add the
+// branch again: the worktree, which a stopped add leaves locked, when the
+// add made its directory, and the branch while it holds no commit beyond
+// base.
+func (g GitDirs) undoAdd(ctx context.Context, root, dir, branch, base string, madeDir bool) {
+	if madeDir {
+		_, _ = g.git(ctx, root, "worktree", "remove", "--force", "--force", dir)
+	}
+	if n, err := g.git(ctx, root, "rev-list", "--count", base+"..refs/heads/"+branch); err == nil && n == "0" {
+		_, _ = g.git(ctx, root, "branch", "-q", "-D", branch)
+	}
+}
+
+// defaultBranch is the remote's HEAD, like origin/main: as recorded
+// locally, or as the remote answers when the record is missing or names a
+// branch that is gone, then origin/main or origin/master.
 func (g GitDirs) defaultBranch(ctx context.Context, root, remote string) string {
-	if ref, err := g.git(ctx, root, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD"); err == nil && ref != "" {
+	if ref, err := g.git(ctx, root, "symbolic-ref", "-q", "--short", "refs/remotes/"+remote+"/HEAD"); err == nil && ref != "" &&
+		g.exists(ctx, root, "refs/remotes/"+ref) {
 		return ref
+	}
+	// Unrecorded, or naming a branch renamed away: ask the remote.
+	if out, err := g.git(ctx, root, "ls-remote", "--symref", remote, "HEAD"); err == nil {
+		for line := range strings.Lines(out) {
+			b, ok := strings.CutPrefix(strings.TrimSuffix(strings.TrimSpace(line), "\tHEAD"), "ref: refs/heads/")
+			if ok && g.exists(ctx, root, "refs/remotes/"+remote+"/"+b) {
+				return remote + "/" + b
+			}
+		}
 	}
 	for _, b := range []string{"main", "master"} {
 		if g.exists(ctx, root, "refs/remotes/"+remote+"/"+b) {
@@ -240,7 +281,7 @@ func (w *Worktree) Ignored(ctx context.Context, paths []string) ([]string, error
 	}
 	cmd := exec.CommandContext(ctx, "git", "check-ignore", "-z", "--stdin")
 	cmd.Dir = w.Dir
-	cmd.Env = Environ()
+	cmd.Env = append(Environ(), pathspecsOff...)
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00"))
 	var out, errOut bytes.Buffer
 	cmd.Stdout = &out
@@ -272,12 +313,14 @@ func (w *Worktree) Ignored(ctx context.Context, paths []string) ([]string, error
 // silently; Ignored says which paths that force mattered for.
 func (w *Worktree) Stage(ctx context.Context, paths []string) (string, error) {
 	if len(paths) > 0 {
-		args := append([]string{"add", "-f", "--"}, paths...)
+		args := append([]string{"--literal-pathspecs", "add", "-f", "--"}, paths...)
 		if _, err := git(ctx, w.Dir, "", args...); err != nil {
 			return "", err
 		}
 	}
-	return gitRaw(ctx, w.Dir, "", "diff", "--cached")
+	// The diff is parsed, so the owner's diff config stays out of it.
+	return gitRaw(ctx, w.Dir, "", "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color",
+		"--src-prefix=a/", "--dst-prefix=b/")
 }
 
 // Unstage empties the index, so commits can be built path by path after
@@ -294,7 +337,9 @@ func (w *Worktree) Committed(ctx context.Context) ([]string, error) {
 	if base == "" {
 		base = w.Base // a worktree rebuilt from its fields, not AddWorktree
 	}
-	out, err := gitRaw(ctx, w.Dir, "", "diff", "--name-only", "-z", base, "HEAD")
+	// The -- keeps a path named like a revision from making HEAD ambiguous,
+	// and a moved file is two paths.
+	out, err := gitRaw(ctx, w.Dir, "", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--")
 	if err != nil {
 		return nil, err
 	}
@@ -315,11 +360,11 @@ func (w *Worktree) Committed(ctx context.Context) ([]string, error) {
 // commit silently.
 func (w *Worktree) CommitPaths(ctx context.Context, msg string, rels, rest []string) (string, error) {
 	for _, rel := range append(append([]string{}, rels...), rest...) {
-		if _, err := git(ctx, w.Dir, "", "add", "-f", "-A", "--", rel); err != nil {
+		if _, err := git(ctx, w.Dir, "", "--literal-pathspecs", "add", "-f", "-A", "--", rel); err != nil {
 			return "", err
 		}
 	}
-	if _, err := git(ctx, w.Dir, "", "diff", "--cached", "--quiet"); err == nil {
+	if _, err := git(ctx, w.Dir, "", "diff", "--cached", "--quiet", "--no-ext-diff"); err == nil {
 		return "", nil // nothing staged
 	}
 	if _, err := gitEnv(ctx, w.Dir, msg+"\n", w.commitEnv(), "commit", "-q", "-F", "-"); err != nil {
@@ -350,7 +395,7 @@ func (w *Worktree) Restore(ctx context.Context, rel string) error {
 		return nil
 	}
 	// Plumbing: no hook in the work tree runs for it.
-	_, err := gitEnv(ctx, w.Dir, "", configEnv([2]string{"core.hooksPath", os.DevNull}), "checkout", "-q", "HEAD", "--", rel)
+	_, err := gitEnv(ctx, w.Dir, "", configEnv([2]string{"core.hooksPath", os.DevNull}), "--literal-pathspecs", "checkout", "-q", "HEAD", "--", rel)
 	return err
 }
 

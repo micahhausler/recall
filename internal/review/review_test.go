@@ -156,8 +156,8 @@ func TestNoOriginBranchesFromHEAD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.Remote != "" || w.Base != "HEAD" {
-		t.Errorf("worktree = %+v, want HEAD with no remote", w)
+	if w.Remote != "" || w.Base != "trunk" {
+		t.Errorf("worktree = %+v, want the checked-out branch with no remote", w)
 	}
 	if _, err := (&PR{}).Publish(ctx, Change{Worktree: w}); err == nil || !strings.Contains(err.Error(), "learn.review") {
 		t.Errorf("PR without origin: %v, want a hint to use branch review", err)
