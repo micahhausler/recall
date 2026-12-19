@@ -405,6 +405,66 @@ func TestMissingConfigDirAndFiles(t *testing.T) {
 	}
 }
 
+// A hidden file in config.d, like an editor's lock or an AppleDouble file,
+// is not a drop-in.
+func TestHiddenFilesAreNotDropIns(t *testing.T) {
+	b := base(t)
+	d := filepath.Join(filepath.Dir(b), "config.d")
+	write(t, filepath.Join(d, "10-mine.toml"), "host = \"laptop-a\"\n")
+	if err := os.Symlink("you@laptop-a.1234:1700000000", filepath.Join(d, ".#10-mine.toml")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(d, "._10-mine.toml"), "\x00\x05\x16\x07")
+	c, err := Load(b)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if v, _ := c.Get("host"); v != "laptop-a" {
+		t.Errorf("host = %v, want laptop-a", v)
+	}
+	if files, err := Files(b); err != nil || len(files) != 1 || filepath.Base(files[0]) != "10-mine.toml" {
+		t.Errorf("Files = %v, %v; want only 10-mine.toml", files, err)
+	}
+}
+
+// Drop-ins load, and Set's drop-in is read back, under a path that holds
+// glob characters.
+func TestDropInsUnderAPathWithGlobCharacters(t *testing.T) {
+	b := filepath.Join(t.TempDir(), "a[b]c", "config.toml")
+	write(t, b, "host = \"laptop-a\"\n")
+	write(t, filepath.Join(filepath.Dir(b), "config.d", "10-mine.toml"), "[learn]\nretire_days = 30\n")
+	if _, err := Set(b, "learn.budget", "500"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := c.Get("learn.retire_days"); v != int64(30) {
+		t.Errorf("learn.retire_days = %v, want the drop-in's 30", v)
+	}
+	if v, _ := c.Get("learn.budget"); v != int64(500) {
+		t.Errorf("learn.budget = %v, want the 500 Set wrote", v)
+	}
+}
+
+// A config.d that can't be read fails the load, as an unreadable file does.
+func TestUnreadableConfigDFailsTheLoad(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any directory")
+	}
+	b := base(t)
+	d := filepath.Join(filepath.Dir(b), "config.d")
+	write(t, filepath.Join(d, "10-mine.toml"), "[store]\npath = \"~/elsewhere\"\n")
+	if err := os.Chmod(d, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(d, 0o755) })
+	if _, err := Load(b); err == nil || !strings.Contains(err.Error(), "config.d") {
+		t.Errorf("Load = %v, want an error that names config.d", err)
+	}
+}
+
 func TestSetWritesOnlyTheToolDropIn(t *testing.T) {
 	b := base(t)
 	d := filepath.Dir(b)
@@ -465,6 +525,24 @@ func TestSetValueTypes(t *testing.T) {
 	}
 	if v, _ := c.Get("harness.claude.enabled"); v != false {
 		t.Errorf("enabled = %v, want false", v)
+	}
+}
+
+// Text shaped like a TOML date or time is a string for a string key.
+func TestSetStringKeyTakesDateShapedText(t *testing.T) {
+	for _, raw := range []string{"2026-01-01", "07:32:00", "2026-01-01T07:32:00", "2026-01-01T07:32:00Z"} {
+		b := base(t)
+		if _, err := Set(b, "store.s3.bucket", raw); err != nil {
+			t.Errorf("Set store.s3.bucket %s: %v", raw, err)
+			continue
+		}
+		c, err := Load(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := c.Get("store.s3.bucket"); v != raw {
+			t.Errorf("store.s3.bucket = %#v, want the string %q", v, raw)
+		}
 	}
 }
 
@@ -585,6 +663,26 @@ func TestMapWorkersBounds(t *testing.T) {
 		if err != nil || s.Learn.ObserveWorkers != tc.want {
 			t.Errorf("observe_workers = %q: got %v, %v; want %d", tc.value, s, err, tc.want)
 		}
+	}
+}
+
+// A negative aging window is refused; 0 still loads.
+func TestRetireDaysCantBeNegative(t *testing.T) {
+	b := base(t)
+	write(t, b, "[learn]\nretire_days = -1\n")
+	c, err := Load(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Settings("/home/you", "laptop-a"); err == nil || !strings.Contains(err.Error(), "config.toml:2: learn.retire_days can't be negative") {
+		t.Errorf("retire_days = -1: err = %v, want a refusal with file and line", err)
+	}
+	write(t, b, "[learn]\nretire_days = 0\n")
+	if c, err = Load(b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Settings("/home/you", "laptop-a"); err != nil {
+		t.Errorf("retire_days = 0: %v", err)
 	}
 }
 
@@ -1278,6 +1376,33 @@ func TestRepoNotes(t *testing.T) {
 				t.Errorf("repo_notes = %q, want %q", s.Learn.RepoNotes, tc.want)
 			}
 		})
+	}
+}
+
+// A keep.public entry and learn.repo_notes are absolute once expanded,
+// since the public checks compare them with absolute paths.
+func TestPublicPathsMustBeAbsolute(t *testing.T) {
+	t.Setenv("RECALL_TEST_SET", "/srv")
+	for _, tc := range []struct{ toml, want string }{
+		{"[keep]\npublic = [\"src/pub\"]\n", "config.toml:2: keep.public \"src/pub\" isn't an absolute path"},
+		{"[keep]\npublic = [\"~/ok\", \"$RECALL_TEST_UNSET/src/pub\"]\n", "config.toml:2: keep.public \"$RECALL_TEST_UNSET/src/pub\" reads $RECALL_TEST_UNSET"},
+		{"[learn]\nrepo_notes = \"src/notes/repo-notes\"\n", "config.toml:2: learn.repo_notes \"src/notes/repo-notes\" isn't an absolute path"},
+		{"[learn]\nrepo_notes = \"${RECALL_TEST_UNSET}/notes\"\n", "config.toml:2: learn.repo_notes \"${RECALL_TEST_UNSET}/notes\" reads $RECALL_TEST_UNSET"},
+		{"[keep]\npublic = [\"~/src/pub\", \"$HOME/go/src\", \"$RECALL_TEST_SET/pub\"]\n[learn]\nrepo_notes = \"~/src/notes/repo-notes\"\n", ""},
+	} {
+		b := base(t)
+		write(t, b, tc.toml)
+		c, err := Load(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := c.Settings("/home/you", "laptop-a")
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%q: err = %v, want %q", tc.toml, err, tc.want)
+		}
+		if tc.want == "" && err == nil && !slices.Equal(s.Keep.Public, []string{"/home/you/src/pub", "/home/you/go/src", "/srv/pub"}) {
+			t.Errorf("keep.public = %q", s.Keep.Public)
+		}
 	}
 }
 

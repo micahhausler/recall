@@ -31,6 +31,12 @@ func Run(ctx context.Context, env *Env, o ReduceOptions) (RunResult, error) {
 	}
 	defer release()
 	env = env.locked()
+	// an unknown learn.review stops before any model call
+	if env.Publisher != nil {
+		if _, err := env.Publisher(env.Settings.Learn.Review); err != nil {
+			return RunResult{}, fmt.Errorf("learn.review: %w", err)
+		}
+	}
 	if err := Waiting(env); err != nil {
 		return RunResult{}, err
 	}

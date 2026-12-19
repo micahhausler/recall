@@ -249,3 +249,28 @@ func TestConfigSetFailsUnloadable(t *testing.T) {
 		t.Errorf("config set on a broken config = %d, %q, %q; want the write and a failure", code, out, errText)
 	}
 }
+
+// config set says when a file loaded after its drop-in still wins.
+func TestConfigSetWarnsWhenALaterFileWins(t *testing.T) {
+	home := tempHome(t, "host = \"laptop-a\"\n")
+	later := filepath.Join(home, "config.d", "machine.toml")
+	if err := os.MkdirAll(filepath.Dir(later), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(later, []byte("[learn]\nretire_days = 30\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errText := capture(t, "config", "set", "learn.retire_days", "8")
+	if code != 0 || !strings.Contains(out, "wrote learn.retire_days") {
+		t.Fatalf("config set = %d, %q, %q", code, out, errText)
+	}
+	if !strings.Contains(errText, "config.d/machine.toml:2 also sets learn.retire_days") {
+		t.Errorf("stderr = %q, want a warning that names the later file and line", errText)
+	}
+	if _, got, _ := capture(t, "config", "get", "learn.retire_days"); got != "30\n" {
+		t.Errorf("config get = %q, want the later file's 30", got)
+	}
+	if _, _, errText := capture(t, "config", "set", "learn.budget", "500"); errText != "" {
+		t.Errorf("stderr = %q for a key only the drop-in sets, want nothing", errText)
+	}
+}

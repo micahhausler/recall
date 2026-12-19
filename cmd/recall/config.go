@@ -181,7 +181,8 @@ func configGet(base, key string) int {
 }
 
 // configSet writes one key, refusing a wrong-typed value, then fails on a
-// config that won't load and warns about any other problem.
+// config that won't load and warns about any other problem, such as a
+// later file that still sets the key.
 func configSet(base, home, key, value string) int {
 	target, err := config.Set(base, key, value)
 	if err != nil {
@@ -191,6 +192,10 @@ func configSet(base, home, key, value string) int {
 	c, err := loadConfig(base)
 	if err != nil {
 		return fail(err)
+	}
+	// a file loaded after the drop-in still wins
+	if o, ok := c.Origin(key); ok && o.File != target {
+		fmt.Fprintf(os.Stderr, "recall: warning: %s also sets %s and loads after %s, so its value wins\n", tilde(o.String(), home), key, config.SetFile)
 	}
 	h, _ := osHostname()
 	if _, err := c.Settings(home, shortHost(h)); err != nil {
