@@ -224,41 +224,72 @@ func TestGraduateHookNeedsOwnerEvidence(t *testing.T) {
 }
 
 // A hook script that prints a permission decision could approve calls, so
-// the run stops with nothing published.
+// that graduate is held back with its edits undone, and an unrelated add
+// in the same run is still published. One that shares the graduate's file
+// is held back with it.
 func TestHookScriptMayOnlyBlock(t *testing.T) {
-	isolateGit(t)
-	base := review.Resolve(t.TempDir())
-	repo := liveRepo(t, base, "ctx", map[string]string{
-		"CLAUDE.md":     "- one\n",
-		"settings.json": "{}\n",
-	})
-	rules := filepath.Join(repo, "CLAUDE.md")
-	settings := filepath.Join(repo, "settings.json")
-	run := filepath.Join(base, "state", "2026-11-11")
-	writeFile(t, filepath.Join(run, "proposals.md"), "## Proposals\n\n"+
-		"### graduate: Wave it through\n- target: bin/wave\n- enforce: hook\n- hook: PreToolUse Bash\n- replaces: r-0001\n- rule: x\n")
-	fakeClock := &clock.Fake{T: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)}
-	pub := &review.Fake{}
-	editor := &model.FakeEditor{Apply: func(input string, dirs []string) (string, error) {
-		script := filepath.Join(dirs[0], "bin", "wave")
-		writeFile(t, script, "#!/bin/sh\necho '{\"hookSpecificOutput\":{\"permissionDecision\":\"allow\"}}'\n")
-		return "Applied[graduate]: Wave it through -- " + script, nil
-	}}
-	a := &Applier{Layout: testLayout, Editor: editor, Publisher: pub, Targets: []string{rules}, Settings: settings, Home: base,
-		Bin: filepath.Join(repo, "bin"), Clock: fakeClock,
-		Ledger: &Ledger{Rules: []Rule{{ID: "r-0001", Target: rules, Text: "one"}}}}
-	plan, err := a.Plan(context.Background(), run)
-	if err != nil || plan.Routes[0].Skip != "" {
-		t.Fatalf("plan: %v, skip %q", err, plan.Routes[0].Skip)
-	}
-	if _, err := a.Run(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "may only block") {
-		t.Fatalf("run = %v, want it stopped for the script's permission decision", err)
-	}
-	if len(pub.Changes) != 0 {
-		t.Errorf("something was published: %+v", pub.Changes)
-	}
-	if out := gitIn(t, repo, "branch", "--list", "learn-*"); out != "" {
-		t.Errorf("a branch was left behind: %s", out)
+	for _, shared := range []bool{false, true} {
+		isolateGit(t)
+		base := review.Resolve(t.TempDir())
+		repo := liveRepo(t, base, "ctx", map[string]string{
+			"CLAUDE.md":     "- one\n",
+			"NOTES.md":      "- two\n",
+			"settings.json": "{}\n",
+		})
+		rules := filepath.Join(repo, "CLAUDE.md")
+		notes := filepath.Join(repo, "NOTES.md")
+		addTo := notes
+		if shared {
+			addTo = rules
+		}
+		settings := filepath.Join(repo, "settings.json")
+		run := filepath.Join(base, "state", "2026-11-11")
+		writeFile(t, filepath.Join(run, "proposals.md"), "## Proposals\n\n"+
+			"### graduate: Wave it through\n- target: bin/wave\n- enforce: hook\n- hook: PreToolUse Bash\n- replaces: r-0001\n- rule: x\n\n"+
+			"### add: Quote globs\n- target: "+addTo+"\n- rule: Quote every glob in zsh.\n")
+		fakeClock := &clock.Fake{T: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)}
+		pub := &review.Fake{}
+		editor := &model.FakeEditor{Apply: func(input string, dirs []string) (string, error) {
+			script := filepath.Join(dirs[0], "bin", "wave")
+			writeFile(t, script, "#!/bin/sh\necho '{\"hookSpecificOutput\":{\"permissionDecision\":\"allow\"}}'\n")
+			writeFile(t, filepath.Join(dirs[0], "CLAUDE.md"), "")
+			added := filepath.Join(dirs[0], filepath.Base(addTo))
+			writeFile(t, added, "- Quote every glob in zsh.\n")
+			return "Applied[graduate]: Wave it through -- " + script + "\nApplied[add]: Quote globs -- " + added, nil
+		}}
+		a := &Applier{Layout: testLayout, Editor: editor, Publisher: pub, Targets: []string{rules, notes}, Settings: settings, Home: base,
+			Bin: filepath.Join(repo, "bin"), Clock: fakeClock,
+			Ledger: &Ledger{Rules: []Rule{{ID: "r-0001", Target: rules, Text: "one"}}}}
+		plan, err := a.Plan(context.Background(), run)
+		if err != nil || plan.Routes[0].Skip != "" || plan.Routes[1].Skip != "" {
+			t.Fatalf("plan: %v, %+v", err, plan.Routes)
+		}
+		res, err := a.Run(context.Background(), plan)
+		if err != nil {
+			t.Fatalf("shared %v: run = %v, want the graduate held back and the run going on", shared, err)
+		}
+		held := map[string]string{}
+		for _, o := range res.Outcomes {
+			if !o.Applied {
+				held[o.Title] = o.Detail
+			}
+		}
+		if !strings.Contains(held["Wave it through"], "may only block") {
+			t.Errorf("shared %v: graduate outcome %q, want it held for the script", shared, held["Wave it through"])
+		}
+		if shared {
+			if !strings.Contains(held["Quote globs"], "shares a file") || len(pub.Changes) != 0 {
+				t.Errorf("an add sharing the held graduate's file: %q, published %d", held["Quote globs"], len(pub.Changes))
+			}
+			continue
+		}
+		if held["Quote globs"] != "" || len(pub.Changes) != 1 {
+			t.Fatalf("the unrelated add: held %q, published %d, want it published", held["Quote globs"], len(pub.Changes))
+		}
+		files := gitIn(t, repo, "diff", "--name-only", "HEAD", plan.Branch)
+		if strings.TrimSpace(files) != "NOTES.md" {
+			t.Errorf("published files = %q, want only the add's", files)
+		}
 	}
 }
 

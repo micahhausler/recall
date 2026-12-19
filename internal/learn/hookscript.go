@@ -85,8 +85,8 @@ var (
 // owner's settings would have asked about, or feed text into the session,
 // so a mention — whole, or built in an obvious way from fragments (string
 // concatenation, printf of the key, character escapes, base64) — is
-// refused, and so is any of the words even in a comment: false trips only
-// hold a proposal back. This is a tripwire for the obvious case, not a
+// refused, and so is any of the words even in a comment: a trip holds only
+// that proposal back, with its edits undone. This is a tripwire for the obvious case, not a
 // proof about what a script does: human review is the control, and the
 // owner still reads the script in review.
 func hookScriptTripwire(data []byte) error {
