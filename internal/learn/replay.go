@@ -230,21 +230,31 @@ func targetText(path string) string {
 // run of the file without the rule.
 func withoutBullet(content, text string) string {
 	want := textHash(strings.TrimSpace(text))
-	inCode := false
-	var kept []string
+	var s bulletScanner
+	inRule := false
+	var kept, blank []string
 	for _, line := range strings.Split(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") {
-			inCode = !inCode
-		}
-		if !inCode && line == trimmed {
-			if m := bulletRE.FindStringSubmatch(trimmed); m != nil && textHash(strings.TrimSpace(m[1])) == want {
+		rule, isRule := s.scan(line)
+		if inRule {
+			// The removed rule's own detail: the indented lines under it.
+			switch {
+			case strings.TrimSpace(line) == "":
+				blank = append(blank, line)
+				continue
+			case line != strings.TrimLeft(line, " \t"):
+				blank = nil
 				continue
 			}
+			inRule = false
+			kept, blank = append(kept, blank...), nil
+		}
+		if isRule && textHash(rule) == want {
+			inRule = true
+			continue
 		}
 		kept = append(kept, line)
 	}
-	return strings.Join(kept, "\n")
+	return strings.Join(append(kept, blank...), "\n")
 }
 
 // squashRule is a proposal's rule text as one bullet line.
@@ -389,7 +399,7 @@ func (rp *Replayer) Ablation(ctx context.Context, outgrown []Rule, window []Sess
 			}
 			// The owner-typed observation most like the rule anchors the
 			// moment the rule was written to prevent.
-			best, bestSim := moment{}, -1.0
+			best, bestSim := moment{}, 0.0
 			for _, o := range so.Observations {
 				ev := Evidence{Harness: so.Harness, Session: so.Session, Observation: o}
 				if m, ok := momentOf(ev, rp.Load); ok {
@@ -398,7 +408,7 @@ func (rp *Replayer) Ablation(ctx context.Context, outgrown []Rule, window []Sess
 					}
 				}
 			}
-			if bestSim >= 0 {
+			if bestSim > 0 { // sharing no word with the rule, it is another lesson's moment
 				moments = append(moments, best)
 			}
 		}
@@ -421,7 +431,7 @@ func (rp *Replayer) Ablation(ctx context.Context, outgrown []Rule, window []Sess
 				r.Error = fmt.Sprintf("replay cap reached (%d per run)", rp.limit())
 				avoided = false
 			} else {
-				verdict, err := rp.run(ctx, &rec, replayInput(sessionText(m.prefix, "", rp.Redact), rules, rp.mistake(m)))
+				verdict, err := rp.run(ctx, &r, replayInput(sessionText(m.prefix, "", rp.Redact), rules, rp.mistake(m)))
 				if err != nil {
 					r.Error = err.Error()
 					avoided = false

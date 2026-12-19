@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -317,7 +318,11 @@ func (r *Reducer) Run(ctx context.Context, window []SessionObservations, outDir 
 		// only on models no recent session ran is replayed without it, and
 		// one the current model follows unprompted gets a retire proposal.
 		recs := r.Replay.AddReplays(ctx, props, open, held, r.norm)
-		blocks, abl := r.Replay.Ablation(ctx, r.Ledger.Outgrown(WindowModels(window, r.Clock.Now())), window)
+		// A retire the owner already has, or already refused, isn't replayed again.
+		outgrown := slices.DeleteFunc(r.Ledger.Outgrown(WindowModels(window, r.Clock.Now())), func(rule Rule) bool {
+			return r.reviewed(Proposal{Kind: "retire", Title: ablationTitle(rule), Rule: rule.Text}) != ""
+		})
+		blocks, abl := r.Replay.Ablation(ctx, outgrown, window)
 		recs = append(recs, abl...)
 		var lines []string
 		for _, rec := range recs {
