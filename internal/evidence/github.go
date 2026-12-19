@@ -258,7 +258,8 @@ func (g *GitHub) scan(ctx context.Context, repo string, since time.Time) ([]Item
 	if host != "" && host != "github.com" {
 		args = append(args, "--hostname", host)
 	}
-	args = append(args, "graphql", "-f", "query="+prQuery, "-F", "owner="+repoOwner, "-F", "name="+name)
+	// -f, not -F: a name that reads as a number stays a string.
+	args = append(args, "graphql", "-f", "query="+prQuery, "-f", "owner="+repoOwner, "-f", "name="+name)
 	out, err := g.gh(ctx, env, args...)
 	if err != nil {
 		return nil, err
@@ -304,7 +305,7 @@ func (g *GitHub) scan(ctx context.Context, repo string, since time.Time) ([]Item
 				return
 			}
 			items = append(items, Item{Source: SourceReview, Repo: repo, PR: pr, Author: author,
-				Owner: author != "" && author == owner, Text: body, When: when})
+				Owner: author != "" && strings.EqualFold(author, owner), Text: body, When: when})
 		}
 		for _, c := range p.Comments.Nodes {
 			add(c.Author.Login, c.Body, c.CreatedAt)

@@ -3,6 +3,7 @@ package learn
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -114,10 +115,36 @@ func EvidenceRecords(items []evidence.Item, source string, now time.Time) []Sess
 // PutEvidence stores a record per pull request whose evidence isn't stored
 // at its current content, and returns how many were new or changed.
 func PutEvidence(ctx context.Context, st store.Store, items []evidence.Item, source string, now time.Time) (added int, err error) {
-	for _, so := range EvidenceRecords(items, source, now) {
-		key := fmt.Sprintf("analysis/%s/%s-%s.json", so.Harness, shortHash(so.Session), so.Fingerprint)
-		if _, err := st.Head(ctx, key); err == nil {
-			continue
+	records := EvidenceRecords(items, source, now)
+	if len(records) == 0 {
+		return 0, nil
+	}
+	keys, err := st.List(ctx, "analysis/"+EvidenceHarness(source)+"/")
+	if err != nil {
+		return 0, err
+	}
+	for _, so := range records {
+		prefix := fmt.Sprintf("analysis/%s/%s-", so.Harness, shortHash(so.Session))
+		key := prefix + so.Fingerprint + ".json"
+		var stored []string
+		for _, k := range keys {
+			if strings.HasPrefix(k, prefix) {
+				stored = append(stored, k)
+			}
+		}
+		if slices.Contains(stored, key) {
+			if len(stored) == 1 {
+				continue
+			}
+			// Stored before, and other content since: current only if it is the newest.
+			newest, err := newestFingerprint(ctx, st, stored)
+			if err != nil {
+				return added, err
+			}
+			if newest == so.Fingerprint {
+				continue
+			}
+			key = prefix + so.Fingerprint + "-" + shortHash(so.ObservedAt) + ".json"
 		}
 		if err := putJSON(ctx, st, key, so); err != nil {
 			return added, err
@@ -125,4 +152,20 @@ func PutEvidence(ctx context.Context, st store.Store, items []evidence.Item, sou
 		added++
 	}
 	return added, nil
+}
+
+// newestFingerprint is the fingerprint of the record observed last, the one
+// ListObservations keeps.
+func newestFingerprint(ctx context.Context, st store.Store, keys []string) (string, error) {
+	var newest SessionObservations
+	for i, key := range keys {
+		so, ok, err := getJSON[SessionObservations](ctx, st, key)
+		if err != nil {
+			return "", err
+		}
+		if ok && (i == 0 || newest.ObservedAt == "" || so.ObservedAt > newest.ObservedAt) {
+			newest = so
+		}
+	}
+	return newest.Fingerprint, nil
 }
