@@ -185,7 +185,7 @@ func sessionLoader(env *Env) learn.SessionLoader {
 					ids = map[string]place{}
 					index[h.Name()] = ids
 				}
-				for _, s := range sessions {
+				for _, s := range onePerSession(h, sessions) {
 					if id, ok := h.SessionID(s.Path); ok {
 						if _, dup := ids[id]; !dup {
 							ids[id] = place{h, s.Path}

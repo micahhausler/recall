@@ -364,6 +364,33 @@ func TestSkill(t *testing.T) {
 	}
 }
 
+// A command that reads two skills invokes both, and a skill's first read
+// counts though the same command reads one already invoked.
+func TestSkillsReadInOneCommand(t *testing.T) {
+	const skills = "/home/you/.codex/skills/"
+	var lines []string
+	for _, cmd := range []string{
+		"cat " + skills + "a/SKILL.md",
+		"cat " + skills + "a/SKILL.md " + skills + "b/SKILL.md",
+		"sed -n '1,80p' " + skills + "c/SKILL.md && sed -n '1,80p' " + skills + "d/SKILL.md",
+	} {
+		lines = append(lines, fmt.Sprintf(`{"timestamp":"2026-11-02T10:01:01.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":["/bin/zsh","-lc",%q],"status":"completed","aggregated_output":"","exit_code":0}}}`, cmd))
+	}
+	evs, err := (&adapter{}).ReadSession(strings.NewReader(strings.Join(lines, "\n")), "s", "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range evs {
+		if e.Kind == events.SkillInvoked {
+			got = append(got, e.Skill)
+		}
+	}
+	if want := []string{"a", "b", "c", "d"}; !slices.Equal(got, want) {
+		t.Errorf("skills invoked = %v, want %v", got, want)
+	}
+}
+
 func TestRefusalAndCompact(t *testing.T) {
 	const m = "gpt-example-1"
 	check(t, "refusal", read(t, "refusal.jsonl"), []ev{
@@ -621,6 +648,14 @@ func TestInventoryInitializeError(t *testing.T) {
 	if err == nil || !strings.HasSuffix(err.Error(), "app-server: initialize: unsupported client") {
 		t.Errorf("err = %v", err)
 	}
+}
+
+// skillRead is the first skill a command reads.
+func skillRead(command string) (name, dir string, ok bool) {
+	if refs := skillReads(command); len(refs) > 0 {
+		return refs[0].name, refs[0].dir, true
+	}
+	return "", "", false
 }
 
 // A plugin's skill reads as <plugin>:<skill>, the name the inventory

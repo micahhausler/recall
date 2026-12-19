@@ -43,6 +43,8 @@ The transcript details in this section and the next are Claude Code's.
 The Kiro and Codex sections below say how their transcripts map onto the same kinds.
 
 - `user_prompt`: text a person typed into the harness's interface, the interactive CLI or a product's chat window. For Claude Code, what counts as typed: a user turn with text, on the `cli` entrypoint, not meta, not a compaction summary, not wrapped in `<...>` tags. A `sdk-cli` session (a scripted `claude -p` run) emits no user prompts.
+  A `queued_command` attachment with a `human` origin, which holds what a person typed while the agent worked, is a `user_prompt` too.
+  One whose words a user line also holds as whole lines is that same message and emits nothing.
 - `assistant_text`: prose the model wrote.
 - `tool_call`: the model invoking a tool; `tool` names it.
 - `tool_result`: the tool's answer; `ok = false` when the result carried `is_error`.
@@ -127,7 +129,7 @@ The mapping:
   A shell call's `input` is its command line.
 - A response item's tool result fails on a nonzero exit code, a signal, or a timeout that its output reports in the JSON, text-header, or list form, with a line such as `Exit code <n>` before its output.
   Only the header above `Output:` counts, or, for a shell tool's output with no `Output:` line, its first line.
-- Codex has no skill tool, so the first command in a session that plainly reads a skill's `SKILL.md`, such as `cat` or `sed -n`, is a `tool_call` followed by a `skill_invoked` carrying the same tool and input.
+- Codex has no skill tool, so the first command in a session that plainly reads a skill's `SKILL.md`, such as `cat` or `sed -n`, is a `tool_call` followed by a `skill_invoked` carrying the same tool and input, one for each skill the command is the first to read.
   A plain read is one simple command of the line, split on `;`, `&&`, `||`, and `|` outside quotes, after any `VAR=value`, `sudo`, `(`, keyword such as `if`, `then`, or `while`, or `time`, `command`, or `exec` before it.
   A read whose stdout goes into a file, an in-place `sed` (`-i` or `-I`), and anything from a heredoc on don't count, while a here-string (`<<<`) is an ordinary redirection.
 

@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"path"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/micahhausler/recall/internal/events"
@@ -40,7 +42,22 @@ func (l lines) ReadSession(r io.Reader, session, host string) ([]events.Event, e
 	return out, nil
 }
 
-func tarZst(t *testing.T, members ...string) []byte {
+// member is one file in a test archive.
+type member struct {
+	name, body string
+	mod        time.Time
+}
+
+func tarZst(t *testing.T, names ...string) []byte {
+	t.Helper()
+	members := make([]member, len(names))
+	for i, name := range names {
+		members[i] = member{name: name, body: "one two"}
+	}
+	return tarZstOf(t, members...)
+}
+
+func tarZstOf(t *testing.T, members ...member) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw, err := zstd.NewWriter(&buf)
@@ -48,12 +65,11 @@ func tarZst(t *testing.T, members ...string) []byte {
 		t.Fatal(err)
 	}
 	tw := tar.NewWriter(zw)
-	for _, name := range members {
-		body := "one two"
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body))}); err != nil {
+	for _, m := range members {
+		if err := tw.WriteHeader(&tar.Header{Name: m.name, Mode: 0o644, Size: int64(len(m.body)), ModTime: m.mod}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tw.Write([]byte(body)); err != nil {
+		if _, err := tw.Write([]byte(m.body)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -100,5 +116,44 @@ func TestReadTarZstSkippingFailsOnABrokenStream(t *testing.T) {
 	})
 	if err == nil {
 		t.Error("a truncated archive read without error")
+	}
+}
+
+// byBase names a session by its file name, as the adapters do.
+type byBase struct{ lines }
+
+func (byBase) SessionID(p string) (string, bool) {
+	return strings.TrimSuffix(path.Base(p), ".jsonl"), strings.HasSuffix(p, ".jsonl")
+}
+
+// A session the archive holds at two paths is read once, from its newest
+// copy, and of two as new, the fuller one.
+func TestReadTarZstReadsASessionHeldAtTwoPathsOnce(t *testing.T) {
+	older := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
+	newer := older.Add(24 * time.Hour)
+	for _, tc := range []struct {
+		name    string
+		members []member
+	}{
+		{"the newer copy first", []member{
+			{"p/a.jsonl", "one two three", newer}, {"p/b.jsonl", "one", older}, {"q/copy/a.jsonl", "one two", older}}},
+		{"the newer copy last", []member{
+			{"p/a.jsonl", "one two", older}, {"p/b.jsonl", "one", older}, {"q/copy/a.jsonl", "one two three", newer}}},
+		{"both as new", []member{
+			{"p/a.jsonl", "one two", newer}, {"p/b.jsonl", "one", older}, {"q/copy/a.jsonl", "one two three", newer}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evs, err := ReadTarZstFrom(byBase{}, bytes.NewReader(tarZstOf(t, tc.members...)), "laptop-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range evs {
+				got = append(got, e.Session+":"+e.Text)
+			}
+			if want := "a:one a:two a:three b:one"; strings.Join(got, " ") != want {
+				t.Errorf("events = %q, want %q", strings.Join(got, " "), want)
+			}
+		})
 	}
 }

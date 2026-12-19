@@ -86,7 +86,8 @@ func takenNames(ctx context.Context, env *Env, extra []string, builtins map[stri
 }
 
 // builtinCommands are the built-in commands this machine's sessions ran,
-// read one session at a time.
+// read one session at a time. A session that can't be read is reported
+// and skipped.
 func builtinCommands(env *Env) (map[string]bool, error) {
 	found := map[string]bool{}
 	for _, h := range env.Harnesses {
@@ -94,10 +95,11 @@ func builtinCommands(env *Env) (map[string]bool, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, s := range sessions {
+		for _, s := range onePerSession(h, sessions) {
 			evs, err := h.ReadSessionFile(s.Path, env.Settings.Host)
 			if err != nil {
-				return nil, err
+				env.emit(SessionSkipped{Name: s.Path, Err: err})
+				continue
 			}
 			for _, e := range evs {
 				if e.Kind == events.BuiltinCommand && e.Skill != "" {
@@ -110,7 +112,8 @@ func builtinCommands(env *Env) (map[string]bool, error) {
 }
 
 // ReadEvents reads every enabled harness's sessions on this machine, keeping
-// events at or after cutoff (all of them for a zero cutoff).
+// events at or after cutoff (all of them for a zero cutoff). A session that
+// can't be read is reported and skipped.
 func ReadEvents(env *Env, cutoff time.Time) ([]events.Event, error) {
 	var evs []events.Event
 	for _, h := range env.Harnesses {
@@ -118,10 +121,11 @@ func ReadEvents(env *Env, cutoff time.Time) ([]events.Event, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, s := range sessions {
+		for _, s := range onePerSession(h, sessions) {
 			se, err := h.ReadSessionFile(s.Path, env.Settings.Host)
 			if err != nil {
-				return nil, err
+				env.emit(SessionSkipped{Name: s.Path, Err: err})
+				continue
 			}
 			for _, e := range se {
 				if cutoff.IsZero() {
