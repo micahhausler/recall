@@ -251,16 +251,19 @@ func (d *decoder) keep(s *Settings) {
 	})
 	d.list("keep.public", func(_ int, v string) bool {
 		s.Keep.Public = append(s.Keep.Public, ExpandHome(v, d.home))
-		return true
+		return d.guarded("keep.public", v)
 	})
 }
 
-// learnPaths checks learn.observe_workers' bounds and reads the learn
-// lists that repo notes are checked against.
+// learnPaths checks learn.observe_workers' bounds and learn.retire_days'
+// sign, and reads the learn lists that repo notes are checked against.
 func (d *decoder) learnPaths(s *Settings) {
 	l := &s.Learn
 	if d.err == nil && (l.ObserveWorkers < MinObserveWorkers || l.ObserveWorkers > MaxObserveWorkers) {
 		d.fail("learn.observe_workers", "learn.observe_workers must be %d to %d, got %d", MinObserveWorkers, MaxObserveWorkers, l.ObserveWorkers)
+	}
+	if d.err == nil && l.RetireDays < 0 {
+		d.fail("learn.retire_days", "learn.retire_days can't be negative, got %d", l.RetireDays)
 	}
 	d.list("learn.targets", func(_ int, v string) bool {
 		l.Targets = append(l.Targets, ExpandHome(v, d.home))
@@ -270,8 +273,10 @@ func (d *decoder) learnPaths(s *Settings) {
 		l.Repos = append(l.Repos, ExpandHome(v, d.home))
 		return true
 	})
-	if d.err == nil && l.RepoNotes != "" {
-		d.err = d.c.checkRepoNotes(s)
+	if raw, _ := d.c.Get("learn.repo_notes"); d.err == nil && raw != nil && raw != "" {
+		if text, _ := raw.(string); d.guarded("learn.repo_notes", text) {
+			d.err = d.c.checkRepoNotes(s)
+		}
 	}
 }
 

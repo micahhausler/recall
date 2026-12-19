@@ -71,7 +71,8 @@ func DefaultBase(home string) string {
 }
 
 // Files lists the config files in merge order: the base (if present), then
-// every config.d/*.toml next to it, sorted. A missing config.d is fine.
+// every config.d/*.toml next to it that isn't hidden, sorted. A missing
+// config.d is fine.
 func Files(base string) ([]string, error) {
 	var files []string
 	if _, err := os.Stat(base); err == nil {
@@ -79,12 +80,18 @@ func Files(base string) ([]string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	drops, err := filepath.Glob(filepath.Join(filepath.Dir(base), "config.d", "*.toml"))
-	if err != nil {
+	dir := filepath.Join(filepath.Dir(base), "config.d")
+	entries, err := os.ReadDir(dir) // sorted by name
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	sort.Strings(drops)
-	return append(files, drops...), nil
+	for _, e := range entries {
+		// an editor's lock or an AppleDouble file is hidden
+		if name := e.Name(); strings.HasSuffix(name, ".toml") && !strings.HasPrefix(name, ".") {
+			files = append(files, filepath.Join(dir, name))
+		}
+	}
+	return files, nil
 }
 
 // Load reads and merges the base config and its drop-ins.

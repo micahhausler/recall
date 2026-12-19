@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
 )
@@ -22,9 +23,9 @@ const setHeader = `# Managed by recall: written by 'recall config set'.
 
 // Set writes one dotted key to the tool-owned drop-in next to base, leaving
 // every other file untouched. The raw value is decoded as a TOML value
-// (so true, 42, 0.5, and ["a"] keep their types), except that a number or
-// bool for a key that takes a string or path is its raw text; anything that
-// doesn't parse as a TOML value is a string.
+// (so true, 42, 0.5, and ["a"] keep their types), except that a date or
+// time, or a number or bool for a key that takes a string or path, is its
+// raw text; anything that doesn't parse as a TOML value is a string.
 func Set(base, key, raw string) (string, error) {
 	return SetAll(base, []KV{{Key: key, Value: raw}})
 }
@@ -148,13 +149,13 @@ func setLeaf(tree map[string]any, path []string, value any) {
 }
 
 // parseValue decodes raw as a TOML value; a raw that isn't one, or that is
-// a number or bool for a String or Path key, is a string.
+// a date or time, or a number or bool for a String or Path key, is a string.
 func parseValue(key, raw string) any {
 	var doc map[string]any
 	if err := toml.Unmarshal([]byte("v = "+raw+"\n"), &doc); err == nil {
 		if v, ok := doc["v"]; ok {
 			switch v.(type) {
-			case map[string]any:
+			case map[string]any, toml.LocalDate, toml.LocalTime, toml.LocalDateTime, time.Time:
 				return raw
 			case int64, float64, bool:
 				if k, ok := KindOf(key); ok && (k == String || k == Path) {
