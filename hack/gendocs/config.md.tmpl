@@ -68,6 +68,7 @@ recall's config is layered TOML.
 - `recur.jobs.<name>.schedule` is a five-field cron schedule, and on macOS one that expands to more than 500 launchd calendar intervals is refused, since launchd can't install it.
   macOS also refuses a schedule that restricts both day-of-month and weekday with one of the two starting with `*`, which cron runs only when both match and launchd runs when either does.
 - `recur.cron_tz` is written as `CRON_TZ` at the top of the generated crontab block; launchd always uses the Mac's timezone.
+  Debian's and Ubuntu's `cron` package ignores `CRON_TZ` and runs every job in the system timezone, so leave `recur.cron_tz` unset there and write each schedule in the system timezone; `recall recur sync` and `recall config doctor` warn when it is set to another zone.
 - `recur.env` expands `$HOME` and `~` at run time, and its last `PATH` entry is the one a job runs with.
 - `recall config doctor` checks the runner CLI on the `PATH` the scheduler gives a job that runs the loop: `recur.env`'s, with `$PATH` as the scheduler's default, or that default when `recur.env` sets none; cron's default is `/usr/bin:/bin`, and launchd's adds `/usr/sbin:/sbin`.
 

@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/micahhausler/recall/internal/clock"
+	"github.com/micahhausler/recall/internal/model"
 )
 
 // A sync with no time left for proposals marks no try, so the next sync
@@ -38,5 +40,52 @@ func TestProposeStepWithNoTimeLeftMarksNoTry(t *testing.T) {
 	}
 	if got := step(context.Background()); !strings.HasPrefix(got, resultOK) || h.runner.other == other {
 		t.Errorf("the next sync's propose = %s", got)
+	}
+}
+
+// stallFirst holds the first map call until its deadline.
+type stallFirst struct {
+	*scriptedRunner
+	once sync.Once
+}
+
+func (r *stallFirst) Run(ctx context.Context, c model.Call, input string) (string, model.Usage, error) {
+	stall := false
+	if !strings.Contains(input, "# CANDIDATES") {
+		r.once.Do(func() { stall = true })
+	}
+	if stall {
+		<-ctx.Done()
+		return "", model.Usage{}, ctx.Err()
+	}
+	return r.scriptedRunner.Run(ctx, c, input)
+}
+
+// An observe that runs to its deadline leaves upload and propose their
+// own time.
+func TestObserveDeadlineLeavesUploadAndProposeTheirTime(t *testing.T) {
+	newSyncStore(t)
+	claim(t, "laptop-a")
+	old := observeDeadline
+	observeDeadline = 200 * time.Millisecond
+	t.Cleanup(func() { observeDeadline = old })
+	f := newSyncFixture(t, "memtest", "laptop-a", "")
+	f.clk.T = monday
+	f.transcript(t, "sess-slow", monday.AddDate(0, 0, -2))
+	f.transcript(t, "sess-quick", monday.AddDate(0, 0, -3))
+	f.env.runner = &stallFirst{scriptedRunner: f.runner}
+	code, out, errOut := f.sync(t, false)
+	if code != 0 {
+		t.Fatalf("sync = %d\n%s\n%s", code, out, errOut)
+	}
+	order(t, out, "observe:", "upload: ", "apply:")
+	if strings.Contains(out+errOut, "deadline exceeded") && !strings.Contains(errOut, "observe") {
+		t.Errorf("a step after observe ran out of time:\n%s\n%s", out, errOut)
+	}
+	if reduces(f.runner.calls) != 1 || f.pending(t) != 1 {
+		t.Errorf("propose didn't run after the stalled observe: %d reduce(s), %d pending\n%s", reduces(f.runner.calls), f.pending(t), out)
+	}
+	if n := waiting(t, f.hookFixture); n != 0 {
+		t.Errorf("%d objects still wait after sync", n)
 	}
 }

@@ -474,7 +474,7 @@ func TestArchiveRedactsByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := archive.Week{Year: 2026, Num: 45}
-	start, _ := w.Bounds(time.Local)
+	start, _ := w.Span()
 	line, _ := json.Marshal(map[string]any{"type": "user", "timestamp": start.Add(time.Hour).UTC().Format(time.RFC3339),
 		"message": map[string]string{"role": "user", "content": "push with " + token}})
 	path := filepath.Join(dir, "s.jsonl")

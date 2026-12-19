@@ -35,7 +35,7 @@ func TestLookbackZeroIsUsageError(t *testing.T) {
 func TestArchiveBuildNamesEachHarnessBesideOut(t *testing.T) {
 	home := tempHome(t, "[harness.chat]\nformat = \"events\"\n")
 	w := archive.Week{Year: 2026, Num: 45}
-	start, _ := w.Bounds(time.Local)
+	start, _ := w.Span()
 	when := start.Add(time.Hour)
 	for _, path := range []string{
 		filepath.Join(home, ".claude", "projects", "p", "s.jsonl"),

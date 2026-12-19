@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"time"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/recur"
@@ -132,6 +133,11 @@ func recurMain(cmd string, rest []string, quiet bool, scheduler, self string) (i
 		return 0, nil
 	case "sync", "check":
 		check := cmd == "check"
+		if scheduler == "cron" {
+			if w := recur.CronTZIgnored(setup.CronTZ, cronRoot, time.Now()); w != "" {
+				fmt.Fprintf(os.Stderr, "recall: warning: %s\n", w)
+			}
+		}
 		sched, err := recur.New(scheduler, setup)
 		if err != nil {
 			return 2, err
@@ -160,6 +166,10 @@ func recurMain(cmd string, rest []string, quiet bool, scheduler, self string) (i
 		return 2, nil
 	}
 }
+
+// cronRoot is where recur and doctor look for the installed cron; tests
+// clear it.
+var cronRoot = "/"
 
 func sortedNames[V any](m map[string]V) []string {
 	names := make([]string, 0, len(m))

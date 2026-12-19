@@ -594,3 +594,20 @@ func TestObserveReadsASessionHeldAtTwoPathsOnce(t *testing.T) {
 		t.Errorf("planned sessions and their prompts = %s, want sess-a once from its newest transcript, and sess-b", got)
 	}
 }
+
+// The window compares instants, whatever offset or fraction a timestamp
+// carries.
+func TestInWindowComparesInstants(t *testing.T) {
+	cutoff := "2026-11-01T00:00:00Z"
+	for ts, want := range map[string]bool{
+		"2026-11-01T01:00:00+02:00":   false,
+		"2026-10-31T20:00:00-05:00":   true,
+		"2026-11-01T00:00:00.500Z":    true,
+		"2026-10-31T23:59:59.999999Z": false,
+		"2026-11-01T00:00:00Z":        true,
+	} {
+		if got := InWindow([]events.Event{{Timestamp: ts}}, cutoff); got != want {
+			t.Errorf("InWindow(%s) = %v, want %v", ts, got, want)
+		}
+	}
+}

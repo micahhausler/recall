@@ -74,6 +74,17 @@ func Lock(dir string, stale time.Duration, now time.Time) (release func(), ok bo
 	}, true
 }
 
+// Beat marks a lock this process holds as fresh at now, so a run that
+// keeps making progress outlives the stale age; it reports false when
+// this process doesn't hold dir.
+func Beat(dir string, now time.Time) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "owner"))
+	if err != nil || strings.SplitN(string(data), "-", 2)[0] != strconv.Itoa(os.Getpid()) {
+		return false
+	}
+	return os.Chtimes(dir, now, now) == nil
+}
+
 // dead says a held lock is older than stale or its owner process has exited.
 func dead(dir string, stale time.Duration, now time.Time) bool {
 	return older(dir, stale, now) || ownerGone(dir)

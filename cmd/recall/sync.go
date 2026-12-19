@@ -42,6 +42,19 @@ const (
 	proposeGap  = 22 * time.Hour
 )
 
+// Each sync step's deadline. A step that runs out stops there and the
+// next starts with its own, so one slow step never takes another's time.
+// The lock is marked fresh as each step starts, and every deadline is
+// short of its stale age. Tests shorten them.
+var (
+	importDeadline  = 20 * time.Minute // each import, or its import.timeout and 5 minutes
+	archiveDeadline = 20 * time.Minute
+	observeDeadline = 60 * time.Minute
+	uploadDeadline  = 15 * time.Minute
+	reduceDeadline  = 30 * time.Minute // the rules sync and the reduce
+	applyDeadline   = 30 * time.Minute
+)
+
 type syncOpts struct {
 	force bool
 }
@@ -95,6 +108,13 @@ func cmdSync(o syncOpts) int {
 type syncRun struct {
 	env   *archiveEnv
 	state syncState
+	lock  string
+}
+
+// step starts a step: it marks the lock fresh and bounds ctx by d.
+func (s *syncRun) step(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	state.Beat(s.lock, s.env.clk.Now())
+	return context.WithTimeout(ctx, d)
 }
 
 func (s *syncRun) record(step, result, detail string) {
@@ -123,26 +143,29 @@ func runSync(ctx context.Context, env *archiveEnv, o syncOpts,
 	}
 	defer release()
 	env = env.holding()
-	ctx, cancel := context.WithTimeout(ctx, workerStale-10*time.Minute)
-	defer cancel()
-	s := &syncRun{env: env, state: syncState{Started: now}}
+	s := &syncRun{env: env, state: syncState{Started: now}, lock: lock}
 
-	claim, claimErr := storeClaim(ctx, env)
-	s.imports(ctx, claim, claimErr, newSource)
-	s.archive(ctx)
+	s.imports(ctx, newSource)
+	sctx, cancel := s.step(ctx, archiveDeadline)
+	s.archive(sctx)
+	cancel()
 	runner, rerr := env.newRunner()
 	if rerr != nil {
 		fmt.Fprintf(os.Stderr, "recall: observe: %v\n", rerr)
 		s.record("observe", resultFailed, rerr.Error())
 	} else {
-		s.observe(ctx, runner, o.force)
+		sctx, cancel = s.step(ctx, observeDeadline)
+		s.observe(sctx, runner, o.force)
+		cancel()
 	}
-	s.upload(ctx)
+	sctx, cancel = s.step(ctx, uploadDeadline)
+	s.upload(sctx)
+	cancel()
 	if rerr != nil {
 		fmt.Printf("propose: not run; %v\n", rerr)
 		s.record("propose", resultNotRun, rerr.Error())
 	} else {
-		res, detail := proposeStep(ctx, env, runner, o.force)
+		res, detail := proposeStepWithin(ctx, env, runner, o.force, func() { state.Beat(lock, env.clk.Now()) })
 		s.record("propose", res, detail)
 	}
 	if err := saveSyncState(config.SyncStatePath(env.home), s.state); err != nil {
@@ -170,13 +193,15 @@ func claimSkip(env *archiveEnv, claim string, err error, what string) string {
 
 func firstLine(err error) string { return strings.SplitN(errText(err), "\n", 2)[0] }
 
-func (s *syncRun) imports(ctx context.Context, claim string, claimErr error,
-	newSource func(name string, imp *config.ImportSettings) imports.Source) {
+func (s *syncRun) imports(ctx context.Context, newSource func(name string, imp *config.ImportSettings) imports.Source) {
 	names := importNames(s.env)
 	if len(names) == 0 {
 		fmt.Println("import: none configured")
 		return
 	}
+	cctx, cancel := s.step(ctx, importDeadline)
+	claim, claimErr := storeClaim(cctx, s.env)
+	cancel()
 	why := claimSkip(s.env, claim, claimErr, "proposes for this store and runs its imports")
 	for _, name := range names {
 		step := "import " + name
@@ -185,7 +210,10 @@ func (s *syncRun) imports(ctx context.Context, claim string, claimErr error,
 			s.record(step, resultSkipped, why)
 			continue
 		}
-		res, err := runImport(ctx, s.env, name, importFlags{}, newSource)
+		d := max(importDeadline, s.env.settings.Harnesses[name].Import.Timeout+5*time.Minute)
+		ictx, cancel := s.step(ctx, min(d, workerStale-10*time.Minute))
+		res, err := runImport(ictx, s.env, name, importFlags{}, newSource)
+		cancel()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "recall: import %s: %v\n", name, err)
 			s.record(step, resultFailed, firstLine(err))
@@ -313,11 +341,22 @@ func uploadObservations(ctx context.Context, env *archiveEnv) (int, error) {
 // hook-learn-tried.stamp marks a try. force skips both, never the claim.
 // A run that held proposals no git checkout could take isn't settled.
 func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, force bool) (result, detail string) {
+	return proposeStepWithin(ctx, env, runner, force, nil)
+}
+
+// proposeStepWithin is proposeStep with each part under its own sync
+// deadline; beat, when set, hears each part start.
+func proposeStepWithin(ctx context.Context, env *archiveEnv, runner model.Runner, force bool, beat func()) (result, detail string) {
 	say := func(result, detail string) (string, string) {
 		fmt.Printf("propose: %s; %s\n", result, scrubOut(detail))
 		return result, detail
 	}
-	claim, err := storeClaim(ctx, env)
+	if beat != nil {
+		beat()
+	}
+	cctx, cancel := context.WithTimeout(ctx, uploadDeadline)
+	claim, err := storeClaim(cctx, env)
+	cancel()
 	if why := claimSkip(env, claim, err, "is the proposing machine for this store"); why != "" {
 		return say(resultSkipped, why)
 	}
@@ -337,12 +376,17 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 	}
 	// no time left is no try
 	if err := ctx.Err(); err != nil {
-		return say(resultNotRun, "the sync ran out of time before proposals; the next sync tries again")
+		return say(resultNotRun, "the sync stopped before proposals; the next sync tries again")
 	}
 	if err := state.Touch(tried, now); err != nil {
 		fmt.Fprintf(os.Stderr, "recall: propose: recording this try: %v; the next sync may try again before 22 hours pass\n", err)
 	}
-	res, err := loop.Run(ctx, env.loop(), loop.ReduceOptions{Runner: runner})
+	o := loop.ReduceOptions{Runner: runner}
+	if beat != nil {
+		o.ReduceDeadline, o.ApplyDeadline = reduceDeadline, applyDeadline
+		o.Beat = beat
+	}
+	res, err := loop.Run(ctx, env.loop(), o)
 	if err != nil {
 		failStep(env, err)
 		fmt.Println("propose: failed; the next sync 22 hours or more from now tries again")

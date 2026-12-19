@@ -2,42 +2,62 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/micahhausler/recall/internal/clock"
+	"github.com/micahhausler/recall/internal/loop"
 	"github.com/micahhausler/recall/internal/model"
+	"github.com/micahhausler/recall/internal/state"
 )
 
-// deadlineProbe is a runner that notes how long its calls may still run.
-type deadlineProbe struct {
-	inner model.Runner
-	calls int
-	left  time.Duration
+// lockProbe is a runner whose every call takes 90 minutes on the fake
+// clock, and which notes whether another run could take the lock then.
+type lockProbe struct {
+	inner    model.Runner
+	clk      *clock.Fake
+	lock     string
+	calls    int
+	deadline bool
+	taken    bool
 }
 
-func (r *deadlineProbe) Run(ctx context.Context, c model.Call, in string) (string, model.Usage, error) {
+func (r *lockProbe) Run(ctx context.Context, c model.Call, in string) (string, model.Usage, error) {
 	r.calls++
-	if dl, ok := ctx.Deadline(); ok {
-		r.left = time.Until(dl)
+	if _, ok := ctx.Deadline(); ok {
+		r.deadline = true
 	}
+	if release, ok := state.Lock(r.lock, workerStale, r.clk.T); ok {
+		r.taken = true
+		release()
+	}
+	r.clk.T = r.clk.T.Add(90 * time.Minute)
 	return r.inner.Run(ctx, c, in)
 }
 
-// A backfill holds the lock a sync takes and stops short of its stale age.
-func TestBackfillStopsBeforeLockIsStale(t *testing.T) {
+// A backfill keeps the lock fresh while its sessions finish, with no
+// deadline that cuts it at the lock's stale age.
+func TestBackfillKeepsTheLockWhileItProgresses(t *testing.T) {
 	f := newHookFixture(t)
-	f.transcript(t, "s-0001", f.clk.T.Add(-48*time.Hour))
-	probe := &deadlineProbe{inner: f.runner}
+	f.env.settings.Learn.ObserveWorkers = 1
+	for i := range 3 {
+		f.transcript(t, fmt.Sprintf("s-%04d", i), f.clk.T.Add(-time.Duration(48+i)*time.Hour))
+	}
+	probe := &lockProbe{inner: f.runner, clk: f.clk, lock: loop.LockPath(f.home)}
 	f.env.runner = probe
 	captureStderr(t, func() {
 		captureStdout(t, func() { initBackfill(context.Background(), f.env, "30d", false) })
 	})
-	if probe.calls == 0 {
-		t.Fatal("the backfill observed nothing")
+	if probe.calls != 3 {
+		t.Fatalf("the backfill observed %d session(s), want 3", probe.calls)
 	}
-	if margin := workerStale - 10*time.Minute; probe.left <= 0 || probe.left > margin {
-		t.Errorf("the backfill's observe had %s left to run (0 is no deadline); want at most %s, ten minutes short of the lock's stale age", probe.left, margin)
+	if probe.taken {
+		t.Error("another run took the lock while the backfill made progress")
+	}
+	if probe.deadline {
+		t.Error("the backfill's observe ran under a deadline")
 	}
 }
 

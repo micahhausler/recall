@@ -119,7 +119,7 @@
 # harness.chat.import.timeout = "10m"  # example
 # NAME=value for every recur job. Default: none.
 # recur.env = ["PATH=$HOME/go/bin:/usr/local/bin:/usr/bin:/bin"]  # example
-# The timezone cron schedules use on Linux. Default: cron's own.
+# The timezone cron schedules use on Linux; Debian's and Ubuntu's cron ignore it. Default: cron's own.
 # recur.cron_tz = "America/Los_Angeles"  # example
 # Turn off a job an earlier config file declared.
 # recur.jobs.recall-sync.enabled = false  # example

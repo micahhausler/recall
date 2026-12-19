@@ -142,3 +142,26 @@ func TestLockTakesOverAnExitedOwner(t *testing.T) {
 	}
 	again()
 }
+
+// A beat keeps a held lock from reading as stale, and only its holder beats.
+func TestBeatKeepsALockFresh(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "lock")
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	release, ok := Lock(dir, time.Hour, start)
+	if !ok {
+		t.Fatal("first lock failed")
+	}
+	defer release()
+	if !Beat(dir, start.Add(50*time.Minute)) {
+		t.Fatal("the holder's beat failed")
+	}
+	if _, ok := Lock(dir, time.Hour, start.Add(90*time.Minute)); ok {
+		t.Error("a lock beaten 40 minutes ago was taken over")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "owner"), []byte("1-0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if Beat(dir, start) {
+		t.Error("a beat refreshed a lock another process holds")
+	}
+}
