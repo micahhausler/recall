@@ -47,7 +47,7 @@ Owner messages stay whole and assistant prose is truncated, except just ahead of
 A small model then reads the session and records corrections, repeated context, repeated procedures, tool failures, skill misses, and rule hits.
 
 - **Sonnet is the map default.** On a test of real sessions, haiku returned `NONE` on a session full of corrections, and sonnet caught them all.
-- **Rule hits are stored apart from observations,** so a rule change never re-observes a session. A session is judged only against rules in force when it ran.
+- **Rule hits are stored apart from observations,** so a rule change never re-observes a session. A session is judged only against rules in force when it ran, and with two harnesses enabled, a rule in a file outside every repo is judged only for the sessions of a harness that loads that file.
 - **Every machine maps its own sessions.** The reduce reads every host's observations from the shared store, so transcripts never move.
 - **Observations land on disk first.** On an S3 store, the observations, rule hits, memory notes, and evidence the map writes go to `~/.local/state/recall/pending/` under their store keys, and the cache reads there before the store, so a missing or unreachable bucket never stops a pass or spends a model call twice.
   `recall sync` uploads what the store lacks; the map itself never uploads.
@@ -165,6 +165,9 @@ It has one entry per rule.
 ```
 
 - **Ids are stable.** `recall learn rules sync` reconciles the ledger with the bullets in the targets. A rule keeps its id and dates across a move, a reword, or a hand edit, and a deleted rule's id is never reused.
+- **A repo's rule names the repo by origin.** A rule in a listed repo's context file, or in a repo note, records the repo's origin (`repo`), so a machine that holds the checkout at another path, or not at all, judges the rule only against that repo's sessions.
+  An origin is lowercased host and path with no `.git`, scheme, user, or port, after git's `url.<base>.insteadOf` rewrites and with an ssh alias, a host name with no dot, read as the host `ssh -G` names, so `git@gh-work:You/Example.git` and `https://example.com/you/example` are one repo.
+  A rule a ledger stored without one gets it where its target maps to a checkout on the machine that reads it.
 - **Hits move the dates everywhere.** The reduce updates `last_relevant` and `last_violated` from every host's rule hits.
 - **The store's copy is authoritative.** The reducer writes each new version to the store, never overwriting an old one. Every other host treats its local file as a cache, and only the reducer assigns rule ids.
 - **Every record names what produced it.** Each observation and rule-hit record, and each run's `reduce.json`, `replay.json`, and `apply.json`, stores the model and effort it asked for and, when the harness reports it, the full model ID that answered.

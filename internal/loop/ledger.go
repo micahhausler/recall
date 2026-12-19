@@ -225,6 +225,7 @@ func (in *inputs) rulesSync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	learn.TagRepos(ledger.Rules, repos, env.Home)
 	path := config.LedgerPath(env.Home)
 	if err := ledger.Save(path); err != nil {
 		return err

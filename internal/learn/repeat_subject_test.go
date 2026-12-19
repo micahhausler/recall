@@ -13,7 +13,7 @@ func TestRepeatsOfTwoReposStayApart(t *testing.T) {
 	b := []Signal{{"Read", "package.json"}, {"Glob", "src/**/*.ts"}}
 	window := append(filler(),
 		in("a1", "example.com/you/alpha", a...), in("a2", "example.com/you/alpha", a...), in("a3", "example.com/you/alpha", a...),
-		in("b1", "example.com/you/beta", b...), in("b2", "example.com/you/beta", b...), in("b3", "example.com/you/beta", b...),
+		in("b1", "example.com/You/Beta", b...), in("b2", "example.com/You/Beta", b...), in("b3", "example.com/You/Beta", b...),
 	)
 	cl := &CandidateLedger{}
 	clusters := cl.Cluster(withRepeats(window, "", 0), "", "2026-11-11")

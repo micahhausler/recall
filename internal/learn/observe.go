@@ -307,7 +307,7 @@ func (m *Mapper) plan(ctx context.Context, harnessName, session string, evs []ev
 	}
 	var rules []Rule
 	for _, r := range m.Rules {
-		if m.Scoping.Applies(r.Target, p.scope) {
+		if m.Scoping.AppliesRule(r, p.scope) && m.Scoping.Loads(harnessName, r) {
 			rules = append(rules, r)
 		}
 	}

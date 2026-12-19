@@ -294,3 +294,21 @@ func TestPublicNote(t *testing.T) {
 		t.Errorf("not public: %q", why)
 	}
 }
+
+// A note kept under an origin's own case is found by its lowercased origin.
+func TestRepoNotePathFindsAMixedCaseNote(t *testing.T) {
+	dir := t.TempDir()
+	note := filepath.Join(dir, "example.com", "Them", "Upstream.md")
+	if err := os.MkdirAll(filepath.Dir(note), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(note, []byte("- Rebase.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := RepoNotePath(dir, "example.com/them/upstream"); got != note {
+		t.Errorf("RepoNotePath = %q, want %q", got, note)
+	}
+	if got := repoNoteRemote(dir, note); got != "example.com/them/upstream" {
+		t.Errorf("repoNoteRemote = %q, want the lowercased origin", got)
+	}
+}

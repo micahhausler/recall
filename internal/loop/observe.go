@@ -13,6 +13,7 @@ import (
 	"github.com/micahhausler/recall/internal/evidence"
 	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/learn"
+	"github.com/micahhausler/recall/internal/lint"
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -334,7 +335,16 @@ func PlanObserve(ctx context.Context, env *Env, o ObserveOptions) (*ObservePass,
 	}
 	p := &ObservePass{env: env, st: st, pending: pending, repos: repos, run: &mapRun{window: &w}, cutoffTime: o.Since,
 		fromArchives: o.Archives, noteHarness: map[string]string{}}
-	mapper := p.mapperFor(o.Runner, ledger, &learn.Scoping{Repos: repos, Home: env.Home})
+	// A rule a ledger written before repos were named by origin gets its
+	// repo here, where the target maps to a checkout.
+	learn.TagRepos(ledger.Rules, repos, env.Home)
+	// Each enabled harness's files, includes followed, as the gates read them.
+	readers := map[string][]string{}
+	linter := &lint.Linter{Home: env.Home}
+	for _, h := range env.Harnesses {
+		readers[h.Name()] = linter.Reach(h.ContextFiles())
+	}
+	mapper := p.mapperFor(o.Runner, ledger, &learn.Scoping{Repos: repos, Home: env.Home, Readers: readers})
 	for _, h := range env.Harnesses {
 		onDisk, err := p.diskJobs(h, mapper(env.Settings.Host, h), &w)
 		if err != nil {
