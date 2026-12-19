@@ -111,6 +111,18 @@ func TestParseObservations(t *testing.T) {
 	}
 }
 
+// A blank line between a quote and its observation keeps the quote.
+func TestParseObservationsQuoteAcrossBlankLine(t *testing.T) {
+	obs, _ := ParseObservations("Quote: \"please never push to main here\"\n\n\nObservation[correction]: owner forbids pushing to main\n")
+	if len(obs) != 1 || obs[0].Quote != "please never push to main here" {
+		t.Errorf("observations = %+v, want the quote kept", obs)
+	}
+	obs, _ = ParseObservations("Quote: \"x y z\"\nsome prose\n\nObservation[context]: unrelated\n")
+	if len(obs) != 1 || obs[0].Quote != "" {
+		t.Errorf("observations = %+v; prose between still drops the quote", obs)
+	}
+}
+
 func mapper(st store.Store, runner model.Runner, rules []Rule) *Mapper {
 	return &Mapper{
 		Store: st, Runner: runner, Model: "haiku", Host: "laptop-a", Rules: rules,

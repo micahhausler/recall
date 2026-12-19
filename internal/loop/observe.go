@@ -30,11 +30,11 @@ type ObserveOptions struct {
 
 // ObserveResult is what an observe pass did, or a dry run would do.
 type ObserveResult struct {
-	Observed, Judged, Cached, Skipped, Failed, Partial int
-	Chars                                              int // dry run: input the calls would send
-	Notes                                              int // dry run: native notes it would read
-	Usage                                              model.Usage
-	Waiting                                            int // objects not yet uploaded
+	Observed, Judged, Cached, Skipped, Failed, Held, Partial int
+	Chars                                                    int // dry run: input the calls would send
+	Notes                                                    int // dry run: native notes it would read
+	Usage                                                    model.Usage
+	Waiting                                                  int // objects not yet uploaded
 }
 
 // mapJob is one session waiting for the map step.
@@ -68,6 +68,18 @@ type mapRun struct {
 	// window decides which loaded sessions map; its undated count is
 	// guarded by mu.
 	window *sessionWindow
+	// failures are the sessions earlier passes failed to map; failedNow
+	// and mappedNow are this pass's, by label, and held the sessions
+	// skipped for failing too often.
+	failures  Failures
+	failedNow map[string]SessionFailure
+	mappedNow map[string]bool
+	// calledNow: a session's model call succeeded this pass.
+	calledNow bool
+	// inWindow are the labels the pass found before any limit, and outNow
+	// the ones it read and found outside the window.
+	inWindow, outNow map[string]bool
+	held             int
 }
 
 func (r *mapRun) emit(ev Event) {
@@ -167,6 +179,18 @@ func (r *mapRun) work(ctx context.Context, j mapJob) {
 	evs, err := j.load()
 	r.mu.Lock()
 	take := r.read(j, evs, err)
+	if !take && err == nil && r.outNow != nil {
+		r.outNow[j.label] = true
+	}
+	mark := ""
+	if take {
+		mark = contentMark(evs)
+		if f, ok := r.failures[j.label]; ok && f.Content == mark && f.Held() {
+			r.emit(SessionHeld{Label: j.label, Tries: f.Tries, Err: f.Err})
+			r.held++
+			take = false
+		}
+	}
 	r.mu.Unlock()
 	var res *learn.Mapped
 	if take {
@@ -176,7 +200,7 @@ func (r *mapRun) work(ctx context.Context, j mapJob) {
 	r.done++
 	done := r.done
 	if take {
-		r.record(ctx, j, res, err)
+		r.record(ctx, j, mark, res, err)
 	}
 	r.mu.Unlock()
 	if r.progress != nil && ctx.Err() == nil {
@@ -185,10 +209,13 @@ func (r *mapRun) work(ctx context.Context, j mapJob) {
 }
 
 // record counts and reports one mapped session. Called under mu.
-func (r *mapRun) record(ctx context.Context, j mapJob, res *learn.Mapped, err error) {
+func (r *mapRun) record(ctx context.Context, j mapJob, mark string, res *learn.Mapped, err error) {
 	if err != nil {
 		if ctx.Err() != nil {
 			return // stopped on purpose; not this session's failure
+		}
+		if r.failedNow != nil {
+			r.failedNow[j.label] = SessionFailure{Content: mark, Err: err.Error()}
 		}
 		// One session the model can't read doesn't stop the rest; it isn't
 		// cached, so the next run retries it. A run of failures in a row
@@ -203,6 +230,10 @@ func (r *mapRun) record(ctx context.Context, j mapJob, res *learn.Mapped, err er
 		return
 	}
 	r.streak = 0
+	if r.mappedNow != nil {
+		r.mappedNow[j.label] = true
+	}
+	r.calledNow = r.calledNow || res.Observed || res.Judged
 	hits := 0
 	if res.Hits != nil {
 		hits = len(res.Hits.Hits)
@@ -236,6 +267,9 @@ func (r *mapRun) runAll(ctx context.Context, jobs []mapJob, workers int) {
 		go func() {
 			defer wg.Done()
 			for j := range ch {
+				if ctx.Err() != nil {
+					continue // stopped; start no more sessions
+				}
 				r.work(ctx, j)
 			}
 		}()
@@ -313,6 +347,23 @@ func PlanObserve(ctx context.Context, env *Env, o ObserveOptions) (*ObservePass,
 			}
 		}
 	}
+	failures, err := LoadFailures(env.Home)
+	if err != nil {
+		env.emit(FailuresUnread{Err: err})
+		failures = Failures{}
+	}
+	p.run.failures = failures
+	p.run.inWindow = map[string]bool{}
+	for _, j := range p.jobs {
+		p.run.inWindow[j.label] = true
+	}
+	// Sessions that failed before go last, so they never stop a pass
+	// before the sessions behind them.
+	sort.SliceStable(p.jobs, func(i, j int) bool {
+		_, fi := failures[p.jobs[i].label]
+		_, fj := failures[p.jobs[j].label]
+		return !fi && fj
+	})
 	if o.Limit > 0 && len(p.jobs) > o.Limit {
 		p.jobs = p.jobs[:o.Limit]
 	}
@@ -501,8 +552,12 @@ func (p *ObservePass) DryRun(ctx context.Context) ObserveResult {
 func (p *ObservePass) Execute(ctx context.Context, progress func(done, total int)) (ObserveResult, error) {
 	env, st, run := p.env, p.st, p.run
 	run.total, run.progress, run.report = len(p.jobs), progress, env.emit
+	run.failedNow, run.mappedNow, run.outNow = map[string]SessionFailure{}, map[string]bool{}, map[string]bool{}
 	run.runAll(ctx, p.jobs, env.Settings.Learn.ObserveWorkers)
 	p.emitUndated()
+	if err := p.saveFailures(); err != nil {
+		env.emit(FailuresUnread{Err: err, Write: true})
+	}
 	if err := p.putNotes(ctx); err != nil {
 		return p.result(), err
 	}
@@ -530,11 +585,43 @@ func (p *ObservePass) Execute(ctx context.Context, progress func(done, total int
 	return res, nil
 }
 
+// saveFailures records this pass's failing sessions and forgets the ones
+// that mapped or that the window no longer holds.
+func (p *ObservePass) saveFailures() error {
+	run := p.run
+	if run.failures == nil {
+		run.failures = Failures{}
+	}
+	pruned := false
+	for label := range run.failures {
+		if run.mappedNow[label] || run.outNow[label] || (run.inWindow != nil && !run.inWindow[label]) {
+			delete(run.failures, label)
+			pruned = true
+		}
+	}
+	if len(run.failedNow) == 0 && !pruned {
+		return nil
+	}
+	now := p.env.Clock.Now().UTC().Format(time.RFC3339)
+	for label, f := range run.failedNow {
+		prev, ok := run.failures[label]
+		if ok && prev.Content == f.Content {
+			f.Tries = prev.Tries
+		}
+		if run.calledNow {
+			f.Tries++
+		}
+		f.At = now
+		run.failures[label] = f
+	}
+	return run.failures.Save(p.env.Home)
+}
+
 // result is the pass's counts so far and its model usage.
 func (p *ObservePass) result() ObserveResult {
 	run := p.run
 	res := ObserveResult{Observed: run.mapped, Judged: run.judged, Cached: run.cached, Skipped: run.skipped,
-		Failed: run.failed, Partial: run.partial, Chars: run.chars, Notes: len(p.notes)}
+		Failed: run.failed, Held: run.held, Partial: run.partial, Chars: run.chars, Notes: len(p.notes)}
 	for _, m := range p.mappers {
 		res.Usage = res.Usage.Add(m.Usage)
 	}

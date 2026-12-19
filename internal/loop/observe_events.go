@@ -41,6 +41,21 @@ type SessionJudged struct {
 // SessionFailed: a session's observe call failed; Err names the session.
 type SessionFailed struct{ Err error }
 
+// SessionHeld: a session failed to map on Tries passes and is skipped
+// until its content changes.
+type SessionHeld struct {
+	Label string
+	Tries int
+	Err   string
+}
+
+// FailuresUnread: the record of failing sessions didn't read, or with
+// Write, didn't save; the pass went on without it.
+type FailuresUnread struct {
+	Err   error
+	Write bool
+}
+
 // FailStreak: N sessions failed in a row and the pass stopped.
 type FailStreak struct{ N int }
 
@@ -103,6 +118,8 @@ func (SessionObserved) event() {}
 func (SessionJudged) event()   {}
 func (SessionFailed) event()   {}
 func (FailStreak) event()      {}
+func (SessionHeld) event()     {}
+func (FailuresUnread) event()  {}
 func (NotesStored) event()     {}
 func (EvidenceFailed) event()  {}
 func (EvidenceStored) event()  {}

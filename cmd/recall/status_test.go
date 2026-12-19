@@ -843,3 +843,20 @@ func TestStatusFactsWriteSections(t *testing.T) {
 		})
 	}
 }
+
+// Sessions observe failed to map are named, and a held one says so.
+func TestStatusNamesFailingSessions(t *testing.T) {
+	f := newStatusFixture(t, "")
+	err := loop.Failures{
+		"claude/s1 @laptop-a": {Content: "1@x", Tries: loop.MaxSessionTries, Err: "the model can't read this one"},
+		"claude/s2 @laptop-a": {Content: "2@x", Tries: 1, Err: "boom"},
+	}.Save(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, f.run(t),
+		"failing:   2 session(s) observe failed to map; it tries them after the rest",
+		"           claude/s1 @laptop-a: skipped until it changes, after 3 failed passes: the model can't read this one",
+		"           claude/s2 @laptop-a: boom",
+	)
+}

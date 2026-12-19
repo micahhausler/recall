@@ -42,3 +42,8 @@ func UploadedDir(home string) string {
 func SyncStatePath(home string) string {
 	return filepath.Join(StateDir(home), "sync.json")
 }
+
+// ObserveFailuresPath is the sessions observe failed to map on this machine.
+func ObserveFailuresPath(home string) string {
+	return filepath.Join(StateDir(home), "observe-failures.json")
+}

@@ -47,10 +47,10 @@ var prQuery = fmt.Sprintf(`query($owner: String!, $name: String!) {
         author { login }
         updatedAt
         commits(last: 20) { nodes { commit { messageBody } } }
-        comments(last: 50) { nodes { author { login } body createdAt } }
-        reviews(last: 20) { nodes { author { login } body submittedAt } }
+        comments(last: 50) { nodes { author { __typename login } body createdAt } }
+        reviews(last: 20) { nodes { author { __typename login } body submittedAt } }
         reviewThreads(last: 50) {
-          nodes { comments(first: 20) { nodes { author { login } body path createdAt } } }
+          nodes { comments(first: 20) { nodes { author { __typename login } body path createdAt } } }
         }
         head: commits(last: 1) {
           nodes { commit { statusCheckRollup { contexts(first: 50) { nodes {
@@ -161,6 +161,8 @@ func foreignHost(host string) bool {
 // deleted account, which decodes to an empty login.
 type ghUser struct {
 	Login string `json:"login"`
+	// Type is Bot for an app, whose login carries no [bot] suffix here.
+	Type string `json:"__typename"`
 }
 
 // prNode is one pull request in the GraphQL response.
@@ -298,24 +300,25 @@ func (g *GitHub) scan(ctx context.Context, repo string, since time.Time) ([]Item
 			continue
 		}
 		pr := fmt.Sprintf("%s#%d", repo, p.Number)
-		add := func(author, body string, when time.Time) {
+		add := func(by ghUser, body string, when time.Time) {
+			author := by.Login
 			// A bot's comment is machine output wearing a login; the failed
 			// checks already carry the CI side.
-			if strings.TrimSpace(body) == "" || strings.HasSuffix(author, "[bot]") {
+			if strings.TrimSpace(body) == "" || by.Type == "Bot" || strings.HasSuffix(author, "[bot]") {
 				return
 			}
 			items = append(items, Item{Source: SourceReview, Repo: repo, PR: pr, Author: author,
 				Owner: author != "" && strings.EqualFold(author, owner), Text: body, When: when})
 		}
 		for _, c := range p.Comments.Nodes {
-			add(c.Author.Login, c.Body, c.CreatedAt)
+			add(c.Author, c.Body, c.CreatedAt)
 		}
 		for _, r := range p.Reviews.Nodes {
-			add(r.Author.Login, r.Body, r.SubmittedAt)
+			add(r.Author, r.Body, r.SubmittedAt)
 		}
 		for _, th := range p.ReviewThreads.Nodes {
 			for _, c := range th.Comments.Nodes {
-				add(c.Author.Login, c.Body, c.CreatedAt)
+				add(c.Author, c.Body, c.CreatedAt)
 			}
 		}
 		for _, h := range p.Head.Nodes {

@@ -57,6 +57,14 @@ func printEvent(out, errw io.Writer, home string, ev loop.Event) {
 		fmt.Fprintf(out, "%sjudged %s: %d rule hit(s) (%s)\n", stepPrefix(ev.Done, ev.Total), ev.Label, ev.Hits, ev.Usage)
 	case loop.SessionFailed:
 		fmt.Fprintf(errw, "recall: %v (failed)\n", ev.Err)
+	case loop.SessionHeld:
+		fmt.Fprintf(errw, "recall: %s: failed to map on %d passes, skipped until it changes: %s\n", ev.Label, ev.Tries, ev.Err)
+	case loop.FailuresUnread:
+		verb := "read"
+		if ev.Write {
+			verb = "save"
+		}
+		fmt.Fprintf(errw, "recall: warning: couldn't %s the failing sessions: %s\n", verb, scrubOut(ev.Err.Error()))
 	case loop.FailStreak:
 		fmt.Fprintf(errw, "recall: %d sessions failed in a row; stopping\n", ev.N)
 	case loop.NotesStored:
@@ -168,6 +176,9 @@ func printObserveTotals(out io.Writer, r loop.ObserveResult) {
 	}
 	if r.Partial > 0 {
 		fmt.Fprintf(out, ", %d partly read after a refusal", r.Partial)
+	}
+	if r.Held > 0 {
+		fmt.Fprintf(out, ", %d held for failing", r.Held)
 	}
 	if r.Failed > 0 {
 		fmt.Fprintf(out, ", %d failed", r.Failed)
