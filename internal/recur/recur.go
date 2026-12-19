@@ -3,6 +3,8 @@ package recur
 import (
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -76,8 +78,16 @@ func New(name string, s Setup) (Scheduler, error) {
 
 var envRE = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
 
-// LoadSetup validates the recur settings and jobs.
-func LoadSetup(s *config.Settings, self, configEnv, home string) (Setup, error) {
+// RunSetup is LoadSetup without the job checks, for running one job:
+// another job's bad schedule doesn't stop it.
+func RunSetup(s *config.Settings, self, configEnv, home string) (Setup, error) {
+	// the scheduler runs jobs from its own directory; the path is not
+	// cleaned, since ".." may follow a link
+	if configEnv != "" && !filepath.IsAbs(configEnv) {
+		if wd, err := os.Getwd(); err == nil {
+			configEnv = strings.TrimSuffix(wd, "/") + "/" + configEnv
+		}
+	}
 	set := Setup{Prefix: config.RecurPrefix, CronTZ: s.Recur.CronTZ, Env: map[string]string{},
 		Self: self, ConfigEnv: configEnv, Home: home}
 	for _, e := range s.Recur.Env {
@@ -86,6 +96,15 @@ func LoadSetup(s *config.Settings, self, configEnv, home string) (Setup, error) 
 			return set, fmt.Errorf("recur.env wants NAME=value, got %q", e)
 		}
 		set.Env[m[1]] = m[2]
+	}
+	return set, nil
+}
+
+// LoadSetup validates the recur settings and jobs.
+func LoadSetup(s *config.Settings, self, configEnv, home string) (Setup, error) {
+	set, err := RunSetup(s, self, configEnv, home)
+	if err != nil {
+		return set, err
 	}
 	for name, j := range s.Recur.Jobs {
 		if !NameRE.MatchString(name) {

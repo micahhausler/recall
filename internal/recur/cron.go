@@ -43,7 +43,7 @@ func (c *cron) line(j config.Job) string {
 	if c.ConfigEnv != "" {
 		cmd = fmt.Sprintf("%s=%s %s", config.EnvVar, shQuote(c.ConfigEnv), cmd)
 	}
-	return strings.ReplaceAll(j.Schedule+" "+cmd, "%", `\%`)
+	return strings.ReplaceAll(strings.Join(strings.Fields(j.Schedule), " ")+" "+cmd, "%", `\%`)
 }
 
 // lineJob is the job a block line runs, "" for CRON_TZ and markers.

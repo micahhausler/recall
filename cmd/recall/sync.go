@@ -329,6 +329,10 @@ func proposeStep(ctx context.Context, env *archiveEnv, runner model.Runner, forc
 	if err := loop.Waiting(env.loop()); err != nil {
 		return say(resultNotRun, err.Error())
 	}
+	// no time left is no try
+	if err := ctx.Err(); err != nil {
+		return say(resultNotRun, "the sync ran out of time before proposals; the next sync tries again")
+	}
 	if err := state.Touch(tried, now); err != nil {
 		fmt.Fprintf(os.Stderr, "recall: propose: recording this try: %v; the next sync may try again before 22 hours pass\n", err)
 	}

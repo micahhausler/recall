@@ -49,7 +49,10 @@ func parseField(text string, lo, hi int) ([]int, error) {
 		}
 		step := 1
 		if m[2] != "" {
-			step, _ = strconv.Atoi(m[2])
+			var err error
+			if step, err = strconv.Atoi(m[2]); err != nil {
+				return nil, fmt.Errorf("bad field %q", text)
+			}
 		}
 		a, b := lo, hi
 		switch {
@@ -70,6 +73,10 @@ func parseField(text string, lo, hi int) ([]int, error) {
 		}
 		for v := a; v <= b; v += step {
 			values[v] = true
+			// a step past the range ends the field
+			if step > b-v {
+				break
+			}
 		}
 	}
 	out := make([]int, 0, len(values))
@@ -95,7 +102,8 @@ func ValidateSchedule(schedule string) ([]string, error) {
 }
 
 // CheckSchedule checks a schedule as the named backend installs it:
-// launchd also refuses one past maxIntervals.
+// launchd also refuses one past maxIntervals, and one cron runs only when
+// day-of-month and weekday both match.
 func CheckSchedule(scheduler, schedule string) error {
 	parts, err := ValidateSchedule(schedule)
 	if err == nil && scheduler == "launchd" {
@@ -133,6 +141,19 @@ func calendar(schedule []string) ([]map[string]int, error) {
 			sort.Ints(v)
 		}
 		vals[fields[i].launchd] = v
+	}
+	// cron ANDs the two day fields when either starts with "*"; a field
+	// that then matches every day is no restriction.
+	if strings.HasPrefix(schedule[2], "*") || strings.HasPrefix(schedule[4], "*") {
+		if len(vals["Day"]) == 31 {
+			delete(vals, "Day")
+		}
+		if len(vals["Weekday"]) == 7 {
+			delete(vals, "Weekday")
+		}
+		if len(vals["Day"]) > 0 && len(vals["Weekday"]) > 0 {
+			return nil, fmt.Errorf("schedule %q runs only when day-of-month and weekday both match; launchd starts a job when either does", strings.Join(schedule, " "))
+		}
 	}
 	groups := []map[string][]int{vals}
 	if len(vals["Day"]) > 0 && len(vals["Weekday"]) > 0 {

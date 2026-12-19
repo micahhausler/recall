@@ -40,6 +40,9 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 	}
 	defer release()
 	env = env.holding()
+	// Stops short of the lock's stale age, as a sync does.
+	ctx, cancel := context.WithTimeout(ctx, workerStale-10*time.Minute)
+	defer cancel()
 	start := env.clk.Now()
 	observe, judge, _ := p.Calls(ctx)
 	if observe+judge == 0 {
@@ -61,7 +64,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 			if err != nil {
 				fail(err)
 			}
-			fmt.Fprintln(os.Stderr, "recall: backfill: the observe didn't finish; the next sync retries what it missed")
+			fmt.Fprintf(os.Stderr, "recall: backfill: the observe didn't finish; %s\n", backfillRetry(window, cutoff, env.clk.Now()))
 		}
 		say("backfill: done in %s\n\n", env.clk.Now().Sub(start).Round(time.Second))
 	}
@@ -84,6 +87,15 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 		say("propose: the next sync proposes instead\n")
 	}
 	return true
+}
+
+// backfillRetry says what observes the sessions a backfill from cutoff
+// missed: a sync looks back mapWindowDays and no further.
+func backfillRetry(window string, cutoff, now time.Time) string {
+	if synced, err := parseSince(fmt.Sprintf("%dd", mapWindowDays), now); err == nil && cutoff.Before(synced) {
+		return fmt.Sprintf("the next sync retries the last %d days, and `recall observe --since %s` observes the rest", mapWindowDays, window)
+	}
+	return "the next sync retries what it missed"
 }
 
 // storeClaim is the host that proposes for the configured store, or "".
