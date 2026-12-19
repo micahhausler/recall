@@ -104,7 +104,8 @@ func DiscoverRepo(ctx context.Context, dirs review.GitDirs, root string, layout 
 	seen := map[string]bool{}
 	add := func(path string, globs []string) {
 		real := review.Resolve(path)
-		if seen[real] {
+		// A link out of the checkout names a file that isn't this repo's.
+		if seen[real] || !within(real, root) {
 			return
 		}
 		seen[real] = true
@@ -278,9 +279,27 @@ func (s *Scoping) Applies(target string, sc Scope) bool {
 	}
 	repo := repoOf(s.Repos, target)
 	if repo == nil {
+		// A target another machine wrote: the same file under this home.
+		if local := underHome(target, s.Home); local != target {
+			repo = repoOf(s.Repos, review.Resolve(local))
+		}
+	}
+	if repo == nil {
 		return true
 	}
 	return repo.holds(sc.Key(), s.Home)
+}
+
+// underHome is a path under another machine's home directory as it reads
+// under home; any other path is returned as it is.
+func underHome(path, home string) string {
+	if home == "" || path == home || strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return path
+	}
+	if loc := homeDirRE.FindStringIndex(path); loc != nil && loc[0] == 0 && loc[1] < len(path) && path[loc[1]] == filepath.Separator {
+		return home + path[loc[1]:]
+	}
+	return path
 }
 
 // scopeRepo is the listed repo a proposal's placement is scoped to, and the

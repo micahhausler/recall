@@ -37,12 +37,13 @@ func fakeGH(t *testing.T, responses map[string]string) (run func(ctx context.Con
 					t.Fatalf("--hostname passed for github.com: gh %s", strings.Join(args, " "))
 				}
 				host = args[i]
+			case args[i] == "-F":
+				t.Fatalf("a typed field: gh %s", strings.Join(args, " "))
 			case args[i] == "-f" && i+1 < len(args):
 				i++
-				query = strings.TrimPrefix(args[i], "query=")
-			case args[i] == "-F" && i+1 < len(args):
-				i++
-				if v, ok := strings.CutPrefix(args[i], "owner="); ok {
+				if v, ok := strings.CutPrefix(args[i], "query="); ok {
+					query = v
+				} else if v, ok := strings.CutPrefix(args[i], "owner="); ok {
 					owner = v
 				} else if v, ok := strings.CutPrefix(args[i], "name="); ok {
 					name = v

@@ -196,16 +196,28 @@ func failuresOf(evs []events.Event, home string) []Signal {
 		if r := []rune(text); len(r) > failureTextLen {
 			text = string(r[:failureTextLen])
 		}
-		if text == "" {
+		s := Signal{Tool: e.Tool, Input: text}
+		if text == "" || silentExit(s) {
 			continue
 		}
-		s := Signal{Tool: e.Tool, Input: text}
 		if !seen[s] {
 			seen[s] = true
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// silentExitRE is how a command ended and nothing else: an exit code, which
+// Codex may report below zero, or Codex's line for a signal, a timeout, or
+// a failed script.
+var silentExitRE = regexp.MustCompile(`^(?:Exit code -?\d+|Killed by signal \w+|command timed out after \d+ milliseconds|Script failed)?\s*$`)
+
+// silentExit reports whether a failure says how a command ended and nothing
+// else. Every command that fails without output reads the same, so it names
+// nothing that could recur.
+func silentExit(f Signal) bool {
+	return silentExitRE.MatchString(f.Input)
 }
 
 // repeatSessions is the fewest sessions that make a repeat: two can be one
@@ -223,6 +235,26 @@ const CategoryRepeat = "repeat"
 // the binary, never words the owner typed. With
 // learn.repeat_evidence_sessions set, an add may rest on repeats alone.
 const SourceRepeat = "repeat"
+
+// The two repeat texts withRepeats writes, up to what each counts.
+var (
+	lookRepeatRE    = regexp.MustCompile(`^Sessions in (.+?) keep starting with the same look around: `)
+	failureRepeatRE = regexp.MustCompile("^The same (.*?) failure recurs in \\d+ session\\(s\\): (.+)$")
+)
+
+// repeatSubject is what a repeat observation counts, whatever its counts
+// say this run: the repo of a look around, or a failure's tool and text.
+// Two repeats are one candidate only when they count the same thing; the
+// wording they share is the binary's own. Empty for any other text.
+func repeatSubject(text string) string {
+	if m := lookRepeatRE.FindStringSubmatch(text); m != nil {
+		return "look\x00" + m[1]
+	}
+	if m := failureRepeatRE.FindStringSubmatch(text); m != nil {
+		return "failure\x00" + m[1] + "\x00" + m[2]
+	}
+	return ""
+}
 
 // withRepeats returns the window with one more observation on each session
 // that took part in a repeat: a repo where at least repeatSessions
@@ -313,7 +345,9 @@ func withRepeats(window []SessionObservations, cutoff string, failureSessions in
 				continue
 			}
 			for _, f := range so.Failures {
-				count[f] = append(count[f], i)
+				if !silentExit(f) { // stored before they were skipped
+					count[f] = append(count[f], i)
+				}
 			}
 		}
 		var failures []Signal

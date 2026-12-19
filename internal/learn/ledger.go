@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/micahhausler/recall/internal/atomicfile"
 	"github.com/micahhausler/recall/internal/review"
@@ -351,6 +352,8 @@ type bulletScanner struct {
 func (s *bulletScanner) scan(line string) (string, bool) {
 	i := s.line
 	s.line++
+	// What trails a line, a CR or a hard break, says nothing about its depth.
+	line = strings.TrimRightFunc(line, unicode.IsSpace)
 	trimmed := strings.TrimSpace(line)
 	if i == 0 && line == "---" {
 		s.inFront = true
@@ -616,7 +619,9 @@ func (l *Ledger) ApplyHits(observed []SessionObservations, judged []SessionHits)
 			}
 		case "violated":
 			d := touch(r)
-			if day > d.violated {
+			// Breaking a wording the rule has since replaced says the rule
+			// mattered, not that it fails as it reads now.
+			if day > d.violated && (hit.TextHash == "" || hit.TextHash == r.TextHash) {
 				d.violated = day
 			}
 			if day > d.relevant {

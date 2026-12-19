@@ -61,6 +61,9 @@ type Evidence struct {
 	Scope Scope
 	// Models are the models that answered in the session.
 	Models []string
+	// Ran, on a note, is the day the session it came from last ran, when
+	// that is before the note's own day: touching a note runs no session.
+	Ran string
 	Observation
 }
 
@@ -140,6 +143,18 @@ func (cl *CandidateLedger) nextID() int {
 // clusters. A candidate with no evidence in the window is left out of the
 // result but stays on the ledger.
 func (cl *CandidateLedger) Cluster(window []SessionObservations, cutoff, today string) []Cluster {
+	// Where and when each session ran, for the notes that name it.
+	ran, ranDay := map[string]Scope{}, map[string]string{}
+	for _, so := range window {
+		if strings.HasPrefix(so.Session, "memory:") {
+			continue
+		}
+		id := so.Harness + "\x00" + so.Session
+		if ran[id].Key() == "" {
+			ran[id] = so.Scope
+		}
+		ranDay[id] = max(ranDay[id], so.Day())
+	}
 	var all []Evidence
 	for _, so := range window {
 		day := so.Day()
@@ -147,7 +162,15 @@ func (cl *CandidateLedger) Cluster(window []SessionObservations, cutoff, today s
 			continue
 		}
 		for _, o := range so.Observations {
-			all = append(all, Evidence{Harness: so.Harness, Host: so.Host, Session: so.Session, Day: day, Scope: so.Scope, Models: so.Models, Observation: o})
+			ev := Evidence{Harness: so.Harness, Host: so.Host, Session: so.Session, Day: day, Scope: so.Scope, Models: so.Models, Observation: o}
+			// A note counts for the session it came from, so it is placed there.
+			if sc := ran[so.Harness+"\x00"+o.Origin]; o.Origin != "" && sc.Key() != "" {
+				ev.Scope = sc
+			}
+			if d := ranDay[so.Harness+"\x00"+o.Origin]; o.Origin != "" && d != "" && d < day {
+				ev.Ran = d
+			}
+			all = append(all, ev)
 		}
 	}
 	sort.SliceStable(all, func(i, j int) bool {
@@ -163,9 +186,15 @@ func (cl *CandidateLedger) Cluster(window []SessionObservations, cutoff, today s
 	}
 	rare := newRarity(evWords)
 	words := make([]map[string]bool, len(cl.Candidates))
+	// subjects are what the candidates the binary counted count; "" for a
+	// lesson a session showed.
+	subjects := make([]string, len(cl.Candidates))
 	at := map[string]int{}
 	for i, c := range cl.Candidates {
 		words[i] = tokens.Set(c.Text)
+		if c.Category == CategoryRepeat {
+			subjects[i] = repeatSubject(c.Text)
+		}
 		at[c.ID] = i
 	}
 	if cl.Assigned == nil {
@@ -177,12 +206,25 @@ func (cl *CandidateLedger) Cluster(window []SessionObservations, cutoff, today s
 		// An observation already assigned stays with its candidate, even
 		// when a closer one has appeared since: a proposed or rejected
 		// candidate's evidence is consumed, and never supports another.
-		if i, ok := at[cl.Assigned[ev.key()]]; ok {
+		subject := ""
+		if ev.Source == SourceRepeat {
+			subject = repeatSubject(ev.Text)
+		}
+		if i, ok := at[cl.Assigned[ev.key()]]; ok && (subject == "" || subjects[i] == subject) {
 			members[i] = append(members[i], ev)
 			continue
 		}
 		best, bestSim := -1, 0.0
 		for i := range cl.Candidates {
+			// A repeat joins the candidate that counts the same thing, and
+			// nothing else joins one.
+			if subjects[i] != subject {
+				continue
+			}
+			if subject != "" {
+				best = i
+				break
+			}
 			if sim := rare.similarity(words[i], evWords[n]); sim >= joinSimilarity && sim > bestSim {
 				best, bestSim = i, sim
 			}
@@ -193,6 +235,7 @@ func (cl *CandidateLedger) Cluster(window []SessionObservations, cutoff, today s
 				ID: fmt.Sprintf("c-%04d", next), Category: ev.Category, Text: ev.Text, Created: today,
 			})
 			words = append(words, evWords[n])
+			subjects = append(subjects, subject)
 			best = len(cl.Candidates) - 1
 			at[cl.Candidates[best].ID] = best
 		}
@@ -207,12 +250,13 @@ func (cl *CandidateLedger) Cluster(window []SessionObservations, cutoff, today s
 			continue
 		}
 		k := Cluster{Candidate: c, First: evs[0].Day, Last: evs[len(evs)-1].Day}
-		sessions, repos := map[string]bool{}, map[string]bool{}
+		sessions, placed, repos := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		for j := len(evs) - 1; j >= 0; j-- { // newest first
 			k.Evidence = append(k.Evidence, evs[j])
 			id := evs[j].Harness + "\x00" + evs[j].from()
 			key := evs[j].Scope.Key()
-			if key != "" && !sessions[id] {
+			if key != "" && !placed[id] {
+				placed[id] = true
 				k.Placed++
 			}
 			sessions[id] = true
@@ -256,7 +300,11 @@ func (ev Evidence) from() string {
 func (k Cluster) sessionsSince(day string) int {
 	sessions := map[string]bool{}
 	for _, ev := range k.Evidence {
-		if ev.Day > day {
+		at := ev.Day
+		if ev.Ran != "" {
+			at = ev.Ran
+		}
+		if at > day {
 			sessions[ev.Harness+"\x00"+ev.from()] = true
 		}
 	}

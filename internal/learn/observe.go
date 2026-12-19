@@ -243,7 +243,7 @@ type plan struct {
 // selfPrompts open every input recall sends through a runner; a session
 // whose first prompt starts with one is recall's own model run read back as
 // a transcript, not a session the owner typed into.
-var selfPrompts = []string{mapPrompt, hitsOnlyPrompt, reducePrompt, applyPrompt, replayPrompt, model.PingPrompt}
+var selfPrompts = []string{mapPrompt, hitsOnlyPrompt, reducePrompt, applyPrompt, applyTextHead, replayPrompt, model.PingPrompt}
 
 // selfAuthored reports whether the session is one of recall's own model
 // runs: its first owner prompt starts with one of recall's embedded
@@ -290,7 +290,7 @@ func (m *Mapper) plan(ctx context.Context, harnessName, session string, evs []ev
 			p.models = append(p.models, e.Model)
 		}
 	}
-	p.owner = strings.Contains(p.rendered, "[owner] ") && !selfAuthored(evs)
+	p.owner = p.prompts > 0 && !selfAuthored(evs)
 	cached, ok, err := getJSON[SessionObservations](ctx, m.Store, p.obsKey)
 	if err != nil {
 		return nil, err

@@ -27,6 +27,10 @@ var applyTextPrompt string
 // input already holds it uses a numbered variant instead.
 const defaultMarker = "%%recall-file%%"
 
+// applyTextHead is the text-mode prompt up to its first marker, the part
+// every text-mode input opens with whichever marker the run picked.
+var applyTextHead, _, _ = strings.Cut(applyTextPrompt, defaultMarker)
+
 // textFilesBudget caps the bytes of editable file contents one text-mode
 // input carries; a proposal whose files would go past it is held back.
 const textFilesBudget = 256 << 10

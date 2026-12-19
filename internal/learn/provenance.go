@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/micahhausler/recall/internal/events"
 )
@@ -17,10 +19,11 @@ import (
 // alone.
 const SourceOwner = "owner"
 
-// normalizeQuote folds case, whitespace, and typographic quotes, so a quote
-// matches the prompt it came from however either was wrapped.
+// normalizeQuote folds case, whitespace, typographic quotes, and the
+// ellipsis character, so a quote matches the prompt it came from however
+// either was wrapped.
 func normalizeQuote(s string) string {
-	s = strings.NewReplacer("‘", "'", "’", "'", "“", `"`, "”", `"`).Replace(s)
+	s = strings.NewReplacer("‘", "'", "’", "'", "“", `"`, "”", `"`, "…", "...").Replace(s)
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
 
@@ -40,7 +43,15 @@ const (
 // session; whether the observation follows from them is for the reviewer,
 // who sees the quote beside the proposal.
 func ownerTyped(quote string, prompts []string) bool {
-	quote = strings.ReplaceAll(normalizeQuote(quote), "…", "...")
+	quote = normalizeQuote(quote)
+	// The owner's own ellipsis: the quote as written, dots and all.
+	if whole := strings.Trim(quote, `"'`); spokenWords(whole) >= minQuoteWords {
+		for _, prompt := range prompts {
+			if indexWords(prompt, whole) >= 0 {
+				return true
+			}
+		}
+	}
 	var pieces []string
 	words := 0
 	for _, piece := range strings.Split(quote, "...") {
@@ -62,6 +73,20 @@ func ownerTyped(quote string, prompts []string) bool {
 		}
 	}
 	return false
+}
+
+// spokenWords counts the words in s that hold a letter or a digit, so an
+// ellipsis standing alone isn't one.
+func spokenWords(s string) int {
+	n := 0
+	for _, f := range strings.Fields(s) {
+		if strings.IndexFunc(f, func(r rune) bool {
+			return r >= 0x80 || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		}) >= 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // containsInOrder reports whether every piece appears in s as whole words,
@@ -87,18 +112,22 @@ func indexWords(s, sub string) int {
 			return -1
 		}
 		from += i
-		if (from == 0 || !wordByte(s[from-1])) &&
-			(from+len(sub) == len(s) || !wordByte(s[from+len(sub)])) {
+		before, nb := utf8.DecodeLastRuneInString(s[:from])
+		after, na := utf8.DecodeRuneInString(s[from+len(sub):])
+		if !wordRune(before, nb) && !wordRune(after, na) {
 			return from
 		}
 	}
 }
 
-// wordByte reports whether b can sit inside a word. Bytes outside ASCII are
-// part of some multi-byte rune, most of them letters, so they count as word
-// bytes; treating them as boundaries could match a piece inside one.
-func wordByte(b byte) bool {
-	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
+// wordRune reports whether r, size bytes long, can sit inside a word:
+// letters, digits, and marks do, and so does a byte that is no rune.
+// Punctuation outside ASCII, like a dash or a guillemet, ends a word.
+func wordRune(r rune, size int) bool {
+	if r == utf8.RuneError {
+		return size == 1
+	}
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)
 }
 
 // verifyQuotes checks each observation's quote against the session's owner
@@ -155,17 +184,30 @@ func runEvidence(clusters []Cluster) RunEvidence {
 	out := RunEvidence{}
 	for _, k := range clusters {
 		at := map[string]int{}
+		noted := map[int]bool{} // refs a note started
 		refs := []SessionRef{}
 		for _, ev := range k.Evidence {
+			ref := SessionRef{Session: ev.from(), Host: ev.Host, Day: ev.Day, Repo: ev.Scope.Key(), Harness: ev.Harness}
+			if ev.Origin == "" {
+				ref.Models = ev.Models // a note's record names no model
+			}
 			i, ok := at[ev.from()]
-			if !ok {
+			switch {
+			case !ok:
 				i = len(refs)
 				at[ev.from()] = i
-				ref := SessionRef{Session: ev.from(), Host: ev.Host, Day: ev.Day, Repo: ev.Scope.Key(), Harness: ev.Harness}
-				if ev.Origin == "" {
-					ref.Models = ev.Models // a note's record names no model
-				}
 				refs = append(refs, ref)
+				noted[i] = ev.Origin != ""
+			case noted[i] && ev.Origin == "":
+				// The session's own record says where and on what it ran.
+				ref.Owner, ref.Repeat = refs[i].Owner, refs[i].Repeat
+				if ref.Repo == "" {
+					ref.Repo = refs[i].Repo
+				}
+				refs[i], noted[i] = ref, false
+			case refs[i].Repo == "":
+				// Whichever record names a repo places the session.
+				refs[i].Repo = ref.Repo
 			}
 			refs[i].Owner = refs[i].Owner || ev.Source == SourceOwner
 			refs[i].Repeat = refs[i].Repeat || ev.Source == SourceRepeat

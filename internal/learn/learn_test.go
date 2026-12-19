@@ -986,6 +986,30 @@ func TestWouldCall(t *testing.T) {
 	}
 }
 
+// A session no person typed into stays one when its text holds the marker
+// an owner line renders with.
+func TestScriptedSessionQuotingAnOwnerLineIsNotOwned(t *testing.T) {
+	ctx := context.Background()
+	f := &model.Fake{Response: "Observation[correction]: Ask before a push.\nRule[r-0001]: violated\n"}
+	rules := []Rule{{ID: "r-0001", Text: "Ask first.", TextHash: textHash("Ask first.")}}
+	m := mapper(store.NewMem(), f, rules)
+	evs := []events.Event{
+		ev(events.AssistantText, "The transcript renders as:\n[owner] push it now"),
+		{Kind: events.UserPrompt, Text: "subagent task", Sidechain: true},
+		{Kind: events.ToolResult, Tool: "Bash", Input: "grep -c '[owner] ' out.txt", OK: events.Bool(false), Text: "exit 2: [owner] no such file"},
+	}
+	if owned, _, err := m.Owned(ctx, "claude", "s1", evs); err != nil || owned {
+		t.Errorf("owned=%v err=%v, want a session with no owner prompt not owned", owned, err)
+	}
+	res, err := m.MapSession(ctx, "claude", "s1", evs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls) != 0 || res.Judged || len(res.Observations.Observations) != 0 {
+		t.Errorf("calls=%d judged=%v observations=%d, want no call, judgment, or observation", len(f.Calls), res.Judged, len(res.Observations.Observations))
+	}
+}
+
 // WouldSend sizes the very input the call then sends.
 func TestWouldSendSizesTheInput(t *testing.T) {
 	ctx := context.Background()
