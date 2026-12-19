@@ -54,7 +54,7 @@ recall names the stored file by the session id inside it, not by the file's name
 
 | Outcome | What recall does |
 | --- | --- |
-| Exit 0 with a valid answer | Validates and stores each session; `since` moves to this run's start unless `partial` is set. |
+| Exit 0 with a valid answer | Validates and stores each session; `since` moves to this run's start unless `partial` is set or a session is held. |
 | Exit 0 with no valid answer | Stores nothing. |
 | A non-zero exit, a signal, or the timeout | Stores nothing, and reports the tail of stderr. |
 
@@ -67,6 +67,7 @@ A failed check rejects that one session file, and the rest of the run still stor
 - Only regular `*.jsonl` files count; symlinks, FIFOs, devices, and subdirectories are skipped with a warning.
 - A session id matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$` with no `..`, and every event in a file carries the same one. Two files with one id reject both.
 - Every event passes `Check`: a known `kind`, an RFC 3339 `timestamp`, a `role` that is empty, `user`, or `assistant`, and `ok` only on `tool_result`. An event of an unknown kind is dropped and counted, so a newer plugin works with an older recall.
+  A message left with no event passes its parent on to its replies.
 - At least one event is dated, and every `parent_id` names a message earlier in the file.
 - A line over `lineBytes` or a file over `sessionBytes` rejects the session; more than `sessions` files or `totalBytes` in all fails the run.
 - recall writes `harness` and `host` itself and drops fields it doesn't know.
@@ -79,6 +80,8 @@ A failed check rejects that one session file, and the rest of the run still stor
 - A session identical to the stored copy isn't written, so its modification time stays and nothing downstream sees a change.
 - A changed session replaces the stored one in one rename.
 - A copy with fewer events than the stored one is held and reported until `recall import --replace`: a source with branches emits its whole tree, so a session only grows.
+  A run that holds a session leaves `since` where it was, so the plugin returns the session again.
+  After a `recall sync` that holds one, `recall status` shows `import <name> held` with that command.
 - Nothing is deleted automatically, including a session the plugin stops returning.
 - `host` is the importing machine; `recall import` warns when another host archived the same harness recently, since two machines importing one source count each session twice.
 
@@ -89,6 +92,7 @@ A failed check rejects that one session file, and the rest of the run still stor
 - A tool call is a `tool_call` and a `tool_result` sharing `tool` and `input`, with `ok = false` when the source marks it failed.
 - `tool` is a structured tool name, or the call's kind when the source offers only a display title.
 - A source whose messages form a tree emits every branch, parents before children, with `message_id` and `parent_id` on each event; recall finds edits and regenerations itself.
+  A message that emits nothing passes its parent on to its replies, since a `parent_id` names a message an earlier event came from.
 - `model` is set when the source names one, as the source spells it, and `cwd` and `repo` only when the source records them. Nothing is guessed.
 - A plugin leaves out every session a local harness already records, and counts it in `status.filtered`; recall doesn't dedupe.
 

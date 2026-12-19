@@ -68,6 +68,53 @@ func TestMapsTheSource(t *testing.T) {
 	}
 }
 
+// A message that maps to no event, such as an answer stopped before any
+// text or a prompt that is only an attachment, passes its parent on to
+// its replies.
+func TestSilentMessageKeepsTheTree(t *testing.T) {
+	const first = `{"uuid":"u-1","sender":"human","parent_message_uuid":"00000000-0000-4000-8000-000000000000","created_at":"2026-03-02T12:00:00Z",`
+	for name, tc := range map[string]struct{ messages, want string }{
+		"stopped answer": {first + `"content":[{"type":"text","text":"summarize the log"}]},
+ {"uuid":"a-1","sender":"assistant","parent_message_uuid":"u-1","created_at":"2026-03-02T12:00:03Z","content":[{"type":"thinking","text":"..."}]},
+ {"uuid":"u-2","sender":"human","parent_message_uuid":"a-1","created_at":"2026-03-02T12:01:00Z","content":[{"type":"text","text":"try again, shorter"}]}`,
+			"u-1< u-2<u-1"},
+		"attachment only": {first + `"content":[{"type":"text","text":""}]},
+ {"uuid":"a-1","sender":"assistant","parent_message_uuid":"u-1","created_at":"2026-03-02T12:00:03Z","content":[{"type":"text","text":"The file lists three checks."}]}`,
+			"a-1<"},
+	} {
+		source := filepath.Join(t.TempDir(), "source.json")
+		body := `{"conversations":[{"uuid":"c-0002","chat_messages":[` + tc.messages + `]}]}`
+		if err := os.WriteFile(source, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		if code := run(context.Background(), []string{"--source", source}, request(t, dir), &stdout, &stderr); code != 0 {
+			t.Errorf("%s: exit %d: %s", name, code, strings.TrimSpace(stderr.String()))
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "chat-c-0002.jsonl"))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var tree []string
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			var e struct {
+				MessageID string `json:"message_id"`
+				ParentID  string `json:"parent_id"`
+			}
+			if err := json.Unmarshal([]byte(line), &e); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			tree = append(tree, e.MessageID+"<"+e.ParentID)
+		}
+		if got := strings.Join(tree, " "); got != tc.want {
+			t.Errorf("%s: tree = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestSourceErrorsPrintNoAnswer(t *testing.T) {
 	dir := t.TempDir()
 	bad := filepath.Join(t.TempDir(), "bad.json")
@@ -88,5 +135,29 @@ func TestSourceErrorsPrintNoAnswer(t *testing.T) {
 		if stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.want) {
 			t.Errorf("%s: stdout %q, stderr %q", name, stdout.String(), stderr.String())
 		}
+	}
+}
+
+// A conversation with nothing to map is left out, and the rest import.
+func TestEmptyConversationIsLeftOut(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "source.json")
+	body := `{"conversations":[{"uuid":"c-0002","chat_messages":[]},{"uuid":"c-0003","chat_messages":[
+ {"uuid":"u-1","sender":"human","parent_message_uuid":"00000000-0000-4000-8000-000000000000","created_at":"2026-03-02T12:00:00Z","content":[{"type":"text","text":"hello"}]}]}]}`
+	if err := os.WriteFile(source, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if code := run(context.Background(), []string{"--source", source}, request(t, dir), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, strings.TrimSpace(stderr.String()))
+	}
+	if !strings.Contains(stdout.String(), `"sessions":1`) {
+		t.Errorf("answer = %s", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "chat-c-0003.jsonl")); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "chat-c-0002.jsonl")); !os.IsNotExist(err) {
+		t.Errorf("the empty conversation left a file: %v", err)
 	}
 }

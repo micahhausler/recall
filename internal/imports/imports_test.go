@@ -3,6 +3,7 @@ package imports
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -137,6 +138,40 @@ func TestRunValidatesEveryFile(t *testing.T) {
 	}
 }
 
+// A message whose events are all of a kind this recall doesn't know is
+// dropped, and its replies hang on its parent.
+func TestRunKeepsTheTreeUnderADroppedMessage(t *testing.T) {
+	o := options(t)
+	line := func(sec int, id, parent, rest string) string {
+		if parent != "" {
+			parent = `"parent_id":"` + parent + `",`
+		}
+		return fmt.Sprintf(`{"session":"s-1","timestamp":"2026-03-02T12:00:%02dZ","message_id":%q,%s%s}`+"\n", sec, id, parent, rest)
+	}
+	const prompt, unknown = `"kind":"user_prompt","role":"user","text":"and then"`, `"kind":"hologram","text":"a kind from a newer recall"`
+	body := line(0, "u-1", "", prompt) +
+		line(1, "a-1", "u-1", unknown) +
+		line(2, "a-2", "a-1", unknown) +
+		line(3, "u-2", "a-2", prompt) +
+		line(4, "a-3", "u-2", unknown) +
+		line(4, "a-3", "u-2", `"kind":"assistant_text","role":"assistant","text":"Two files."`) +
+		line(5, "u-3", "a-3", prompt)
+	res, err := Run(context.Background(), &Fake{Files: map[string]string{"s.jsonl": body}, Status: importsv1.Status{Sessions: 1}}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Stored, []string{"s-1"}) || res.Dropped != 3 {
+		t.Fatalf("stored = %v, dropped = %d, rejected = %+v", res.Stored, res.Dropped, res.Rejected)
+	}
+	var tree []string
+	for _, e := range stored(t, o, "s-1") {
+		tree = append(tree, e.MessageID+"<"+e.ParentID)
+	}
+	if want := []string{"u-1<", "u-2<u-1", "a-3<u-2", "u-3<a-3"}; !reflect.DeepEqual(tree, want) {
+		t.Errorf("tree = %v, want %v", tree, want)
+	}
+}
+
 // Text and input are redacted whatever archive-chats.redact says, and
 // input is cut as every adapter cuts it.
 func TestRunRedactsAndCuts(t *testing.T) {
@@ -242,6 +277,64 @@ func TestRunSince(t *testing.T) {
 	state, err := ReadState(o.Dir)
 	if err != nil || !state.Since.Equal(o.Now) || state.Last == nil || !state.Last.OK {
 		t.Errorf("state = %+v, %v", state, err)
+	}
+}
+
+// incremental is a Source that returns its one session only when it
+// changed at or after the request's since.
+type incremental struct {
+	body    string
+	changed time.Time
+	specs   []importsv1.Spec
+}
+
+func (s *incremental) Fetch(_ context.Context, spec importsv1.Spec) (importsv1.Status, error) {
+	s.specs = append(s.specs, spec)
+	if spec.Since != "" {
+		since, err := time.Parse(time.RFC3339, spec.Since)
+		if err != nil {
+			return importsv1.Status{}, err
+		}
+		if s.changed.Before(since) {
+			return importsv1.Status{}, nil
+		}
+	}
+	if err := os.WriteFile(filepath.Join(spec.OutputDir, "x.jsonl"), []byte(s.body), 0o600); err != nil {
+		return importsv1.Status{}, err
+	}
+	return importsv1.Status{Sessions: 1}, nil
+}
+
+// A held session keeps since where it was, so a plugin that returns only
+// what changed returns it again: each run reports it, and --replace takes
+// it.
+func TestRunAsksAgainForAHeldSession(t *testing.T) {
+	o := options(t)
+	ctx := context.Background()
+	src := &incremental{body: fixture(t, "valid.jsonl"), changed: start.Add(-30 * time.Minute)}
+	if res, err := Run(ctx, src, o); err != nil || len(res.Stored) != 1 {
+		t.Fatalf("first run = %+v, %v", res, err)
+	}
+
+	// The source loses two events twelve hours later.
+	src.body, src.changed = fixture(t, "shorter.jsonl"), start.Add(12*time.Hour)
+	o.Now = start.Add(24 * time.Hour)
+	res, err := Run(ctx, src, o)
+	if err != nil || len(res.Held) != 1 || res.SinceMoved {
+		t.Fatalf("second run = %+v, %v", res, err)
+	}
+	o.Now = start.Add(48 * time.Hour)
+	if res, err := Run(ctx, src, o); err != nil || len(res.Held) != 1 {
+		t.Errorf("third run = %+v, %v; want the session held again (asked since %q)", res, err, src.specs[2].Since)
+	}
+	o.Now = start.Add(49 * time.Hour)
+	o.Replace = true
+	res, err = Run(ctx, src, o)
+	if err != nil || len(res.Stored) != 1 || !res.SinceMoved {
+		t.Errorf("--replace run = %+v, %v (asked since %q)", res, err, src.specs[3].Since)
+	}
+	if evs := stored(t, o, "s-0001"); len(evs) != 2 {
+		t.Errorf("--replace kept %d events, want 2", len(evs))
 	}
 }
 

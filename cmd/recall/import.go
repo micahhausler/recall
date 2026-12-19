@@ -72,7 +72,7 @@ func runImports(ctx context.Context, env *archiveEnv, names []string, f importFl
 	}
 	failed := 0
 	for _, name := range names {
-		if err := runImport(ctx, env, name, f, newSource); err != nil {
+		if _, err := runImport(ctx, env, name, f, newSource); err != nil {
 			fmt.Fprintf(os.Stderr, "recall: import %s: %v\n", name, err)
 			failed++
 		}
@@ -96,13 +96,13 @@ func importNames(env *archiveEnv) []string {
 }
 
 func runImport(ctx context.Context, env *archiveEnv, name string, f importFlags,
-	newSource func(name string, imp *config.ImportSettings) imports.Source) error {
+	newSource func(name string, imp *config.ImportSettings) imports.Source) (*imports.Result, error) {
 	h, ok := env.settings.Harnesses[name]
 	switch {
 	case !ok:
-		return fmt.Errorf("no enabled harness %q", name)
+		return nil, fmt.Errorf("no enabled harness %q", name)
 	case h.Import == nil:
-		return fmt.Errorf("harness %q has no [harness.%s.import] table, so there is no plugin to run", name, name)
+		return nil, fmt.Errorf("harness %q has no [harness.%s.import] table, so there is no plugin to run", name, name)
 	}
 	warnOtherImporters(ctx, env, name)
 	res, err := imports.Run(ctx, newSource(name, h.Import), imports.Options{
@@ -112,12 +112,12 @@ func runImport(ctx context.Context, env *archiveEnv, name string, f importFlags,
 	})
 	if err != nil {
 		if errors.Is(err, imports.ErrLocked) {
-			return err
+			return nil, err
 		}
-		return fmt.Errorf("%w; nothing was stored, and the next run asks from the same point", err)
+		return nil, fmt.Errorf("%w; nothing was stored, and the next run asks from the same point", err)
 	}
 	reportImport(name, res, f.dryRun)
-	return nil
+	return res, nil
 }
 
 // reportImport prints one run's outcome: a summary line on stdout, and on

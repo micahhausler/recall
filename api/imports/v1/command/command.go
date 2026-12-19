@@ -214,7 +214,7 @@ func (s *Session) add(e eventsv1.Event) error {
 
 // Close finishes the session file. A session with no events, with no
 // dated event, or with a refused event is removed instead, and Close says
-// why; the plugin can go on to the next session.
+// why; the plugin can go on to the next session, or write this one again.
 func (s *Session) Close() error {
 	if s.f == nil {
 		return nil
@@ -238,6 +238,7 @@ func (s *Session) Close() error {
 	}
 	if err != nil {
 		s.o.total -= s.size
+		delete(s.o.ids, s.id)
 		os.Remove(s.path)
 		return err
 	}

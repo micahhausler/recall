@@ -217,3 +217,38 @@ func TestRunPrintsNoAnswerOnFailure(t *testing.T) {
 		t.Errorf("no request = %v, %q", err, stdout.String())
 	}
 }
+
+// A session Close discarded can be written again in the same run.
+func TestDiscardedSessionCanBeWrittenAgain(t *testing.T) {
+	dir := t.TempDir()
+	var stdout bytes.Buffer
+	err := Run(context.Background(), request(t, dir, importsv1.DefaultLimits), &stdout,
+		func(ctx context.Context, req Request, out *Output) error {
+			s, err := out.Session("s-1")
+			if err != nil {
+				return err
+			}
+			if err := s.Add(eventsv1.Event{Timestamp: "yesterday", Kind: eventsv1.UserPrompt, Text: "x"}); err == nil {
+				t.Error("a bad timestamp was accepted")
+			}
+			if err := s.Close(); err == nil {
+				t.Error("Close kept a session with a refused event")
+			}
+			if s, err = out.Session("s-1"); err != nil {
+				return err
+			}
+			if err := s.Add(prompt("x")); err != nil {
+				return err
+			}
+			return s.Close()
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), `"sessions":1`) {
+		t.Errorf("answer = %s", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "s-1.jsonl")); err != nil {
+		t.Error(err)
+	}
+}

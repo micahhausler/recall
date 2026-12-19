@@ -211,7 +211,8 @@ func Run(ctx context.Context, src Source, o Options) (*Result, error) {
 	if err := ingest(out, o, res); err != nil {
 		return res, record(err)
 	}
-	res.SinceMoved = !status.Partial && !o.DryRun
+	// A held session is asked for again until --replace takes it.
+	res.SinceMoved = !status.Partial && !o.DryRun && len(res.Held) == 0
 	return res, record(nil)
 }
 
@@ -287,7 +288,8 @@ func ingest(out string, o Options, res *Result) error {
 // readSession reads and checks one session file: regular and still the
 // file inspected, every line within limits and a JSON event, and the
 // events one well-formed session. recall writes harness and host, redacts
-// text and input, and cuts input; events of an unknown kind are dropped.
+// text and input, and cuts input; events of an unknown kind are dropped,
+// and a message left with none passes its parent on to its replies.
 func readSession(path string, inspected os.FileInfo, o Options) (*session, int, int, error) {
 	// O_NONBLOCK: a FIFO swapped in after the Lstat can't block the open.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -310,6 +312,14 @@ func readSession(path string, inspected os.FileInfo, o Options) (*session, int, 
 	var evs []eventsv1.Event
 	var read int64
 	dropped, redactions, line := 0, 0, 0
+	// gone: a message with only dropped events -> its parent
+	gone, kept := map[string]string{}, map[string]bool{}
+	parent := func(id string) string {
+		if p, ok := gone[id]; ok && !kept[id] {
+			return p
+		}
+		return id
+	}
 	for sc.Scan() {
 		line++
 		read += int64(len(sc.Bytes())) + 1
@@ -326,8 +336,13 @@ func readSession(path string, inspected os.FileInfo, o Options) (*session, int, 
 		}
 		if !e.Kind.Known() {
 			dropped++
+			if _, ok := gone[e.MessageID]; !ok && e.MessageID != "" {
+				gone[e.MessageID] = parent(e.ParentID)
+			}
 			continue
 		}
+		e.ParentID = parent(e.ParentID)
+		kept[e.MessageID] = true
 		e.Harness, e.Host = o.Name, o.Host
 		var n int
 		e.Text, n = redact.String(e.Text)
