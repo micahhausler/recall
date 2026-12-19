@@ -535,3 +535,62 @@ func TestArchivesReadAWeekPastAnUnreadableSession(t *testing.T) {
 		t.Errorf("skipped = %d, want 1", p.run.skipped)
 	}
 }
+
+// A session whose transcript sits at two paths, such as a copy the harness
+// keeps beside another session, maps once, from its newest transcript.
+func TestObserveReadsASessionHeldAtTwoPathsOnce(t *testing.T) {
+	f := newFixture(t, nil)
+	projects := filepath.Join(f.env.Home, ".claude", "projects")
+	hs, err := adapters.Enabled(f.env.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.env.Harnesses = nil
+	for _, h := range hs {
+		if h.Name() == "claude" {
+			f.env.Harnesses = append(f.env.Harnesses, h)
+		}
+	}
+	if len(f.env.Harnesses) != 1 {
+		t.Fatal("the claude adapter isn't enabled")
+	}
+	now := f.env.Clock.Now()
+	ts := now.Add(-48 * time.Hour).UTC().Format(time.RFC3339)
+	whole := archivedTranscript(ts) + archivedTranscript(ts)
+	for _, file := range []struct {
+		path, content string
+		age           time.Duration
+	}{
+		{"-home-you-w/sess-a.jsonl", whole, 24 * time.Hour},
+		{"-home-you-x/sess-b/remote-control/sess-a.jsonl", archivedTranscript(ts), 36 * time.Hour},
+		{"-home-you-x/sess-b.jsonl", archivedTranscript(ts), 30 * time.Hour},
+	} {
+		path := filepath.Join(projects, filepath.FromSlash(file.path))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(file.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, now.Add(-file.age), now.Add(-file.age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := PlanObserve(context.Background(), f.env, ObserveOptions{Runner: &model.Fake{Response: "NONE\n"}, Since: now.AddDate(0, 0, -30)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompts := map[string][]int{}
+	p.Each(func(s PlannedSession) {
+		n := 0
+		for _, e := range s.Events {
+			if e.Kind == events.UserPrompt {
+				n++
+			}
+		}
+		prompts[s.Session] = append(prompts[s.Session], n)
+	})
+	if got := fmt.Sprint(prompts); got != "map[sess-a:[2] sess-b:[1]]" {
+		t.Errorf("planned sessions and their prompts = %s, want sess-a once from its newest transcript, and sess-b", got)
+	}
+}

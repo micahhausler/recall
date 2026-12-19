@@ -352,7 +352,7 @@ func archiveBuild(env *archiveEnv, args []string) int {
 		}
 		out := args[1]
 		if len(env.harnesses) > 1 {
-			out = h.Name() + "-" + out
+			out = filepath.Join(filepath.Dir(out), h.Name()+"-"+filepath.Base(out))
 		}
 		built, size, err := archive.BuildFile(filepath.Dir(h.SourceDir()), files, out, opts)
 		if err != nil {

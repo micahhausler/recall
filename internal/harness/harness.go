@@ -98,7 +98,9 @@ type SessionMetadata interface {
 type Factory func(s config.HarnessSettings) (Harness, error)
 
 // WalkFiles returns (path relative to root's parent, info) for every regular
-// file under root, sorted; symlinks are skipped. A missing root is empty.
+// file under root, sorted; symlinks under root are skipped. A root that is
+// itself a link to a directory is walked, under root's own name. A missing
+// root is empty.
 type FileInfo struct {
 	Rel     string
 	Size    int64
@@ -106,7 +108,15 @@ type FileInfo struct {
 }
 
 func WalkFiles(root string) ([]FileInfo, error) {
-	base := filepath.Dir(root)
+	// Callers join Rel to filepath.Dir(root), which keeps a trailing slash.
+	name := filepath.Base(root)
+	if rel, err := filepath.Rel(filepath.Dir(root), root); err == nil {
+		name = rel
+	}
+	// WalkDir doesn't follow a link, the root included.
+	if dir, err := filepath.EvalSymlinks(root); err == nil {
+		root = dir
+	}
 	var out []FileInfo
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -122,11 +132,11 @@ func WalkFiles(root string) ([]FileInfo, error) {
 		if err != nil {
 			return nil
 		}
-		rel, err := filepath.Rel(base, path)
+		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
-		out = append(out, FileInfo{Rel: filepath.ToSlash(rel), Size: st.Size(), ModTime: st.ModTime()})
+		out = append(out, FileInfo{Rel: filepath.ToSlash(filepath.Join(name, rel)), Size: st.Size(), ModTime: st.ModTime()})
 		return nil
 	})
 	if err != nil && !os.IsNotExist(err) {
@@ -202,7 +212,9 @@ func ReadTarZstFrom(h Harness, r io.Reader, host string) ([]events.Event, error)
 
 // ReadTarZstSkipping is ReadTarZstFrom that, with skip set, reports a
 // session it can't read and goes on to the next; nil fails on the first.
-// An unreadable archive stream still fails.
+// An unreadable archive stream still fails. A session the archive holds
+// at two paths is read once: from the member modified last, and of two
+// as new, the one with more events.
 func ReadTarZstSkipping(h Harness, r io.Reader, host string, skip func(member string, err error)) ([]events.Event, error) {
 	dec, err := zstd.NewReader(r)
 	if err != nil {
@@ -212,7 +224,12 @@ func ReadTarZstSkipping(h Harness, r io.Reader, host string, skip func(member st
 	tr := tar.NewReader(dec)
 	md, _ := h.(SessionMetadata)
 	cwds := map[string]string{}
-	var out []events.Event
+	type copied struct {
+		mod time.Time
+		evs []events.Event
+	}
+	kept := map[string]copied{}
+	var order []string
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -241,7 +258,20 @@ func ReadTarZstSkipping(h Harness, r io.Reader, host string, skip func(member st
 			}
 			return nil, fmt.Errorf("%s: %w", hdr.Name, err)
 		}
-		out = append(out, evs...)
+		prev, seen := kept[session]
+		switch {
+		case !seen:
+			order = append(order, session)
+		case len(prev.evs) == 0 && len(evs) > 0:
+			// An empty copy never wins.
+		case len(evs) == 0, hdr.ModTime.Before(prev.mod), hdr.ModTime.Equal(prev.mod) && len(evs) <= len(prev.evs):
+			continue
+		}
+		kept[session] = copied{hdr.ModTime, evs}
+	}
+	var out []events.Event
+	for _, session := range order {
+		out = append(out, kept[session].evs...)
 	}
 	// The metadata may come after its transcript in the tar, so fill at the end.
 	for i := range out {

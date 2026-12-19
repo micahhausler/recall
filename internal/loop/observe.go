@@ -394,6 +394,7 @@ func (p *ObservePass) diskJobs(h harness.Harness, m *learn.Mapper, w *sessionWin
 			onDisk[id] = true
 		}
 	}
+	sessions = onePerSession(h, sessions)
 	// Newest first, so --limit spends the budget on recent sessions.
 	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].ModTime.After(sessions[j].ModTime) })
 	now := env.Clock.Now()
@@ -411,6 +412,31 @@ func (p *ObservePass) diskJobs(h harness.Harness, m *learn.Mapper, w *sessionWin
 		}))
 	}
 	return onDisk, nil
+}
+
+// onePerSession keeps one transcript per session id: the newest, and of
+// two as new, the larger. A harness can hold a session at two paths, such
+// as a copy it keeps beside another session, and both would map under one
+// id.
+func onePerSession(h harness.Harness, sessions []harness.SessionFile) []harness.SessionFile {
+	at := map[string]int{}
+	out := make([]harness.SessionFile, 0, len(sessions))
+	for _, s := range sessions {
+		id, ok := h.SessionID(s.Path)
+		i, seen := at[id]
+		switch {
+		case !ok || !seen:
+			if ok {
+				at[id] = len(out)
+			}
+			out = append(out, s)
+		case s.Size == 0:
+			// An empty copy never wins.
+		case out[i].Size == 0, s.ModTime.After(out[i].ModTime), s.ModTime.Equal(out[i].ModTime) && s.Size > out[i].Size:
+			out[i] = s
+		}
+	}
+	return out
 }
 
 // readNotes reads each harness's own memory notes, which are evidence

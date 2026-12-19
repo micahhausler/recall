@@ -423,16 +423,22 @@ func (m *mapper) item(ts string, it item) {
 	m.toolResult(ts, c, ok, text)
 }
 
-// toolCall emits a call, then a SkillInvoked for the first command that
-// reads a skill's SKILL.md: Codex has no skill tool, and the model opens a
-// skill by reading that file.
+// toolCall emits a call, then a SkillInvoked for each skill whose SKILL.md
+// the command is the first to read: Codex has no skill tool, and the model
+// opens a skill by reading that file.
 func (m *mapper) toolCall(ts string, c call, raw string, reads bool) {
 	e := m.event(events.ToolCall, ts)
 	e.Tool, e.Input = c.tool, c.input
 	m.out = append(m.out, e)
-	if name, dir, found := skillRead(raw); reads && found && !m.skills[name] {
-		m.skills[name] = true
-		e.Kind, e.Skill, e.SkillDir = events.SkillInvoked, name, dir
+	if !reads {
+		return
+	}
+	for _, ref := range skillReads(raw) {
+		if m.skills[ref.name] {
+			continue
+		}
+		m.skills[ref.name] = true
+		e.Kind, e.Skill, e.SkillDir = events.SkillInvoked, ref.name, ref.dir
 		m.out = append(m.out, e)
 	}
 }

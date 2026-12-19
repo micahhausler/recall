@@ -94,46 +94,49 @@ var pluginSkillRE = regexp.MustCompile(`/plugins/cache/[^/]+/([^/]+)/[^/]+/skill
 var readCommands = map[string]bool{"cat": true, "bat": true, "batcat": true, "head": true, "tail": true,
 	"less": true, "more": true, "nl": true, "sed": true}
 
-// skillRead is the skill a command reads, by its SKILL.md path, when one of
-// its simple commands is a plain read of that file: no in-place edit, no
-// stdout into a file, and a name with no glob or variable. A plugin's skill
-// is <plugin>:<skill>, as Codex names it.
-func skillRead(command string) (name, dir string, ok bool) {
+// skillRef is a skill and the directory it was read from.
+type skillRef struct{ name, dir string }
+
+// skillReads are the skills a command reads, by their SKILL.md paths, in
+// each simple command that is a plain read of that file: no in-place edit,
+// no stdout into a file, and a name with no glob or variable. A plugin's
+// skill is <plugin>:<skill>, as Codex names it.
+func skillReads(command string) []skillRef {
+	var out []skillRef
 	for _, words := range simpleCommands(command) {
-		if name, dir, ok = skillReadIn(words); ok {
-			return name, dir, true
-		}
+		out = append(out, skillReadsIn(words)...)
 	}
-	return "", "", false
+	return out
 }
 
-func skillReadIn(words []string) (name, dir string, ok bool) {
+func skillReadsIn(words []string) []skillRef {
 	words = commandWords(words)
 	if len(words) == 0 || !readCommands[path.Base(words[0])] {
-		return "", "", false
+		return nil
 	}
 	if path.Base(words[0]) == "sed" {
 		for _, w := range words[1:] {
 			if strings.HasPrefix(w, "--in-place") || !strings.HasPrefix(w, "--") && strings.HasPrefix(w, "-") && strings.ContainsAny(w, "iI") {
-				return "", "", false
+				return nil
 			}
 		}
 	}
+	var out []skillRef
 	for _, w := range words[1:] {
 		m := skillPathRE.FindStringSubmatch(w)
 		if m == nil || strings.HasPrefix(w, "-") {
 			continue
 		}
 		if strings.ContainsAny(m[1], "*?[]{}") || strings.Contains(m[2], "$") {
-			return "", "", false
+			return out
 		}
-		name, dir = m[2], m[1]
-		if p := pluginSkillRE.FindStringSubmatch(dir); p != nil {
-			name = p[1] + ":" + name
+		ref := skillRef{name: m[2], dir: m[1]}
+		if p := pluginSkillRE.FindStringSubmatch(ref.dir); p != nil {
+			ref.name = p[1] + ":" + ref.name
 		}
-		return name, dir, true
+		out = append(out, ref)
 	}
-	return "", "", false
+	return out
 }
 
 // wrapperTags open the user messages Codex writes itself, in a rollout

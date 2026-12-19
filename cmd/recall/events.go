@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/micahhausler/recall/internal/archive"
 	"github.com/micahhausler/recall/internal/events"
 	"github.com/micahhausler/recall/internal/harness"
 	"github.com/spf13/cobra"
@@ -98,8 +99,9 @@ func cmdEvents(since, harnessName string, paths []string) int {
 }
 
 // harnessFor picks the harness that reads path: the one whose source
-// directory holds it, else one named by a path segment (an archive key is
-// <harness>/<host>/...), else the first.
+// directory holds it, else the one a week's archive key names
+// (<harness>/<host>/<year>/W<week>.tar.zst), else the one the path segment
+// nearest the file names, else the first.
 func harnessFor(hs []harness.Harness, path string) harness.Harness {
 	abs, _ := filepath.Abs(path)
 	for _, h := range hs {
@@ -107,11 +109,26 @@ func harnessFor(hs []harness.Harness, path string) harness.Harness {
 			return h
 		}
 	}
-	for _, seg := range strings.Split(filepath.ToSlash(abs), "/") {
+	named := func(name string) harness.Harness {
 		for _, h := range hs {
-			if seg == h.Name() {
+			if h.Name() == name {
 				return h
 			}
+		}
+		return nil
+	}
+	segs := strings.Split(filepath.ToSlash(abs), "/")
+	// A host can be named like a harness.
+	if n := len(segs); n >= 4 {
+		if name, _, _, ok := archive.ParseKey(strings.Join(segs[n-4:], "/")); ok {
+			if h := named(name); h != nil {
+				return h
+			}
+		}
+	}
+	for i := len(segs) - 1; i >= 0; i-- {
+		if h := named(segs[i]); h != nil {
+			return h
 		}
 	}
 	return hs[0]
@@ -125,10 +142,18 @@ func readPath(hs []harness.Harness, path, host string) ([]events.Event, error) {
 	}
 	switch {
 	case st.IsDir():
+		// WalkDir doesn't follow a link, the root included.
+		root := path
+		if dir, err := filepath.EvalSymlinks(path); err == nil {
+			root = dir
+		}
 		var all []events.Event
-		err := filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
+			}
+			if rel, rerr := filepath.Rel(root, p); rerr == nil {
+				p = filepath.Join(path, rel) // as the caller named it
 			}
 			if _, ok := h.SessionID(p); !ok {
 				return nil

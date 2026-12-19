@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	eventsv1 "github.com/micahhausler/recall/api/events/v1"
@@ -29,6 +30,19 @@ type line struct {
 	RequestedModel     string          `json:"requestedModel"`
 	APIRefusalCategory string          `json:"apiRefusalCategory"`
 	Message            json.RawMessage `json:"message"`
+	Attachment         *attachment     `json:"attachment"`
+}
+
+// attachment is what the mapping reads of a line the harness adds beside
+// the conversation: a queued_command from a person holds the words they
+// typed while the agent worked.
+type attachment struct {
+	Type   string          `json:"type"`
+	Mode   string          `json:"commandMode"`
+	Prompt json.RawMessage `json:"prompt"`
+	Origin struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
 }
 
 type message struct {
@@ -87,6 +101,7 @@ func (c *adapter) ReadSession(r io.Reader, session, host string) ([]events.Event
 	toolNames := map[string]toolCall{} // tool_use id -> the call
 	pending := -1                      // the slash command whose kind the next lines settle
 	skillCalls := map[string]int{}     // Skill tool_use id -> its event's index
+	var queued []int                   // prompts read from queued_command attachments
 	base := func(l *line) events.Event {
 		return events.Event{
 			Harness:   c.Name(),
@@ -118,6 +133,11 @@ func (c *adapter) ReadSession(r io.Reader, session, host string) ([]events.Event
 			}
 		}
 		switch l.Type {
+		case "attachment":
+			if e, ok := queuedPrompt(&l, base); ok {
+				queued = append(queued, len(out))
+				out = append(out, e)
+			}
 		case "user":
 			n := len(out)
 			out = append(out, c.userEvents(&l, &msg, base, toolNames)...)
@@ -150,7 +170,68 @@ func (c *adapter) ReadSession(r io.Reader, session, host string) ([]events.Event
 			}
 		}
 	}
-	return out, sc.Err()
+	return onceQueued(out, queued), sc.Err()
+}
+
+// queuedPrompt reads what a person typed while the agent was working. The
+// harness hands it to the model as a reminder and writes it to the
+// transcript as a queued_command attachment, often with no user line.
+func queuedPrompt(l *line, base func(*line) events.Event) (events.Event, bool) {
+	a := l.Attachment
+	if a == nil || a.Type != "queued_command" || a.Origin.Kind != "human" || orCLI(l.Entrypoint) == "sdk-cli" {
+		return events.Event{}, false
+	}
+	if a.Mode != "" && a.Mode != "prompt" {
+		return events.Event{}, false
+	}
+	text := strings.TrimSpace(contentText(a.Prompt))
+	if text == "" || strings.HasPrefix(text, "<") {
+		return events.Event{}, false
+	}
+	e := base(l)
+	e.Kind = events.UserPrompt
+	e.Role = "user"
+	e.Text = text
+	return e, true
+}
+
+// onceQueued drops a queued prompt that a user line also holds, as whole
+// lines, so it counts once. queued are the queued prompts' indexes in out.
+func onceQueued(out []events.Event, queued []int) []events.Event {
+	if len(queued) == 0 {
+		return out
+	}
+	from := map[int]bool{}
+	for _, i := range queued {
+		from[i] = true
+	}
+	var typed []string
+	for i, e := range out {
+		if e.Kind == events.UserPrompt && !from[i] {
+			typed = append(typed, e.Text)
+		}
+	}
+	kept := out[:0]
+	for i, e := range out {
+		if from[i] && slices.ContainsFunc(typed, func(t string) bool { return holdsLines(t, e.Text) }) {
+			continue
+		}
+		kept = append(kept, e)
+	}
+	return kept
+}
+
+// holdsLines reports whether text holds queued as whole lines, whatever
+// space ends them.
+func holdsLines(text, queued string) bool {
+	lines := func(s string) string {
+		parts := strings.Split(s, "\n")
+		for i, p := range parts {
+			parts[i] = strings.TrimSpace(p)
+		}
+		return "\n" + strings.Join(parts, "\n") + "\n"
+	}
+	return strings.Contains(lines(text), lines(queued))
 }
 
 const skillBaseDirPrefix = "Base directory for this skill:"
