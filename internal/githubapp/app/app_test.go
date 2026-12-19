@@ -301,9 +301,18 @@ func TestTokenBroaderThanAskedIsRefused(t *testing.T) {
 		if err == nil || tok.Value != "" || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: token %v, err %v; want an error holding %q", name, tok, err, c.want)
 		}
+		if live := g.Live(); len(live) != 0 {
+			t.Errorf("%s: the refused token was left live: %d", name, len(live))
+		}
+	}
+	// A refused token that can't be ended says that too.
+	app, g, _ := newApp(t)
+	g.AlsoReaches, g.NoRevoke = []string{"you/secrets"}, true
+	if _, err := app.Token(context.Background(), "you", "dotfiles", perms); err == nil || !strings.Contains(err.Error(), "not to you/dotfiles alone") || !strings.Contains(err.Error(), "revoking a token") {
+		t.Errorf("refused and unrevoked: err %v, want both named", err)
 	}
 	// A token with every permission the installation holds is never asked for.
-	app, g, _ := newApp(t)
+	app, g, _ = newApp(t)
 	if _, err := app.Token(context.Background(), "you", "dotfiles", nil); err == nil || len(g.Requests) != 0 {
 		t.Errorf("a token with no permissions named: err %v, %d minted", err, len(g.Requests))
 	}

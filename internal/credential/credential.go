@@ -150,7 +150,13 @@ func (e *Exec) run(ctx context.Context, repo string) (Credential, error) {
 	// A command that leaves a child holding its output open would
 	// otherwise outlive the timeout.
 	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
+	err = cmd.Run()
+	// A command that exited cleanly keeps its answer when a child held
+	// its output.
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	}
+	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return fail("no answer after %s", timeout)
 		}

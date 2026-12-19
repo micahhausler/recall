@@ -201,6 +201,21 @@ func TestExecTimesOut(t *testing.T) {
 	}
 }
 
+// A command that exits 0 with a whole answer is taken at its word while
+// a child it started still holds its output open.
+func TestExecTakesTheAnswerOfACommandWhoseChildLingers(t *testing.T) {
+	cmd, _ := command(t, "sleep 5 &\n"+full)
+	clk := &clock.Fake{T: time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)}
+	start := time.Now()
+	c, err := (&Exec{Command: cmd, Clock: clk}).For(context.Background(), "github.com/you/dotfiles")
+	if err != nil || c.Token != "ghs_fake" || c.Owner != "you" {
+		t.Fatalf("credential = %+v, %v; want the command's answer", c, err)
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("the answer waited %s for the child", took)
+	}
+}
+
 func TestFake(t *testing.T) {
 	f := &Fake{Credential: Credential{Token: "t"}}
 	if c, err := f.For(context.Background(), "github.com/you/dotfiles"); err != nil || c.Token != "t" || len(f.Asked) != 1 {

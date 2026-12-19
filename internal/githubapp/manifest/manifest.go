@@ -99,6 +99,9 @@ func Exchange(ctx context.Context, client *http.Client, api, code string) (*Conv
 	return &c, nil
 }
 
+// exchangeTimeout bounds the one exchange, whatever the client's own.
+const exchangeTimeout = time.Minute
+
 // Flow is one run of the manifest flow.
 type Flow struct {
 	// Manifest builds the manifest once the redirect URL is known.
@@ -199,9 +202,10 @@ func (f *Flow) Run(ctx context.Context) (*Conversion, error) {
 		_ = createPage.Execute(w, map[string]any{"Name": m.Name, "Permissions": perms,
 			"Action": f.Web + "/settings/apps/new?state=" + state, "Manifest": string(manifest)})
 	})
-	// One redirect is answered at a time, and none after the App is kept.
+	// One redirect is answered at a time, and none after the App is kept
+	// or the wait is over.
 	var mu sync.Mutex
-	kept := false
+	kept, closed := false, false
 	tried := map[string]bool{}
 	mux.HandleFunc("GET /callback", func(w http.ResponseWriter, r *http.Request) {
 		// The state proves this redirect answers the page served above,
@@ -216,13 +220,20 @@ func (f *Flow) Run(ctx context.Context) (*Conversion, error) {
 			http.Error(w, "The App is already created; the terminal has the rest.", http.StatusGone)
 			return
 		}
+		if closed {
+			http.Error(w, "The command stopped waiting and exchanged nothing; run it again.", http.StatusGone)
+			return
+		}
 		code := r.URL.Query().Get("code")
 		if tried[code] {
 			http.Error(w, "This code was already tried and wasn't kept. The command is still waiting; start again from "+origin, http.StatusConflict)
 			return
 		}
 		tried[code] = true
-		conv, err := Exchange(r.Context(), f.Client, f.API, code)
+		// Asked once, so a browser that leaves doesn't end it.
+		xctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), exchangeTimeout)
+		conv, err := Exchange(xctx, f.Client, f.API, code)
+		cancel()
 		if err != nil {
 			// Each code is exchanged once; keep waiting for another.
 			http.Error(w, err.Error()+"\nThis code wasn't kept, and the command is still waiting.\n"+
@@ -273,12 +284,25 @@ func (f *Flow) Run(ctx context.Context) (*Conversion, error) {
 	if timeout == 0 {
 		timeout = 15 * time.Minute
 	}
+	// stop waits out a redirect in flight, which may hold the App's only
+	// key, and answers with what it kept.
+	stop := func(err error) (*Conversion, error) {
+		mu.Lock()
+		closed = true
+		mu.Unlock()
+		select {
+		case res := <-done:
+			return res.conv, res.err
+		default:
+			return nil, err
+		}
+	}
 	select {
 	case res := <-done:
 		return res.conv, res.err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return stop(ctx.Err())
 	case <-time.After(timeout):
-		return nil, fmt.Errorf("no answer from the browser after %s; nothing was created unless you confirmed on GitHub", timeout)
+		return stop(fmt.Errorf("no answer from the browser after %s; nothing was created unless you confirmed on GitHub", timeout))
 	}
 }

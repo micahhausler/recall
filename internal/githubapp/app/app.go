@@ -286,7 +286,12 @@ func (a *App) Token(ctx context.Context, owner, repo string, permissions map[str
 		return Token{}, fmt.Errorf("minting a token for %s: GitHub returned no token", want)
 	}
 	if err := r.scopedTo(want, permissions); err != nil {
-		return Token{}, fmt.Errorf("minting a token for %s: %w; the token is not used", want, err)
+		err = fmt.Errorf("minting a token for %s: %w; the token is not used", want, err)
+		// A refused token doesn't stay live.
+		if rerr := a.Revoke(ctx, r.token()); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
+		return Token{}, err
 	}
 	return r.token(), nil
 }

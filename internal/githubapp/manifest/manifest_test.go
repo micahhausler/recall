@@ -417,3 +417,126 @@ func TestExchangeIsAskedOnce(t *testing.T) {
 		}
 	}
 }
+
+// heldGitHub spends the code when the exchange arrives, says so on
+// arrived, and answers once release is closed, whether or not the caller
+// is still there.
+type heldGitHub struct {
+	arrived, release chan struct{}
+}
+
+func (g *heldGitHub) server(t *testing.T) *httptest.Server {
+	t.Helper()
+	g.arrived, g.release = make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /app-manifests/good/conversions", func(w http.ResponseWriter, r *http.Request) {
+		first := false
+		once.Do(func() { first = true })
+		if !first {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		close(g.arrived)
+		<-g.release
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"id":7,"slug":"recall-you","client_id":"Iv23liEXAMPLE","html_url":"https://github.com/apps/recall-you","owner":{"login":"you"},"pem":"the-pem"}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// redirect is the local page's callback URL with this run's state.
+func redirect(t *testing.T, addr string) string {
+	resp, err := http.Get(addr + "/")
+	if err != nil {
+		t.Error(err)
+		return ""
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	m := regexp.MustCompile(`state=([0-9a-f]+)`).FindSubmatch(page)
+	if m == nil {
+		t.Errorf("no state in the page: %s", page)
+		return ""
+	}
+	return addr + "/callback?code=good&state=" + string(m[1])
+}
+
+// A browser that drops the redirect mid-exchange, by a reload or a closed
+// tab, doesn't end the exchange: GitHub has spent the code and handed
+// over the App's only key.
+func TestFlowFinishesAnExchangeTheBrowserLeft(t *testing.T) {
+	g := &heldGitHub{}
+	srv := g.server(t)
+	var stored []byte
+	f := newFlow(srv, &stored, io.Discard)
+	left := make(chan struct{})
+	f.Listening = func(addr string) {
+		go func() {
+			defer close(left)
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() {
+				<-g.arrived
+				cancel()
+			}()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, redirect(t, addr), nil)
+			resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+			if err == nil {
+				resp.Body.Close()
+				t.Error("the browser got an answer before it left")
+			}
+			// Long enough for the page's server to see the browser gone.
+			time.Sleep(100 * time.Millisecond)
+			close(g.release)
+		}()
+	}
+	conv, err := f.Run(context.Background())
+	<-left
+	if err != nil || conv == nil || string(stored) != "the-pem" {
+		t.Errorf("after the browser left: conv %v, stored %q, err %v; want the App kept", conv, stored, err)
+	}
+}
+
+// A redirect in flight when the wait ends, by the timeout or an
+// interrupt, is waited out, and what it kept is the answer.
+func TestFlowWaitsOutARedirectInFlight(t *testing.T) {
+	for _, name := range []string{"timeout", "interrupt"} {
+		g := &heldGitHub{}
+		srv := g.server(t)
+		var stored []byte
+		f := newFlow(srv, &stored, io.Discard)
+		ctx, cancel := context.WithCancel(context.Background())
+		// How long GitHub holds its answer once the exchange arrives:
+		// past the end of the wait.
+		hold := 100 * time.Millisecond
+		if name == "timeout" {
+			f.Timeout = time.Second
+			hold += f.Timeout
+		}
+		browsed := make(chan struct{})
+		f.Listening = func(addr string) {
+			go func() {
+				defer close(browsed)
+				go func() {
+					<-g.arrived
+					if name == "interrupt" {
+						cancel()
+					}
+					time.Sleep(hold)
+					close(g.release)
+				}()
+				if resp, err := http.Get(redirect(t, addr)); err == nil {
+					resp.Body.Close()
+				}
+			}()
+		}
+		conv, err := f.Run(ctx)
+		cancel()
+		<-browsed
+		if err != nil || conv == nil || string(stored) != "the-pem" {
+			t.Errorf("%s: conv %v, stored %q, err %v; want the App kept", name, conv, stored, err)
+		}
+	}
+}
