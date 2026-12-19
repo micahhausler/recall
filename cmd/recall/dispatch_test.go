@@ -223,9 +223,9 @@ func TestExitCodesPassThrough(t *testing.T) {
 // config set parses no flags, so a value may start with a dash.
 func TestConfigSetTakesDashValue(t *testing.T) {
 	tempHome(t, "")
-	code, _, errText := capture(t, "config", "set", "learn.bin", "-x")
+	code, _, errText := capture(t, "config", "set", "learn.check", "-x")
 	if code != 0 || errText != "" {
-		t.Errorf("config set learn.bin -x = %d, %q; want the value taken as a value", code, errText)
+		t.Errorf("config set learn.check -x = %d, %q; want the value taken as a value", code, errText)
 	}
 }
 

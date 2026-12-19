@@ -207,3 +207,19 @@ func TestRemoveTableWithCommentsIsByHand(t *testing.T) {
 		t.Errorf("file changed: %q", got)
 	}
 }
+
+// Removing a quoted name deletes its own line, not the key it spells.
+func TestRemoveQuotedDottedKey(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "config.toml")
+	writeConfig(t, base, "store.kind = \"fs\"\n\"store.kind\" = \"s3\"\n")
+	c, err := Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveKey(warningFor(t, c, "store.kind")); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(base); string(data) != "store.kind = \"fs\"\n" {
+		t.Errorf("config after removal = %q, want the real key kept", data)
+	}
+}

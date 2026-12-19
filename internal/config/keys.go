@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -181,6 +182,9 @@ func (w Warning) String() string {
 	if w.Replacement != "" {
 		return fmt.Sprintf("%s: %s, ignored; %s", w.Origin, removedNote(w.Key, w.RenamedTo, w.Since), w.Replacement)
 	}
+	if quoted(w.segs) && (allowed(w.Key) || knownTable(w.Key)) {
+		return fmt.Sprintf("%s: quoted %s name %q is one name, not the key it spells, ignored; write it without quotes", w.Origin, what, w.Key)
+	}
 	return fmt.Sprintf("%s: unknown %s %q, ignored", w.Origin, what, w.Key)
 }
 
@@ -263,14 +267,18 @@ func (c *Config) validate() ([]Warning, error) {
 		if n.table {
 			origin = c.tables[key]
 		}
-		if n.table && knownTable(key) {
+		if quoted(n.segs) {
+			// one name holding a dot; it shares its dotted origin with the
+			// key it spells, so find its own
+			origin = c.exactOrigin(n.segs, n.table)
+		} else if n.table && knownTable(key) || !n.table && allowed(key) {
 			continue
 		}
-		if !n.table && allowed(key) {
-			continue
+		msg := ""
+		if !quoted(n.segs) {
+			msg = wrongShape(key)
 		}
-		msg := wrongShape(key)
-		if n.table && allowed(key) {
+		if n.table && allowed(key) && !quoted(n.segs) {
 			msg = fmt.Sprintf("%q is a value, not a table", key)
 		}
 		if msg != "" {
@@ -284,6 +292,31 @@ func (c *Config) validate() ([]Warning, error) {
 		warnings = append(warnings, w)
 	}
 	return warnings, nil
+}
+
+// quoted reports a key segment holding a dot, which only a quoted name has.
+func quoted(segs []string) bool {
+	return slices.ContainsFunc(segs, func(s string) bool { return strings.Contains(s, ".") })
+}
+
+// exactOrigin is where segs, compared segment by segment, was set: the
+// last file holding a leaf there, or the first declaring the table.
+func (c *Config) exactOrigin(segs []string, table bool) Origin {
+	var o Origin
+	for _, f := range c.files {
+		v := valueIn(c.trees[f], segs)
+		if v == nil {
+			continue
+		}
+		if _, isMap := v.(map[string]any); isMap != table {
+			continue
+		}
+		if table {
+			return Origin{File: f, Line: c.lines[f]["["+segKey(segs)+"]"]}
+		}
+		o = Origin{File: f, Line: c.lines[f][segKey(segs)]}
+	}
+	return o
 }
 
 // valueIn is the value at segs in one file's tree.
@@ -305,6 +338,10 @@ func (c *Config) drop(warnings []Warning) {
 	for _, w := range warnings {
 		delete(c.origin, w.Key)
 		parts := w.segs
+		if quoted(parts) {
+			// the key a quoted name spells keeps its own origin
+			defer c.restoreOrigin(w.Key, w.table)
+		}
 		maps := []map[string]any{c.values}
 		for _, p := range parts[:len(parts)-1] {
 			m, ok := maps[len(maps)-1][p].(map[string]any)
@@ -322,6 +359,25 @@ func (c *Config) drop(warnings []Warning) {
 			delete(maps[i-1], parts[i-1])
 			delete(c.tables, strings.Join(parts[:i], "."))
 		}
+	}
+}
+
+// restoreOrigin puts back the origin of the key a dropped quoted name
+// spelled, when that key is set.
+func (c *Config) restoreOrigin(key string, table bool) {
+	segs := strings.Split(key, ".")
+	v, ok := c.Get(key)
+	if !ok {
+		return
+	}
+	if _, isMap := v.(map[string]any); isMap {
+		if table {
+			c.tables[key] = c.exactOrigin(segs, true)
+		}
+		return
+	}
+	if !table {
+		c.origin[key] = c.exactOrigin(segs, false)
 	}
 }
 

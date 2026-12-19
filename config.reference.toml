@@ -2,6 +2,7 @@
 # A line ending in "# example" shows a sample value; every other line shows the key's default.
 # config.example.toml holds what `recall init` writes; docs/config.md covers the files and how keys work.
 # A key recall doesn't know warns and is ignored.
+# A path is absolute or starts with ~/ or $HOME/; no other variable expands.
 # `recall config show --defaults` prints every key with the value recall uses on this machine and marks the keys your files set.
 
 # Decisions most owners make
@@ -86,7 +87,7 @@
 
 # Advanced: these may change
 
-# Days without relevance before a rule is proposed for retirement.
+# Days without relevance before a rule is proposed for retirement; 0 is 90.
 # learn.retire_days = 90
 # Token cap per context file; 0 is no cap.
 # learn.budget = 0

@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-// ExpandHome expands a leading ~ or $HOME in a path.
+// ExpandHome expands a leading ~ or $HOME in a path, and any other
+// variable from the environment; config paths are guarded to the first.
 func ExpandHome(p, home string) string {
 	switch {
 	case p == "~" || p == "$HOME":
@@ -16,6 +17,8 @@ func ExpandHome(p, home string) string {
 		return filepath.Join(home, p[2:])
 	case strings.HasPrefix(p, "$HOME/"):
 		return filepath.Join(home, p[len("$HOME/"):])
+	case strings.HasPrefix(p, "${HOME}/"):
+		return filepath.Join(home, p[len("${HOME}/"):])
 	}
 	return os.Expand(p, func(name string) string {
 		if name == "HOME" {
@@ -25,49 +28,45 @@ func ExpandHome(p, home string) string {
 	})
 }
 
-// guarded refuses a path the public checks can't compare: one that isn't
-// absolute, one built from an environment variable with no value, or one
-// that holds a variable ExpandHome leaves as written.
+// guarded refuses a path key's value unless it is absolute or starts
+// with ~/ or $HOME/ and holds no other variable, and refuses $HOME or ~
+// when this machine has no home directory.
 func (d *decoder) guarded(key, raw string) bool {
-	switch name, kept := emptyVar(raw), unread(raw); {
-	case d.err != nil:
+	if d.err != nil {
+		return false
+	}
+	rest, underHome := homeRest(raw)
+	switch name := firstVar(rest); {
+	case underHome && d.home == "":
+		d.fail(key, "%s %q reads $HOME, which has no value here", key, raw)
+	case name != "" && underHome:
+		d.fail(key, "%s %q holds $%s, and a path that starts with ~/ or $HOME/ expands no other variable; write its value out", key, raw, name)
 	case name != "":
-		d.fail(key, "%s %q reads $%s, which has no value here", key, raw, name)
-	case kept != "":
-		d.fail(key, "%s %q holds $%s, and a path that starts with ~/ or $HOME/ expands no other variable; write its value out", key, raw, kept)
-	case !filepath.IsAbs(ExpandHome(raw, d.home)):
+		d.fail(key, "%s %q reads $%s; a path expands only a leading ~/ or $HOME/, so write the rest out", key, raw, name)
+	case !underHome && !filepath.IsAbs(raw):
 		d.fail(key, "%s %q isn't an absolute path or one under ~", key, raw)
 	}
 	return d.err == nil
 }
 
-// emptyVar names an environment variable ExpandHome reads from p that has
-// no value, or "".
-func emptyVar(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "$HOME/") {
-		return ""
-	}
-	name := ""
-	os.Expand(p, func(n string) string {
-		if n != "HOME" && os.Getenv(n) == "" && name == "" {
-			name = n
+// homeRest is what follows a leading ~ or $HOME in p, and whether p
+// starts with one.
+func homeRest(p string) (string, bool) {
+	for _, h := range []string{"~", "$HOME", "${HOME}"} {
+		if p == h {
+			return "", true
 		}
-		return ""
-	})
-	return name
+		if rest, ok := strings.CutPrefix(p, h+"/"); ok {
+			return rest, true
+		}
+	}
+	return p, false
 }
 
-// unread names a variable p holds after a leading ~/ or $HOME/, which
-// ExpandHome leaves as written, or "".
-func unread(p string) string {
-	rest, ok := strings.CutPrefix(p, "~/")
-	if !ok {
-		if rest, ok = strings.CutPrefix(p, "$HOME/"); !ok {
-			return ""
-		}
-	}
+// firstVar names the first variable os.Expand would read from p, or "".
+func firstVar(p string) string {
 	name := ""
-	os.Expand(rest, func(n string) string {
+	os.Expand(p, func(n string) string {
 		if name == "" {
 			name = n
 		}

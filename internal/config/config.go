@@ -52,8 +52,11 @@ type Config struct {
 	// tables is where each table was first declared.
 	tables   map[string]Origin
 	warnings []Warning
-	// trees is each file's own values, by path.
+	// trees is each file's own values, by path, lines each file's key
+	// lines, and files the load order.
 	trees map[string]map[string]any
+	lines map[string]map[string]int
+	files []string
 }
 
 // EnvVar names the base config file, overriding the default path; the
@@ -116,7 +119,7 @@ func load(base string, overlay map[string][]byte) (*Config, error) {
 		}
 		sort.Strings(rest)
 	}
-	c := &Config{Base: base, values: map[string]any{}, origin: map[string]Origin{}, tables: map[string]Origin{}, trees: map[string]map[string]any{}}
+	c := &Config{Base: base, values: map[string]any{}, origin: map[string]Origin{}, tables: map[string]Origin{}, trees: map[string]map[string]any{}, lines: map[string]map[string]int{}, files: files}
 	for _, f := range files {
 		data, ok := overlay[f]
 		if !ok {
@@ -136,6 +139,7 @@ func load(base string, overlay map[string][]byte) (*Config, error) {
 		}
 		c.trees[f] = tree
 		lines := keyLines(data)
+		c.lines[f] = lines
 		recordTables(tree, c.tables, f, lines, "")
 		mergeInto(c.values, tree, c.origin, f, lines, "")
 	}
