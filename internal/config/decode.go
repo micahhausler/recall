@@ -17,10 +17,11 @@ func (c *Config) Settings(home, hostname string) (*Settings, error) {
 	s := defaultSettings(home, hostname)
 	d := &decoder{c: c, home: home}
 	d.scalars(s)
+	d.host(s)
 	d.store(s)
 	d.list("lint.ignore", func(_ int, v string) bool {
 		s.Lint.Ignore = append(s.Lint.Ignore, ExpandHome(v, home))
-		return true
+		return d.guarded("lint.ignore", v)
 	})
 	d.learn(s)
 	d.review(s)
@@ -75,7 +76,7 @@ func defaultSettings(home, hostname string) *Settings {
 		// The runner, models, targets, skills, and evidence trailer follow
 		// the enabled harnesses, so harnessDefaults fills them in.
 		Learn: LearnSettings{
-			RetireDays:     90,
+			RetireDays:     DefaultRetireDays,
 			ObserveWorkers: 4,
 			Bin:            filepath.Join(home, "bin"),
 			Review:         "pr",
@@ -119,8 +120,12 @@ func (d *decoder) num(key string, dst *int) {
 	}
 }
 
+// path reads a path key; an empty value stays empty.
 func (d *decoder) path(key string, dst *string) {
 	d.str(key, dst)
+	if v, set := d.c.Get(key); set && v != "" && !d.guarded(key, *dst) {
+		return
+	}
 	*dst = ExpandHome(*dst, d.home)
 }
 
@@ -171,6 +176,21 @@ func (d *decoder) list(key string, add func(i int, v string) bool) {
 func (d *decoder) fail(key, format string, args ...any) {
 	o, _ := d.c.Origin(key)
 	d.err = fmt.Errorf("%s: "+format, append([]any{o}, args...)...)
+}
+
+// host refuses a set host that can't be one segment of a store key.
+func (d *decoder) host(s *Settings) {
+	if _, set := d.c.Get("host"); !set || d.err != nil {
+		return
+	}
+	h := s.Host
+	bad := h == "" || h == "." || h == ".." || strings.ContainsAny(h, `/\`)
+	for _, r := range h {
+		bad = bad || r < 0x20 || r == 0x7f
+	}
+	if bad {
+		d.fail("host", "host %q can't name this machine in store keys; use a name without slashes or control characters, like \"laptop-a\"", h)
+	}
 }
 
 func (d *decoder) store(s *Settings) {
@@ -282,13 +302,16 @@ func (d *decoder) learnPaths(s *Settings) {
 	if d.err == nil && l.RetireDays < 0 {
 		d.fail("learn.retire_days", "learn.retire_days can't be negative, got %d", l.RetireDays)
 	}
+	if l.RetireDays == 0 {
+		l.RetireDays = DefaultRetireDays
+	}
 	d.list("learn.targets", func(_ int, v string) bool {
 		l.Targets = append(l.Targets, ExpandHome(v, d.home))
-		return true
+		return d.guarded("learn.targets", v)
 	})
 	d.list("learn.repos", func(_ int, v string) bool {
 		l.Repos = append(l.Repos, ExpandHome(v, d.home))
-		return true
+		return d.guarded("learn.repos", v)
 	})
 	if raw, _ := d.c.Get("learn.repo_notes"); d.err == nil && raw != nil && raw != "" {
 		if text, _ := raw.(string); d.guarded("learn.repo_notes", text) {
@@ -307,7 +330,7 @@ func (d *decoder) extensions(s *Settings) {
 		}
 		d.list(key, func(_ int, v string) bool {
 			s.Extensions[name] = append(s.Extensions[name], ExpandHome(v, d.home))
-			return true
+			return d.guarded(key, v)
 		})
 	}
 }
@@ -351,6 +374,9 @@ func (d *decoder) jobs(s *Settings, only string) {
 		s.Recur.Jobs[name] = j
 	}
 }
+
+// DefaultRetireDays is learn.retire_days when unset or 0.
+const DefaultRetireDays = 90
 
 // The bounds on learn.observe_workers: at least one, and few enough that the
 // harness's rate limits aren't the thing being tested.

@@ -67,9 +67,9 @@ func removeKey(w Warning, write bool) error {
 		}
 		return replaceFile(file, append([]byte(setHeader), out...), fi.Mode().Perm())
 	}
-	line := keyLines(data)[w.Key]
+	line := keyLines(data)[segKey(w.segs)]
 	if w.table {
-		line = keyLines(data)["["+w.Key+"]"]
+		line = keyLines(data)["["+segKey(w.segs)+"]"]
 	}
 	if line == 0 {
 		return errNotOneLine

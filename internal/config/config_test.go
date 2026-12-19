@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -666,7 +667,7 @@ func TestMapWorkersBounds(t *testing.T) {
 	}
 }
 
-// A negative aging window is refused; 0 still loads.
+// A negative aging window is refused; 0 loads as the default.
 func TestRetireDaysCantBeNegative(t *testing.T) {
 	b := base(t)
 	write(t, b, "[learn]\nretire_days = -1\n")
@@ -681,8 +682,10 @@ func TestRetireDaysCantBeNegative(t *testing.T) {
 	if c, err = Load(b); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Settings("/home/you", "laptop-a"); err != nil {
+	if s, err := c.Settings("/home/you", "laptop-a"); err != nil {
 		t.Errorf("retire_days = 0: %v", err)
+	} else if s.Learn.RetireDays != DefaultRetireDays {
+		t.Errorf("retire_days = 0 reads as %d, want %d", s.Learn.RetireDays, DefaultRetireDays)
 	}
 }
 
@@ -1388,7 +1391,8 @@ func TestPublicPathsMustBeAbsolute(t *testing.T) {
 		{"[keep]\npublic = [\"~/ok\", \"$RECALL_TEST_UNSET/src/pub\"]\n", "config.toml:2: keep.public \"$RECALL_TEST_UNSET/src/pub\" reads $RECALL_TEST_UNSET"},
 		{"[learn]\nrepo_notes = \"src/notes/repo-notes\"\n", "config.toml:2: learn.repo_notes \"src/notes/repo-notes\" isn't an absolute path"},
 		{"[learn]\nrepo_notes = \"${RECALL_TEST_UNSET}/notes\"\n", "config.toml:2: learn.repo_notes \"${RECALL_TEST_UNSET}/notes\" reads $RECALL_TEST_UNSET"},
-		{"[keep]\npublic = [\"~/src/pub\", \"$HOME/go/src\", \"$RECALL_TEST_SET/pub\"]\n[learn]\nrepo_notes = \"~/src/notes/repo-notes\"\n", ""},
+		{"[keep]\npublic = [\"$RECALL_TEST_SET/pub\"]\n", "config.toml:2: keep.public \"$RECALL_TEST_SET/pub\" reads $RECALL_TEST_SET; a path expands only a leading ~/ or $HOME/"},
+		{"[keep]\npublic = [\"~/src/pub\", \"$HOME/go/src\", \"/srv/pub\"]\n[learn]\nrepo_notes = \"~/src/notes/repo-notes\"\n", ""},
 	} {
 		b := base(t)
 		write(t, b, tc.toml)
@@ -2144,6 +2148,8 @@ func TestSchemaRowsDecode(t *testing.T) {
 				v = KnownHarnesses[0]
 			case "learn.review":
 				v = "branch"
+			case "host":
+				v = "laptop-b"
 			case "learn.observe_effort", "learn.propose_effort", "learn.apply_effort":
 				v = Efforts(defaults.Learn.Runner)[0]
 			}
@@ -2228,6 +2234,95 @@ func TestHandDecodedKinds(t *testing.T) {
 		}
 		if !matches(p, fromKinds.Key) || fromSettings.Key != fromKinds.Key || fromSettings.Want != fromKinds.Want {
 			t.Errorf("%s: Settings says %s wants %q, checkKinds %s wants %q", p, fromSettings.Key, fromSettings.Want, fromKinds.Key, fromKinds.Want)
+		}
+	}
+}
+
+// A host that can't be one segment of a store key is refused.
+func TestHostMustBeOneKeySegment(t *testing.T) {
+	for _, h := range []string{"", "a/b", `a\b`, "..", ".", "a\tb"} {
+		b := base(t)
+		write(t, b, fmt.Sprintf("host = %q\n", h))
+		c, err := Load(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Settings("/home/you", "laptop-a"); err == nil || !strings.Contains(err.Error(), "config.toml:1: host") {
+			t.Errorf("host = %q: err = %v, want a refusal naming the key and line", h, err)
+		}
+	}
+	b := base(t)
+	write(t, b, "host = \"laptop-a.example.com\"\n")
+	c, err := Load(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Settings("/home/you", "x"); err != nil {
+		t.Errorf("host with dots: %v", err)
+	}
+}
+
+// A quoted name that spells a known key is one name, not that key: it
+// warns at its own line and is dropped, and the key itself keeps its value
+// and origin.
+func TestQuotedDottedKnownKeyWarns(t *testing.T) {
+	b := base(t)
+	write(t, b, "\"store.kind\" = \"s3\"\n\n[\"harness.kiro\"]\n\n[store.s3]\nbucket = \"b\"\n")
+	c, err := Load(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := c.Warnings()
+	if len(ws) != 2 || ws[0].Key != "store.kind" || ws[0].Origin.Line != 1 || ws[1].Key != "harness.kiro" || !ws[1].Table() || ws[1].Origin.Line != 3 {
+		t.Errorf("warnings = %v, want the quoted key on line 1 and the quoted table on line 3", ws)
+	}
+	if len(ws) > 0 && !strings.Contains(ws[0].String(), "without quotes") {
+		t.Errorf("warning %q doesn't say to drop the quotes", ws[0])
+	}
+	if got := c.Leaves(); !slices.Equal(got, []string{"store.s3.bucket"}) {
+		t.Errorf("leaves = %v, want only store.s3.bucket", got)
+	}
+	// One that spells no key is only unknown.
+	write(t, b, "\"foo.bar\" = 1\n")
+	if c, err := Load(b); err != nil || len(c.Warnings()) != 1 || !strings.Contains(c.Warnings()[0].String(), "unknown key") {
+		t.Errorf("a quoted name that spells no key: %v, %v", err, c.Warnings())
+	}
+	write(t, b, "\"store.kind\" = \"s3\"\n\n[\"harness.kiro\"]\n\n[store.s3]\nbucket = \"b\"\n")
+	s, err := c.Settings("/home/you", "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, on := s.Harnesses["kiro"]; on || s.Store.Kind != "fs" {
+		t.Errorf("store.kind = %q, kiro on = %v; want neither quoted name read", s.Store.Kind, on)
+	}
+
+	// Both forms in one file, in either order: each keeps its own line.
+	for _, doc := range []string{
+		"\"store.kind\" = \"s3\"\n\n[store]\nkind = \"fs\"\n\n[harness.kiro]\nenabled = false\n\n[\"harness.kiro\"]\n",
+		"store.kind = \"fs\"\n\"store.kind\" = \"s3\"\n\n[\"harness.kiro\"]\n\n[harness.kiro]\nenabled = false\n",
+	} {
+		write(t, b, doc)
+		if c, err = Load(b); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(doc, "\n")
+		lineOf := func(text string) int { return slices.Index(lines, text) + 1 }
+		if v, _ := c.Get("store.kind"); v != "fs" || !slices.Contains(c.Leaves(), "store.kind") {
+			t.Errorf("store.kind = %v, leaves = %v; want the real key kept", v, c.Leaves())
+		}
+		real := max(lineOf(`kind = "fs"`), lineOf(`store.kind = "fs"`))
+		if o, _ := c.Origin("store.kind"); o.Line != real {
+			t.Errorf("store.kind origin line %d, want %d", o.Line, real)
+		}
+		if o, _ := c.TableOrigin("harness.kiro"); o.Line != lineOf("[harness.kiro]") {
+			t.Errorf("harness.kiro table line %d, want %d", o.Line, lineOf("[harness.kiro]"))
+		}
+		got := map[string]int{}
+		for _, w := range c.Warnings() {
+			got[w.Key] = w.Origin.Line
+		}
+		if want := map[string]int{"store.kind": lineOf(`"store.kind" = "s3"`), "harness.kiro": lineOf(`["harness.kiro"]`)}; !maps.Equal(got, want) {
+			t.Errorf("warning lines = %v, want %v\n%s", got, want, doc)
 		}
 	}
 }

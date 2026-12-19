@@ -21,9 +21,10 @@ func keyLines(data []byte) map[string]int {
 		case unstable.Table, unstable.ArrayTable:
 			prefix = keyParts(e.Key())
 			if it := e.Key(); it.Next() {
-				k := "[" + strings.Join(prefix, ".") + "]"
-				if _, ok := lines[k]; !ok {
-					lines[k] = p.Shape(it.Node().Raw).Start.Line
+				for _, k := range []string{"[" + strings.Join(prefix, ".") + "]", "[" + segKey(prefix) + "]"} {
+					if _, ok := lines[k]; !ok {
+						lines[k] = p.Shape(it.Node().Raw).Start.Line
+					}
 				}
 			}
 		case unstable.KeyValue:
@@ -33,6 +34,10 @@ func keyLines(data []byte) map[string]int {
 	}
 	return lines
 }
+
+// segKey names a key by its segments, so a quoted name holding a dot,
+// like "store.kind", stays apart from the key it spells.
+func segKey(segs []string) string { return "\x1f" + strings.Join(segs, "\x1f") }
 
 func keyParts(it unstable.Iterator) []string {
 	var parts []string
@@ -50,7 +55,9 @@ func recordLines(lines map[string]int, key []string, kv *unstable.Node, p *unsta
 		it := value.Children()
 		if probe := value.Children(); !probe.Next() {
 			if keyIt := kv.Key(); keyIt.Next() {
-				lines["["+strings.Join(key, ".")+"]"] = p.Shape(keyIt.Node().Raw).Start.Line
+				line := p.Shape(keyIt.Node().Raw).Start.Line
+				lines["["+strings.Join(key, ".")+"]"] = line
+				lines["["+segKey(key)+"]"] = line
 			}
 			return
 		}
@@ -69,15 +76,10 @@ func recordLines(lines map[string]int, key []string, kv *unstable.Node, p *unsta
 	if keyIt.Next() {
 		line = p.Shape(keyIt.Node().Raw).Start.Line
 	}
-	k := ""
-	for i, part := range key {
-		if i > 0 {
-			k += "."
-		}
-		k += part
-	}
 	// First writer wins within one file; TOML forbids duplicate keys anyway.
-	if _, ok := lines[k]; !ok {
-		lines[k] = line
+	for _, k := range []string{strings.Join(key, "."), segKey(key)} {
+		if _, ok := lines[k]; !ok {
+			lines[k] = line
+		}
 	}
 }

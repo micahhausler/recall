@@ -100,7 +100,7 @@ type LearnSettings struct {
 	// file of rules for each repo recall doesn't change; empty is off.
 	RepoNotes string
 	// RetireDays: a rule with no relevance for this long is proposed for
-	// retirement.
+	// retirement; 0 in the file reads as DefaultRetireDays.
 	RetireDays int
 	// Budget is how many tokens one target file may cost, estimated at
 	// four characters a token; 0 is no budget.

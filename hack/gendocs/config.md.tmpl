@@ -15,12 +15,15 @@ recall's config is layered TOML.
 - `recall config show` prints the merged result with the file and line each value came from.
 - `recall config show --defaults` prints every key the schema knows with the value recall uses on this machine, and each key a file sets with its value and origin, in bold on a terminal and marked `*` otherwise.
 - A key the schema doesn't know warns on stderr with its file and line and is ignored, so an older binary runs with a newer config.
+- A quoted name holding a dot, such as `"store.kind" = "s3"` or a `["harness.kiro"]` header, is one name and not the key it spells, so it warns and is ignored the same way.
 - A removed or renamed key's warning names the release that removed or renamed it and what replaces it, like `config.toml:3: "learn.map_model" was renamed to "learn.observe_model" in v0.5.0, ignored; recall config set learn.observe_model haiku, and delete the key`.
 - `recall config doctor` offers to remove each key the schema doesn't know: a removed key defaults to yes, and a key recall has never heard of defaults to no and stays under `--yes`, since a newer recall on another machine may use it.
 - A renamed key, such as `learn.map_model`, keeps the value that wins by file rank, with an old name counting as its new one and the new name winning within one file.
   In `config.d/90-set.local.toml`, doctor moves the old key to its new name when the new name is unset or set only in a file that drop-in outranks, and deletes it when the new name is set in that drop-in or a later file.
   In any other file, doctor deletes the old key only beside its new name, and otherwise prints the move or the delete to make by hand.
 - A known key with a bad value or the wrong shape, and `recall config set` of a key the schema doesn't know still fail.
+- A path key, such as `store.path`, a harness `source`, or an entry of `learn.targets`, is an absolute path or one starting with `~/` or `$HOME/`, since a timer runs from another directory and with fewer variables than a shell.
+  Config load refuses a relative path, any other variable, and `~` or `$HOME` on a machine with no home directory, naming the key, the file, and the line.
 
 ## Keys whose behavior isn't obvious from their name
 
@@ -28,6 +31,7 @@ recall's config is layered TOML.
 
 - `host` names this machine in every store key and in the store's claim on the proposing machine, and macOS hostnames drift after a name clash, so `recall init` on macOS pins it to the short hostname when no file sets it.
 - `host` set to an alias such as `laptop` keeps the real hostname out of archive keys.
+- `host` is one segment of every store key, so config load refuses an empty value, `.` or `..`, and one holding a slash, a backslash, or a control character.
 - `store.s3.bucket` is the full bucket name, and an s3 store without one fails to load.
 - `store.s3.bucket` in the form `<prefix>-<account id>-<region>-an`, with `store.s3.region` as the region, is in the account regional namespace, and `recall init` creates it there; init never writes the profile that created it.
 
