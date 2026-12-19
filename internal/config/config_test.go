@@ -1406,6 +1406,27 @@ func TestPublicPathsMustBeAbsolute(t *testing.T) {
 	}
 }
 
+// RunSettings reads recur.env and the one job; the other keys and jobs
+// don't stop it.
+func TestRunSettingsReadsRecurAlone(t *testing.T) {
+	b := base(t)
+	write(t, b, "[keep]\npublic = [\"src/pub\"]\n\n[recur]\nenv = [\"PATH=/a\"]\n\n[recur.jobs.a]\nschedule = \"0 12 * * 1\"\ncommand = \"x\"\n\n[recur.jobs.b]\ncommand = \"y\"\n")
+	c, err := Load(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Settings("/home/you", "laptop-a"); err == nil {
+		t.Fatal("Settings took a relative keep.public")
+	}
+	s, err := c.RunSettings("/home/you", "laptop-a", "a")
+	if err != nil || !slices.Equal(s.Recur.Env, []string{"PATH=/a"}) || len(s.Recur.Jobs) != 1 || s.Recur.Jobs["a"].Command != "x" {
+		t.Errorf("RunSettings(a) = %+v, %v; want recur.env and job a alone", s, err)
+	}
+	if _, err := c.RunSettings("/home/you", "laptop-a", "b"); err == nil || !strings.Contains(err.Error(), `job "b" has no schedule`) {
+		t.Errorf("RunSettings(b) err = %v, want its missing schedule", err)
+	}
+}
+
 // keep.public catches a repo notes directory a symlink puts under it.
 func TestRepoNotesPublicSymlink(t *testing.T) {
 	home := t.TempDir()

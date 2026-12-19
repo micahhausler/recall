@@ -566,11 +566,14 @@ func lastJobRun(path string) (when time.Time, note string, ok bool) {
 		case "start":
 			when, note, ok = t, ", no exit recorded", true
 		case "exit":
-			if ok {
-				if _, err := strconv.Atoi(f[3]); err == nil {
-					note = ", exit " + f[3]
-				}
+			if _, err := strconv.Atoi(f[3]); err != nil {
+				continue
 			}
+			// A long run's start marker is before the tail.
+			if !ok {
+				when, ok = t, true
+			}
+			note = ", exit " + f[3]
 		}
 	}
 	return when, note, ok

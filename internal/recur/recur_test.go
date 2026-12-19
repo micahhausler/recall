@@ -276,6 +276,59 @@ func TestCronNoConfigEnv(t *testing.T) {
 	}
 }
 
+// A relative $RECALL_CONFIG reaches the scheduler as an absolute path.
+func TestLoadSetupMakesConfigEnvAbsolute(t *testing.T) {
+	set, err := LoadSetup(&config.Settings{}, "/x/bin/recall", "conf/recall.toml", "/home/you")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(set.ConfigEnv) || !strings.HasSuffix(set.ConfigEnv, "/conf/recall.toml") {
+		t.Errorf("ConfigEnv = %q, want conf/recall.toml as an absolute path", set.ConfigEnv)
+	}
+	if line := (&cron{set}).line(config.Job{Name: "a", Schedule: "0 12 * * 1"}); strings.Contains(line, "RECALL_CONFIG=conf/") {
+		t.Errorf("cron line %q names the config relative to cron's own directory", line)
+	}
+	if set, _ := LoadSetup(&config.Settings{}, "/x/bin/recall", "", "/home/you"); set.ConfigEnv != "" {
+		t.Errorf("ConfigEnv = %q with none set, want none", set.ConfigEnv)
+	}
+}
+
+// A path with ".." after a link names the same file once the scheduler
+// has it, typed absolute or relative.
+func TestLoadSetupKeepsDotDotAfterALink(t *testing.T) {
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(tmp, "data", "cfg", "config.toml")
+	for _, dir := range []string{filepath.Dir(cfg), filepath.Join(tmp, "data", "dot")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(cfg, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(tmp, "link")
+	if err := os.Symlink(filepath.Join(tmp, "data", "dot"), link); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(link)
+	for _, typed := range []string{link + "/../cfg/config.toml", "../cfg/config.toml"} {
+		set, err := LoadSetup(&config.Settings{}, "/x/bin/recall", typed, "/home/you")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.Stat(set.ConfigEnv); err != nil || !filepath.IsAbs(set.ConfigEnv) || !os.SameFile(got, want) {
+			t.Errorf("ConfigEnv = %q for %q, %v; want an absolute path to %s", set.ConfigEnv, typed, err, cfg)
+		}
+	}
+}
+
 func TestCronUnterminatedBlock(t *testing.T) {
 	fakeCrontab(t, userTab+"# BEGIN recall-recur test.prefix (x)\n0 0 * * * y\n")
 	_, err := (&cron{testSetup(t.TempDir())}).Sync(jobs("a"), false, &strings.Builder{})

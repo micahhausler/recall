@@ -35,7 +35,24 @@ func (c *Config) Settings(home, hostname string) (*Settings, error) {
 	d.harnesses(s)
 	c.harnessDefaults(s, home)
 	d.efforts(s)
-	d.jobs(s)
+	d.jobs(s, "")
+	if d.err != nil {
+		return nil, d.err
+	}
+	return s, nil
+}
+
+// RunSettings is Settings for a scheduled run of one job: recur.env and
+// that job are read, and every other key keeps its default. The job's
+// command reads the rest, in the environment recur.env gives it.
+func (c *Config) RunSettings(home, hostname, job string) (*Settings, error) {
+	s := defaultSettings(home, hostname)
+	d := &decoder{c: c, home: home}
+	d.list("recur.env", func(_ int, v string) bool {
+		s.Recur.Env = append(s.Recur.Env, v)
+		return true
+	})
+	d.jobs(s, job)
 	if d.err != nil {
 		return nil, d.err
 	}
@@ -308,8 +325,12 @@ func (d *decoder) efforts(s *Settings) {
 	}
 }
 
-func (d *decoder) jobs(s *Settings) {
+// jobs decodes the declared jobs, or the one named only.
+func (d *decoder) jobs(s *Settings, only string) {
 	for _, name := range d.c.tableNames("recur.jobs") {
+		if only != "" && name != only {
+			continue
+		}
 		j := Job{Name: name}
 		enabled := DefaultJobEnabled
 		base := "recur.jobs." + name

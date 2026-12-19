@@ -76,7 +76,13 @@ func recurMain(cmd string, rest []string, quiet bool, scheduler, self string) (i
 		return 2, err
 	}
 	hostname, _ := os.Hostname()
-	settings, err := c.Settings(home, shortHost(hostname))
+	var settings *config.Settings
+	if host := shortHost(hostname); cmd == "run" && len(rest) == 2 {
+		// the job's command reads the other keys, with recur.env set
+		settings, err = c.RunSettings(home, host, rest[1])
+	} else {
+		settings, err = c.Settings(home, host)
+	}
 	if err != nil {
 		return 2, err
 	}
@@ -86,7 +92,11 @@ func recurMain(cmd string, rest []string, quiet bool, scheduler, self string) (i
 			return 2, err
 		}
 	}
-	setup, err := recur.LoadSetup(settings, self, os.Getenv(config.EnvVar), home)
+	load := recur.LoadSetup
+	if cmd == "run" {
+		load = recur.RunSetup
+	}
+	setup, err := load(settings, self, os.Getenv(config.EnvVar), home)
 	if err != nil {
 		return 2, err
 	}

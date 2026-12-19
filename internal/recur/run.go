@@ -20,6 +20,9 @@ func (s Setup) Run(name string, jobs map[string]config.Job, echo io.Writer) (int
 	if !ok {
 		return 2, fmt.Errorf("no job %q declared on this machine", name)
 	}
+	if !NameRE.MatchString(name) {
+		return 2, fmt.Errorf("%s: bad job name %q", job.Source, name)
+	}
 	child := os.Environ()
 	for k, v := range s.Env {
 		if k == "CRON_TZ" {
