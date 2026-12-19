@@ -40,9 +40,10 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 	}
 	defer release()
 	env = env.holding()
-	// Stops short of the lock's stale age, as a sync does.
-	ctx, cancel := context.WithTimeout(ctx, workerStale-10*time.Minute)
-	defer cancel()
+	// The lock stays fresh while sessions finish; a backfill that stops
+	// making progress lets it go stale.
+	lock := loop.LockPath(env.home)
+	beat := func() { state.Beat(lock, env.clk.Now()) }
 	start := env.clk.Now()
 	observe, judge, _ := p.Calls(ctx)
 	if observe+judge == 0 {
@@ -51,6 +52,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 		say("\nbackfill: observing %d session(s) from %s\n", observe+judge, windowPhrase(window))
 		// Halfway through, a first look at what the observe has found so far.
 		halfway := func(done, total int) {
+			beat()
 			if total < 4 || done != (total+1)/2 {
 				return
 			}
@@ -68,6 +70,7 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 		}
 		say("backfill: done in %s\n\n", env.clk.Now().Sub(start).Round(time.Second))
 	}
+	beat()
 	if r, err := buildReport(ctx, env, window); err != nil {
 		fmt.Fprintf(os.Stderr, "recall: report: %s\n", scrubOut(errText(err)))
 	} else {
@@ -78,12 +81,15 @@ func initBackfill(ctx context.Context, env *archiveEnv, window string, proposeNo
 		return true
 	}
 	say("\n")
-	if n, err := uploadObservations(ctx, env); err != nil {
+	beat()
+	uctx, cancel := context.WithTimeout(ctx, uploadDeadline)
+	defer cancel()
+	if n, err := uploadObservations(uctx, env); err != nil {
 		fmt.Fprintf(os.Stderr, "recall: upload: %s\n", scrubOut(errText(err)))
 	} else if n > 0 {
 		say("upload: %d %s to the store\n", n, plural(n, "object", "objects"))
 	}
-	if res, _ := proposeStep(ctx, env, runner, true); res != resultOK && res != resultFailed && res != resultHeld {
+	if res, _ := proposeStepWithin(ctx, env, runner, true, beat); res != resultOK && res != resultFailed && res != resultHeld {
 		say("propose: the next sync proposes instead\n")
 	}
 	return true

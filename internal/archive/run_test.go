@@ -61,7 +61,7 @@ func (tr *tree) harness(t *testing.T) harness.Harness {
 
 func TestWeekFilesSelectsByMtimeHalfOpen(t *testing.T) {
 	tr := newTree(t)
-	start, end := Week{2026, 45}.Bounds(time.Local)
+	start, end := Week{2026, 45}.Span()
 	sec := time.Second
 	tr.touch("p/at-start.jsonl", start, "x")
 	tr.touch("p/sub/agents/mid.jsonl", start.AddDate(0, 0, 3), "x")
@@ -82,7 +82,7 @@ func TestWeekFilesSelectsByMtimeHalfOpen(t *testing.T) {
 func TestWeekFilesNoSourceDir(t *testing.T) {
 	tr := newTree(t)
 	os.RemoveAll(tr.source)
-	start, end := Week{2026, 45}.Bounds(time.Local)
+	start, end := Week{2026, 45}.Span()
 	got, err := tr.harness(t).WeekFiles(start, end)
 	if err != nil || len(got) != 0 {
 		t.Errorf("files = %v, %v; want none", got, err)
@@ -91,7 +91,7 @@ func TestWeekFilesNoSourceDir(t *testing.T) {
 
 func TestBuildRoundTrip(t *testing.T) {
 	tr := newTree(t)
-	start, _ := Week{2026, 45}.Bounds(time.Local)
+	start, _ := Week{2026, 45}.Span()
 	body := strings.Repeat(`{"type":"user","message":"hello"}`+"\n", 1000)
 	tr.touch("-home-you/a b.jsonl", start, body)
 	tr.touch("-home-you/s/sub.jsonl", start, "sub\n")
@@ -155,7 +155,7 @@ func keysOf(m map[string]string) []string {
 
 func TestBuildDropsDeletedFiles(t *testing.T) {
 	tr := newTree(t)
-	start, _ := Week{2026, 45}.Bounds(time.Local)
+	start, _ := Week{2026, 45}.Span()
 	tr.touch("p/stays.jsonl", start, "x")
 	out := filepath.Join(t.TempDir(), "out.tar.zst")
 	built, _, err := BuildFile(filepath.Dir(tr.source), []string{"projects/p/stays.jsonl", "projects/p/gone.jsonl"}, out, Options{})
@@ -173,7 +173,7 @@ func TestBuildDropsDeletedFiles(t *testing.T) {
 }
 
 // runWeek is Monday 2026-11-10 (W46); lookback 4 covers W45..W42.
-var today = time.Date(2026, 11, 10, 9, 0, 0, 0, time.Local)
+var today = time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 
 func runner(t *testing.T, tr *tree, st store.Store) (*Runner, *strings.Builder, *strings.Builder) {
 	out, errOut := &strings.Builder{}, &strings.Builder{}
@@ -190,7 +190,7 @@ func runner(t *testing.T, tr *tree, st store.Store) (*Runner, *strings.Builder, 
 }
 
 func touchWeek(tr *tree, w Week, name string) {
-	start, _ := w.Bounds(time.Local)
+	start, _ := w.Span()
 	tr.touch(name, start.Add(time.Hour), "data-"+name)
 }
 

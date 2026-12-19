@@ -52,7 +52,7 @@ func members(t *testing.T, r io.Reader) map[string]string {
 
 func TestBuildRedactsTextMembers(t *testing.T) {
 	tr := newTree(t)
-	start, _ := Week{2026, 45}.Bounds(time.Local)
+	start, _ := Week{2026, 45}.Span()
 	line, err := json.Marshal(map[string]string{"type": "user", "text": "push with\n" + fakeToken + "\nplease"})
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestBuildRedactsTextMembers(t *testing.T) {
 
 func TestRunReportsRedactions(t *testing.T) {
 	tr := newTree(t)
-	start, _ := Week{2026, 45}.Bounds(time.Local)
+	start, _ := Week{2026, 45}.Span()
 	tr.touch("p/a.jsonl", start.Add(time.Hour), `{"text":"`+fakeToken+`"}`+"\n")
 	st := store.NewMem()
 	ctx := context.Background()

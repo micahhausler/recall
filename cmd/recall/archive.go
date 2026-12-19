@@ -340,7 +340,7 @@ func archiveBuild(env *archiveEnv, args []string) int {
 		return fail(err)
 	}
 	opts := env.buildOptions()
-	start, end := w.Bounds(time.Local)
+	start, end := w.CutSpan(time.Local)
 	total := 0
 	for _, h := range env.harnesses {
 		files, err := h.WeekFiles(start, end)

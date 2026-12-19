@@ -48,6 +48,7 @@ func TestMain(m *testing.M) {
 	}
 	stdoutWidth = func() int { return 0 }
 	stderrWidth = func() int { return 0 }
+	cronRoot = ""
 	os.Exit(m.Run())
 }
 

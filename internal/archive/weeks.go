@@ -3,8 +3,8 @@
 //
 //	<harness>/<host>/<ISO year>/W<week>.tar.zst
 //
-// A week runs Monday 00:00 to the next Monday 00:00, local time. Transcripts
-// are append-only, so a session that spans weeks lands in each week it was
+// A week runs Monday 00:00 to the next Monday 00:00 UTC, the bounds
+// observe's window uses too. Transcripts are append-only, so a session that spans weeks lands in each week it was
 // touched, and the newest copy of a path is the complete one. Each run checks
 // the last `lookback` complete weeks, never the current one, so a missed run
 // is caught up by the next.
@@ -47,8 +47,26 @@ func (w Week) Bounds(loc *time.Location) (time.Time, time.Time) {
 	return start, start.AddDate(0, 0, 7)
 }
 
-// RecentWeeks returns the n complete ISO weeks before today's, newest first.
+// Span is the week's half-open [start, end), Monday midnights UTC: the
+// bounds archive cuts by and observe's window reads by.
+func (w Week) Span() (time.Time, time.Time) { return w.Bounds(time.UTC) }
+
+// CutSpan is the span archive cuts a week's tarball by: Span, starting at
+// the week's Monday midnight in prior when that is earlier. Weeks were cut
+// in local time before, so east of UTC a file changed between the local
+// and the UTC Monday lands in this week, not in neither.
+func (w Week) CutSpan(prior *time.Location) (time.Time, time.Time) {
+	start, end := w.Span()
+	if p := w.Start(prior); p.Before(start) {
+		start = p
+	}
+	return start, end
+}
+
+// RecentWeeks returns the n complete ISO weeks before today's in UTC,
+// newest first.
 func RecentWeeks(n int, today time.Time) []Week {
+	today = today.UTC()
 	monday := today.AddDate(0, 0, -((int(today.Weekday()) + 6) % 7))
 	out := make([]Week, 0, n)
 	for k := 1; k <= n; k++ {

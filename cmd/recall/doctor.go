@@ -52,9 +52,12 @@ type doctorOpts struct {
 type doctorDeps struct {
 	home, base, hostname, goos string
 	scheduler, self, gh        string
-	clk                        clock.Clock
-	lookPath                   func(string) (string, error)
-	newEnv                     func(*config.Settings) (*archiveEnv, error)
+	// sysRoot is where the system's files are, "/"; "" skips the checks
+	// that read them.
+	sysRoot  string
+	clk      clock.Clock
+	lookPath func(string) (string, error)
+	newEnv   func(*config.Settings) (*archiveEnv, error)
 	// openStore returns nil, nil for a store that doesn't exist yet.
 	openStore func(context.Context, *archiveEnv) (store.Store, error)
 	// ask is nil with no terminal.
@@ -100,7 +103,7 @@ func cmdConfigDoctor(o doctorOpts) int {
 	hostname, _ := os.Hostname()
 	d := doctorDeps{
 		home: home, base: config.DefaultBase(home), hostname: shortHost(hostname), goos: runtime.GOOS,
-		scheduler: recur.ForOS(), self: self, gh: initGH, clk: clock.Real{}, lookPath: exec.LookPath,
+		scheduler: recur.ForOS(), self: self, gh: initGH, clk: clock.Real{}, lookPath: exec.LookPath, sysRoot: cronRoot,
 		newEnv: func(s *config.Settings) (*archiveEnv, error) {
 			hs, err := adapters.Enabled(s)
 			if err != nil {
@@ -157,6 +160,7 @@ func runDoctor(ctx context.Context, w io.Writer, d doctorDeps, o doctorOpts) int
 		return r.stopped()
 	}
 	fs = append(fs, doctorTimer(env, d, o.yes)...)
+	fs = append(fs, doctorCronTZ(env, d)...)
 	fs = append(fs, doctorHostAndStore(ctx, c, env, d)...)
 	fs = append(fs, doctorUpload(env)...)
 	fs = append(fs, doctorWaiting(env, d)...)
@@ -614,6 +618,18 @@ func jobsPhrase(jobs []string) string {
 		out = append(out, "the recur "+plural(len(others), "job", "jobs")+" "+joinAnd(others))
 	}
 	return joinAnd(out)
+}
+
+// doctorCronTZ checks that cron reads recur.cron_tz.
+func doctorCronTZ(env *archiveEnv, d doctorDeps) []finding {
+	if d.scheduler != "cron" {
+		return nil
+	}
+	w := recur.CronTZIgnored(env.settings.Recur.CronTZ, d.sysRoot, d.clk.Now())
+	if w == "" {
+		return nil
+	}
+	return []finding{{problem: "timer: " + w, fix: "`recall config set recur.cron_tz \"\"` or delete the key, then `recall recur sync`"}}
 }
 
 // doctorHostAndStore checks the store opens and that this machine's host

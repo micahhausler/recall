@@ -285,6 +285,9 @@ Every machine archives, observes, and uploads its observations; only the proposi
 Sync takes a lock under `~/.local/state/recall`, so two syncs never run at once.
 Every command that writes the rule ledger (`recall propose`, `learn reduce`, `learn apply`, and `learn rules sync`, but not their dry runs) takes the same lock, and exits 2 at once while another recall run holds it; `recall proposals` then lists this machine's copy without checking for new verdicts.
 A lock whose process has exited is taken over at once, and one older than two hours is taken over as abandoned.
+Each sync step has its own deadline, so a slow step never takes the next one's time: 20 minutes for each import (or its `import.timeout` and 5 minutes, when longer), 20 for archive, 60 for observe, 15 for upload, and 30 each for propose's reduce and apply.
+A sync marks its lock fresh as each step starts, so a sync whose steps add up to more than two hours keeps its lock.
+The backfill `recall init` offers marks the lock fresh as each session finishes, so a long backfill keeps it, and one that stops making progress lets it go stale.
 Propose runs on each sync the timer starts, weekly by default, and skips a sync within 22 hours of its last run or try.
 A failed propose is retried by the next sync, and a reduce that keeps failing can't become a paid model call per sync.
 The gap is under a day, so a sync that reaches propose a little sooner than the last one still runs it.

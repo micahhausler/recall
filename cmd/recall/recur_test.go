@@ -86,3 +86,57 @@ command = "echo backup"
 		t.Errorf("recur run backup = %d, %v; want its missing schedule refused", rc, err)
 	}
 }
+
+// debianRoot is a system root with Debian's cron and a UTC system zone.
+func debianRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	info := filepath.Join(root, "var", "lib", "dpkg", "info")
+	if err := os.MkdirAll(info, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(info, "cron.list"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc", "timezone"), []byte("Etc/UTC\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// recur sync and doctor warn about a cron_tz Debian's cron ignores, and
+// recur sync still writes it.
+func TestCronTZOnACronThatIgnoresIt(t *testing.T) {
+	tab := fakeStatusCrontab(t)
+	tempHome(t, "[recur]\ncron_tz = \"America/Los_Angeles\"\n\n[recur.jobs.recall-sync]\nschedule = \"0 12 * * 1\"\ncommand = \"recall sync\"\n")
+	cronRoot = debianRoot(t)
+	t.Cleanup(func() { cronRoot = "" })
+	var rc int
+	var err error
+	stderr := captureStderr(t, func() {
+		captureStdout(t, func() { rc, err = recurMain("sync", []string{"sync"}, false, "cron", "/x/bin/recall") })
+	})
+	if err != nil || rc != 0 {
+		t.Fatalf("recur sync = %d, %v", rc, err)
+	}
+	if !strings.Contains(stderr, "ignores CRON_TZ") || !strings.Contains(stderr, "leave recur.cron_tz unset") {
+		t.Errorf("recur sync stderr = %q, want the warning", stderr)
+	}
+	if data, _ := os.ReadFile(tab); !strings.Contains(string(data), "CRON_TZ=America/Los_Angeles") {
+		t.Errorf("crontab = %q, want CRON_TZ still written", data)
+	}
+}
+
+func TestDoctorWarnsAboutAnIgnoredCronTZ(t *testing.T) {
+	f := newDoctorFixture(t, "[recur]\ncron_tz = \"America/Los_Angeles\"\n")
+	f.deps.sysRoot = debianRoot(t)
+	_, out := f.run(t, doctorOpts{})
+	wantIn(t, out, "ignores CRON_TZ")
+	f.deps.sysRoot = ""
+	if _, out := f.run(t, doctorOpts{}); strings.Contains(out, "CRON_TZ") {
+		t.Errorf("doctor with no system root to read warned:\n%s", out)
+	}
+}

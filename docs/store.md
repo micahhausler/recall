@@ -21,7 +21,7 @@ Init never prints credentials or tokens.
 
 | Prefix | Written by | Read by | Holds |
 | --- | --- | --- | --- |
-| `<harness>/<host>/<year>/W<week>.tar.zst` | every archiving host, never overwritten | `recall observe --archives`, and the unobserved-host warning | one week of one host's transcripts |
+| `<harness>/<host>/<year>/W<week>.tar.zst` | every archiving host, never overwritten | `recall observe --archives`, and the unobserved-host warning | one ISO week, Monday to Monday UTC, of one host's transcripts |
 | `analysis/<harness>/…` | every learning host, never overwritten | every learning host | map observations, pull-request evidence, and native memory notes |
 | `analysis/hits/<harness>/…` | every learning host, never overwritten | every learning host | rule hits |
 | `analysis/reviews/<host>/…` | a host that isn't the reducer, after a forced reduce and apply | the reducer, which deletes each one once it's folded into the ledger | reviews the store ledger doesn't carry yet |

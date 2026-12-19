@@ -20,7 +20,8 @@ type Runner struct {
 	Harnesses []harness.Harness
 	Host      string
 	Clock     clock.Clock
-	Loc       *time.Location
+	// Loc is the zone weeks were cut in before they were cut in UTC.
+	Loc *time.Location
 	// Dest renders an object key as a destination for messages,
 	// e.g. s3://bucket/<key>.
 	Dest func(key string) string
@@ -41,7 +42,7 @@ const DefaultLookback = 4
 // Run checks the last lookback complete weeks and uploads any that are
 // missing for this host. Returns the number of failed uploads.
 func (r *Runner) Run(ctx context.Context, lookback int, dryRun, offline bool) (int, error) {
-	weeks := RecentWeeks(lookback, r.Clock.Now().In(r.Loc))
+	weeks := RecentWeeks(lookback, r.Clock.Now())
 	failed := 0
 	for _, h := range r.Harnesses {
 		have := map[string]bool{}
@@ -76,7 +77,7 @@ func (r *Runner) Run(ctx context.Context, lookback int, dryRun, offline bool) (i
 }
 
 func (r *Runner) one(ctx context.Context, h harness.Harness, w Week, key string, dryRun bool) (msg string, uploaded bool, err error) {
-	start, end := w.Bounds(r.Loc)
+	start, end := w.CutSpan(r.Loc)
 	files, err := h.WeekFiles(start, end)
 	if err != nil {
 		return "", false, err

@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/micahhausler/recall/internal/config"
 	"github.com/micahhausler/recall/internal/events"
@@ -25,6 +26,12 @@ type ReduceOptions struct {
 	Window Window
 	DryRun bool
 	Force  bool
+	// ReduceDeadline and ApplyDeadline, when set, bound Run's two parts:
+	// the rules sync and the reduce, then the apply.
+	ReduceDeadline, ApplyDeadline time.Duration
+	// Beat, when set, hears each of Run's parts start, so a caller that
+	// holds the state lock keeps it fresh.
+	Beat func()
 }
 
 // ReduceResult is where a reduce landed.

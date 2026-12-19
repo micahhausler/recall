@@ -90,10 +90,19 @@ func (r *mapRun) emit(ev Event) {
 }
 
 // InWindow reports whether any of a session's events fall at or after
-// cutoff (an RFC 3339 UTC string).
+// cutoff, an RFC 3339 time; both are compared as instants, whatever their
+// offset or fractional seconds, and "" is no cutoff.
 func InWindow(evs []events.Event, cutoff string) bool {
+	if cutoff == "" {
+		return len(evs) > 0
+	}
+	c, cerr := time.Parse(time.RFC3339Nano, cutoff)
 	for _, e := range evs {
-		if e.Timestamp >= cutoff {
+		if t, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil && cerr == nil {
+			if !t.Before(c) {
+				return true
+			}
+		} else if e.Timestamp != "" && e.Timestamp >= cutoff {
 			return true
 		}
 	}
@@ -711,7 +720,7 @@ func (p *ObservePass) archiveJobs(ctx context.Context, h harness.Harness, cutoff
 		if !ok {
 			continue
 		}
-		if _, end := w.Bounds(time.UTC); end.Before(cutoffTime) {
+		if _, end := w.Span(); end.Before(cutoffTime) {
 			continue
 		}
 		if byHost[host] == nil {
@@ -812,7 +821,7 @@ func unobservedHosts(ctx context.Context, env *Env, st store.Store, byHarness ma
 		archived := map[string]bool{}
 		for _, key := range keys {
 			if _, host, w, ok := archive.ParseKey(key); ok {
-				if _, end := w.Bounds(time.UTC); !end.Before(since) {
+				if _, end := w.Span(); !end.Before(since) {
 					archived[host] = true
 				}
 			}

@@ -138,7 +138,7 @@ func stampAt(t *testing.T, path string) time.Time {
 }
 
 // monday is a Monday morning in the zone the archive runs in.
-var monday = time.Date(2026, 11, 23, 9, 0, 0, 0, time.Local)
+var monday = time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 
 func hasKey(t *testing.T, key string) bool {
 	t.Helper()
@@ -737,7 +737,7 @@ func TestSyncMondayArchivesAndObservesTheWeekBefore(t *testing.T) {
 	claim(t, "laptop-a")
 	f := newSyncFixture(t, "memtest", "laptop-a", "")
 	f.clk.T = monday
-	sat := time.Date(2026, 11, 21, 15, 0, 0, 0, time.Local)
+	sat := time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC)
 	f.transcript(t, "sess-f4", sat)
 	if code, out, errOut := f.sync(t, false); code != 0 {
 		t.Fatalf("sync = %d\n%s\n%s", code, out, errOut)
