@@ -139,13 +139,29 @@ func (p *Pending) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	if p.down() {
 		return nil, missing(key)
 	}
-	rc, err := p.remote.Get(ctx, key)
+	data, err := fetch(ctx, p.remote, p.local, p.marks, key)
 	if err != nil && !errors.Is(err, ErrNotExist) {
 		if err := p.fault(ctx, err); err != nil {
 			return nil, err
 		}
 		return nil, missing(key)
 	}
+	if err != nil {
+		return nil, err
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+// readErr is a remote body that failed partway.
+type readErr struct{ error }
+
+func (e readErr) Unwrap() error { return e.error }
+
+// fetch reads key from remote and keeps a whole copy in local, marked
+// uploaded; a failure to keep it only costs the next read. A body that
+// fails partway returns a readErr.
+func fetch(ctx context.Context, remote Store, local *FS, marks, key string) ([]byte, error) {
+	rc, err := remote.Get(ctx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -156,23 +172,25 @@ func (p *Pending) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	data, err := io.ReadAll(rc)
 	rc.Close()
 	if err != nil {
-		if err := p.fault(ctx, err); err != nil {
-			return nil, err
-		}
-		return nil, missing(key)
+		return nil, readErr{err}
 	}
 	if size < 0 {
-		if info, err := p.remote.Head(ctx, key); err == nil {
+		if info, err := remote.Head(ctx, key); err == nil {
 			size = info.Size
 		}
 	}
-	// Keep a whole copy, marked uploaded; a failure only costs the next read.
 	if len(data) > 0 && int64(len(data)) == size {
-		if err := p.local.PutIfAbsent(ctx, key, bytes.NewReader(data)); err == nil {
-			_ = p.mark(key)
+		// The mark first: a mark with no object is inert, and an object
+		// with no mark would wait for an upload it doesn't need.
+		info, err := local.Head(ctx, key)
+		absent := errors.Is(err, ErrNotExist) || err == nil && info.Size == 0 // an empty file is a dead claim
+		if absent && mark(marks, key) == nil {
+			if err := local.PutIfAbsent(ctx, key, bytes.NewReader(data)); err != nil {
+				_ = unmark(marks, key)
+			}
 		}
 	}
-	return io.NopCloser(bytes.NewReader(data)), nil
+	return data, nil
 }
 
 func (p *Pending) Head(ctx context.Context, key string) (Info, error) {
@@ -250,16 +268,20 @@ func (p *Pending) Delete(ctx context.Context, key string) error {
 	return p.remote.Delete(ctx, key)
 }
 
-func (p *Pending) mark(key string) error {
-	path := filepath.Join(p.marks, filepath.FromSlash(key))
+func (p *Pending) mark(key string) error { return mark(p.marks, key) }
+
+func mark(marks, key string) error {
+	path := filepath.Join(marks, filepath.FromSlash(key))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	return os.WriteFile(path, nil, 0o600)
 }
 
-func (p *Pending) unmark(key string) error {
-	err := os.Remove(filepath.Join(p.marks, filepath.FromSlash(key)))
+func (p *Pending) unmark(key string) error { return unmark(p.marks, key) }
+
+func unmark(marks, key string) error {
+	err := os.Remove(filepath.Join(marks, filepath.FromSlash(key)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -288,8 +310,15 @@ func (p *Pending) Upload(ctx context.Context, warn io.Writer) (copied int, err e
 		case err == nil:
 			copied++
 		case errors.Is(err, ErrExists):
-			if theirs, err := readAll(ctx, p.remote, key); err != nil || !bytes.Equal(theirs, data) {
+			theirs, err := readAll(ctx, p.remote, key)
+			if err != nil || !bytes.Equal(theirs, data) {
 				fmt.Fprintf(warn, "recall: warning: the store already holds %s with other content; kept the store's copy\n", key)
+			}
+			// Local reads of an uploaded key match the store's.
+			if err == nil && len(theirs) > 0 && !bytes.Equal(theirs, data) {
+				if err := p.local.Put(ctx, key, bytes.NewReader(theirs)); err != nil {
+					return copied, err
+				}
 			}
 		default:
 			return copied, err

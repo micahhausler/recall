@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/micahhausler/recall/internal/model"
 	"github.com/micahhausler/recall/internal/store"
 )
@@ -181,17 +183,42 @@ func ListHits(ctx context.Context, st store.Store, harnessName string) ([]Sessio
 	if err != nil {
 		return nil, err
 	}
+	all, ok, err := getAllJSON[SessionHits](ctx, st, keys)
+	if err != nil {
+		return nil, err
+	}
 	var out []SessionHits
-	for _, key := range keys {
-		sh, ok, err := getJSON[SessionHits](ctx, st, key)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
+	for i, sh := range all {
+		if ok[i] {
 			out = append(out, sh)
 		}
 	}
 	return out, nil
+}
+
+// readers is how many store reads getAllJSON runs at once, under the 10
+// idle connections per host the AWS SDK's default HTTP client keeps.
+const readers = 8
+
+// getAllJSON reads every key as getJSON does, readers at a time, and
+// returns them in key order. The first error stops the rest.
+func getAllJSON[T any](ctx context.Context, st store.Store, keys []string) ([]T, []bool, error) {
+	out, ok := make([]T, len(keys)), make([]bool, len(keys))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(readers)
+	for i, key := range keys {
+		if gctx.Err() != nil {
+			break
+		}
+		g.Go(func() (err error) {
+			out[i], ok[i], err = getJSON[T](gctx, st, key)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return out, ok, err
+	}
+	return out, ok, ctx.Err()
 }
 
 // getJSON reads one stored JSON object. ok is false for a missing key and

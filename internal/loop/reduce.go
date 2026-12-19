@@ -214,7 +214,8 @@ func sessionLoader(env *Env) learn.SessionLoader {
 }
 
 // Candidates is the candidates as the reduce would read them. It saves
-// nothing, so new candidates get their ids when a reduce runs.
+// nothing but the local copy of the objects it reads, so new candidates
+// get their ids when a reduce runs.
 func Candidates(ctx context.Context, env *Env) (string, error) {
 	in, err := env.inputs(ctx)
 	if err != nil {

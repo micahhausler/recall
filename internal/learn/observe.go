@@ -609,14 +609,14 @@ func ListObservations(ctx context.Context, st store.Store, harnessName string) (
 	// machine's note must not shadow another's. Records written before
 	// this change already carry their host, so they dedupe the same way;
 	// an old record another host's note had shadowed simply reappears.
+	all, found, err := getAllJSON[SessionObservations](ctx, st, keys)
+	if err != nil {
+		return nil, err
+	}
 	newest := map[string]SessionObservations{}
 	var order []string
-	for _, key := range keys {
-		so, ok, err := getJSON[SessionObservations](ctx, st, key)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
+	for i, so := range all {
+		if !found[i] {
 			continue // a torn or foreign object; skip, don't fail the window
 		}
 		id := so.Host + "\x00" + so.Session
