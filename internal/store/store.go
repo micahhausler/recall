@@ -131,7 +131,7 @@ func (m *Mem) Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s: %w", key, ErrNotExist)
 	}
-	return io.NopCloser(strings.NewReader(string(data))), nil
+	return sizedBody{io.NopCloser(strings.NewReader(string(data))), int64(len(data))}, nil
 }
 
 func (m *Mem) List(ctx context.Context, prefix string) ([]string, error) {

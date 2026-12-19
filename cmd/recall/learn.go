@@ -487,7 +487,7 @@ func failStep(env *archiveEnv, err error) int {
 
 func learnAge(env *archiveEnv) int {
 	ctx := context.Background()
-	st, _, err := openStore(ctx, env)
+	st, err := loop.CachedStore(ctx, env.loop())
 	if err != nil {
 		return fail(err)
 	}
@@ -522,7 +522,8 @@ func learnStateRoot(env *archiveEnv) string {
 }
 
 // learnCandidates prints the candidates as the reduce would read them. It
-// saves nothing, so new candidates get their ids when a reduce runs.
+// saves nothing but the local copy of the objects it reads, so new
+// candidates get their ids when a reduce runs.
 func learnCandidates(ctx context.Context, env *archiveEnv) int {
 	text, err := loop.Candidates(ctx, env.loop())
 	if err != nil {

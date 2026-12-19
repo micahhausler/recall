@@ -201,11 +201,25 @@ type inputs struct {
 
 // inputs opens the store once for one exported call.
 func (e *Env) inputs(ctx context.Context) (*inputs, error) {
-	st, err := e.OpenStore(ctx)
+	st, err := CachedStore(ctx, e)
 	if err != nil {
 		return nil, err
 	}
 	return &inputs{env: e, st: st}, nil
+}
+
+// CachedStore opens the store a reduce reads through: on any kind but fs,
+// analysis/ objects are read from config.PendingDir when it holds them.
+// A state directory recall can't write reads the store itself.
+func CachedStore(ctx context.Context, env *Env) (store.Store, error) {
+	st, err := env.OpenStore(ctx)
+	if err != nil || env.Settings.Store.Kind == "fs" {
+		return st, err
+	}
+	if c, err := store.NewCache(config.PendingDir(env.Home), config.UploadedDir(env.Home), st); err == nil {
+		return c, nil
+	}
+	return st, nil
 }
 
 func (in *inputs) Repos(ctx context.Context) ([]learn.Repo, error) {

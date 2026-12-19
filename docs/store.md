@@ -31,6 +31,7 @@ Init never prints credentials or tokens.
 | `learn/write-check/<host>` | `recall init` and `recall config doctor`, which delete it at once | nothing | an empty object that proves the run profile can write |
 
 On an S3 store, a host writes its observations, rule hits, memory notes, and evidence under `analysis/` to `~/.local/state/recall/pending/` first, under the same keys, and `recall sync` uploads the ones the bucket lacks; `analysis/reviews/` goes straight to the bucket.
+Observe, report, and propose keep a copy there of each `analysis/` object they read, so each is downloaded once per machine.
 `<harness>` is `claude`, `codex`, `kiro`, or the name of a `[harness.<name>]` table read through a `format`, such as an import's ([import.md](import.md)).
 Each is its own prefix, so the run policy needs `<name>/*` beside `claude/*`, and the policy `recall init` prints names every agent init turns on, including those `--advanced` keeps or turns on.
 A joining machine prints the run policy its own agents need, and the policy the run profile carries must include each of their prefixes.
