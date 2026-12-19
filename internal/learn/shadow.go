@@ -24,8 +24,12 @@ import (
 // shadowDir is the run directory's folder for shadow copies.
 const shadowDir = "shadow"
 
+// claudeDirEnd is what follows a .claude directory's name: a separator, the
+// end, or a character no file name goes on with.
+const claudeDirEnd = `/|[^\w.~+@=%#\x{80}-\x{10FFFF}-]|$`
+
 // claudeDirRef matches a path that runs through a .claude directory.
-var claudeDirRef = regexp.MustCompile(`(/[^\s` + "`" + `"']*?/\.claude)(?:/|\b)`)
+var claudeDirRef = regexp.MustCompile(`(/[^\s` + "`" + `"']*?/\.claude)(?:` + claudeDirEnd + `)`)
 
 // shadow is one .claude directory copied out of a worktree.
 type shadow struct {
@@ -45,6 +49,10 @@ func shadowClaudeDirs(input, runDir string, roots []string) (string, string, []s
 			continue
 		}
 		seen[dir] = true
+		// The worktree comes from the remote: no symlink out of it.
+		if err := staysUnder(dir, roots); err != nil {
+			return "", "", nil, err
+		}
 		reals = append(reals, dir)
 	}
 	if len(reals) == 0 {
@@ -60,7 +68,7 @@ func shadowClaudeDirs(input, runDir string, roots []string) (string, string, []s
 			return "", "", nil, err
 		}
 		out = append(out, shadow{real: real, copy: cp})
-		input = regexp.MustCompile(regexp.QuoteMeta(real)+`(/|\b|$)`).ReplaceAllString(input, cp+"$1")
+		input = regexp.MustCompile(regexp.QuoteMeta(real)+`(`+claudeDirEnd+`)`).ReplaceAllString(input, cp+"$1")
 	}
 	return input, root, out, nil
 }
@@ -165,6 +173,24 @@ func noSymlinkBetween(root, dst string) error {
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("refusing to write %s: %s is a symlink", dst, p)
+		}
+	}
+	return nil
+}
+
+// staysUnder refuses a directory, which need not exist yet, when the
+// deepest part of it that exists resolves outside the root that holds it.
+func staysUnder(dir string, roots []string) error {
+	for _, r := range roots {
+		if !under(dir, []string{r}) {
+			continue
+		}
+		for p := dir; ; p = filepath.Dir(p) {
+			if _, err := os.Lstat(p); err == nil {
+				return resolvesWithin(p, r)
+			} else if !os.IsNotExist(err) {
+				return err
+			}
 		}
 	}
 	return nil

@@ -18,7 +18,7 @@ import (
 // leaves the worktree staged for a look; a failed publish keeps the
 // committed branch.
 func (a *Applier) land(ctx context.Context, plan *Plan, res *ApplyResult, m mapping, w *review.Worktree,
-	changed []string, only bool) Landed {
+	changed []string, placed []map[*review.Worktree][]string) Landed {
 	l := Landed{Repo: w.Repo, Branch: w.Branch, Base: w.Base, Proposals: []string{}}
 
 	// The model's writes never set modes, and a graduated script must run.
@@ -34,28 +34,14 @@ func (a *Applier) land(ctx context.Context, plan *Plan, res *ApplyResult, m mapp
 		}
 	}
 
-	isChanged := map[string]bool{}
-	for _, rel := range changed {
-		isChanged[rel] = true
-	}
 	var lines []string
 	var applied []Outcome
 	relsOf := map[string][]string{} // route id -> the changed paths it names
-	for _, o := range res.Outcomes {
+	for i, o := range res.Outcomes {
 		if !o.Applied {
 			continue
 		}
-		mine := only
-		var rels []string
-		for _, p := range o.Paths {
-			if p = review.Resolve(p); within(p, w.Dir) {
-				mine = true
-				// Name only files that really changed.
-				if rel, _ := filepath.Rel(w.Dir, p); isChanged[rel] {
-					rels = append(rels, rel)
-				}
-			}
-		}
+		rels, mine := placed[i][w]
 		if !mine {
 			continue
 		}
@@ -124,17 +110,101 @@ func (a *Applier) land(ctx context.Context, plan *Plan, res *ApplyResult, m mapp
 	return l
 }
 
-// stage stages the paths the plan routed in w, and returns them, the ones
-// forced past an ignore rule, every routed path, and the staged diff.
-func (a *Applier) stage(ctx context.Context, plan *Plan, m mapping, w *review.Worktree, changed []string) (stage, forced, routed []string, diff string, err error) {
-	// Stage exactly the paths the plan routed, each forced past any ignore
-	// rule, so a file the apply wrote never falls out of the change
-	// silently. The one exception is an ignored learn.settings file: it is
-	// likely generated, so it is never force-added, and verifyCommitted
-	// fails the change naming it instead.
+// place says where each applied outcome landed: per outcome, the changed
+// worktrees it belongs to, each with the paths it covers there, out of the
+// routed paths that changed (paths). A linked proposal counts by its route's
+// own files: the ones the model named, or, when it named none, the ones
+// that changed. It lands nowhere when none of those changed.
+// An unlinked outcome is the model's word alone: it goes where it named a
+// path, or to the one changed worktree.
+func place(plan *Plan, outcomes []Outcome, m mapping, changed []*review.Worktree, paths map[*review.Worktree][]string) []map[*review.Worktree][]string {
+	isChanged := map[*review.Worktree]map[string]bool{}
+	for _, w := range changed {
+		isChanged[w] = map[string]bool{}
+		for _, rel := range paths[w] {
+			isChanged[w][rel] = true
+		}
+	}
+	placed := make([]map[*review.Worktree][]string, len(outcomes))
+	for i, o := range outcomes {
+		if !o.Applied {
+			continue
+		}
+		placed[i] = map[*review.Worktree][]string{}
+		add := func(w *review.Worktree, p string) bool {
+			rel, err := filepath.Rel(w.Dir, p)
+			if err != nil || !isChanged[w][rel] {
+				return false
+			}
+			if !slices.Contains(placed[i][w], rel) {
+				placed[i][w] = append(placed[i][w], rel)
+			}
+			return true
+		}
+		r := plan.route(o.Route)
+		own, settings := ownAt(r, m)
+		named := false // the model named a file of the route's that changed
+		for _, w := range changed {
+			for _, p := range o.Paths {
+				if p = review.Resolve(p); !within(p, w.Dir) {
+					continue
+				}
+				if r == nil {
+					placed[i][w] = append([]string{}, placed[i][w]...)
+					add(w, p)
+				} else if own(p) && add(w, p) && p != settings {
+					named = true
+				}
+			}
+			if r == nil && len(changed) == 1 {
+				placed[i][w] = append([]string{}, placed[i][w]...)
+			}
+		}
+		if r == nil || named {
+			continue
+		}
+		files := r.Edit
+		if r.Script != "" {
+			files = []string{r.Script}
+		}
+		for _, live := range files {
+			if at, w := m.at(live); w != nil {
+				add(w, at)
+			}
+		}
+	}
+	return placed
+}
+
+// ownAt reports whether a worktree path is one of r's own files, and
+// names the settings file the binary edits for r, as its worktree holds it.
+func ownAt(r *Route, m mapping) (own func(string) bool, settings string) {
+	if r == nil {
+		return func(string) bool { return false }, ""
+	}
+	files := map[string]bool{}
+	for _, live := range append(slices.Clone(r.Edit), r.Script) {
+		if at, w := m.at(live); live != "" && w != nil {
+			files[review.Resolve(at)] = true
+		}
+	}
+	dir := ""
+	if r.Kind == "skill" && r.Name != "" && len(r.Edit) == 1 {
+		if at, w := m.at(filepath.Dir(r.Edit[0])); w != nil {
+			dir = review.Resolve(at)
+		}
+	}
+	if at, w := m.at(r.Settings); r.Settings != "" && w != nil {
+		settings = review.Resolve(at)
+	}
+	return func(p string) bool { return files[p] || (dir != "" && within(p, dir)) }, settings
+}
+
+// routed lists the changed paths in w, relative to it, that the plan
+// routed there, and which of them is learn.settings.
+func (a *Applier) routed(plan *Plan, m mapping, w *review.Worktree, changed []string) (routed []string, learnSettingsRel string) {
 	allowed := plan.allowed()
 	settingsRels := map[string]bool{}
-	learnSettingsRel := ""
 	if a.Settings != "" {
 		if at, wt := m.at(review.Resolve(a.Settings)); wt == w {
 			if rel, err := filepath.Rel(w.Dir, at); err == nil {
@@ -157,6 +227,18 @@ func (a *Applier) stage(ctx context.Context, plan *Plan, m mapping, w *review.Wo
 			routed = append(routed, rel)
 		}
 	}
+	return routed, learnSettingsRel
+}
+
+// stage stages the paths the plan routed in w, and returns them, the ones
+// forced past an ignore rule, every routed path, and the staged diff.
+func (a *Applier) stage(ctx context.Context, plan *Plan, m mapping, w *review.Worktree, changed []string) (stage, forced, routed []string, diff string, err error) {
+	// Stage exactly the paths the plan routed, each forced past any ignore
+	// rule, so a file the apply wrote never falls out of the change
+	// silently. The one exception is an ignored learn.settings file: it is
+	// likely generated, so it is never force-added, and verifyCommitted
+	// fails the change naming it instead.
+	routed, learnSettingsRel := a.routed(plan, m, w, changed)
 	ignored, err := w.Ignored(ctx, routed)
 	if err != nil {
 		return nil, nil, nil, "", err
@@ -187,6 +269,7 @@ func (a *Applier) commitEach(ctx context.Context, w *review.Worktree, l *Landed,
 		staged[rel] = true
 	}
 	last := ""
+	carried := map[string]string{} // path -> the commit that carried it
 	for i, o := range applied {
 		msg := fmt.Sprintf("%s: %s", o.Kind, l.Proposals[i])
 		// Only paths the vetted stage covered: an ignored learn.settings
@@ -205,14 +288,29 @@ func (a *Applier) commitEach(ctx context.Context, w *review.Worktree, l *Landed,
 		if err != nil {
 			return err
 		}
-		if commit == "" {
-			// Its file was already carried by an earlier proposal's commit,
-			// so the two share a verdict.
+		// A proposal all of whose files an earlier proposal's commit already
+		// carried shares that commit's verdict, whatever the sweep added.
+		shared, fresh := "", false
+		for _, rel := range rels {
+			if c := carried[rel]; c == "" {
+				fresh = true
+			} else if shared == "" {
+				shared = c
+			}
+		}
+		if shared != "" && (commit == "" || !fresh) {
+			commit = shared
+		} else if commit == "" {
 			commit = last
 		}
 		if commit != "" {
 			l.Commits[o.Route] = commit
 			last = commit
+			for _, rel := range rels {
+				if carried[rel] == "" {
+					carried[rel] = commit
+				}
+			}
 		}
 	}
 	if len(applied) == 0 {

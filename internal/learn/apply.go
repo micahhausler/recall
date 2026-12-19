@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -375,6 +376,14 @@ func (s *settingsSession) at(r *Route) (string, error) {
 	if !ok {
 		return "", errors.New("the settings file isn't in what was staged")
 	}
+	// The worktree comes from the remote: no symlink out of it, and none on
+	// the way to the file, which git stages by the path the route names.
+	if err := confinedWrite(f.at, f.wt.Dir); err != nil {
+		return "", err
+	}
+	if err := noSymlinkBetween(f.wt.Dir, f.at); err != nil {
+		return "", err
+	}
 	return f.at, nil
 }
 
@@ -467,6 +476,8 @@ func (a *Applier) Run(ctx context.Context, plan *Plan) (*ApplyResult, error) {
 
 	var wts []*review.Worktree
 	cleanup := func() {
+		// Still runs when ctx is what ended the run.
+		ctx := context.WithoutCancel(ctx)
 		for _, w := range wts {
 			_ = w.Remove(ctx, false)
 		}
@@ -477,22 +488,40 @@ func (a *Applier) Run(ctx context.Context, plan *Plan) (*ApplyResult, error) {
 			cleanup()
 		}
 	}()
+	var unstarted []string
+	var causes []error
 	for i, repo := range plan.Repos {
 		w, err := a.Git.AddWorktree(ctx, repo, plan.Worktrees[i], plan.Branch)
-		if err != nil {
-			return nil, err
-		}
-		wts = append(wts, w)
-		// A publisher that opens the change as someone else, like a bot,
-		// says so before the first commit, so the commits are theirs too.
-		if c, ok := a.Publisher.(review.Committer); ok {
-			w.AuthorName, w.AuthorEmail, err = c.Committer(ctx, w)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", repo, err)
+		if err == nil {
+			// A publisher that opens the change as someone else, like a bot,
+			// says so before the first commit, so the commits are theirs too.
+			if c, ok := a.Publisher.(review.Committer); ok {
+				if w.AuthorName, w.AuthorEmail, err = c.Committer(ctx, w); err != nil {
+					// Still runs when ctx is what ended the call.
+					err = errors.Join(fmt.Errorf("%s: %w", repo, err), w.Remove(context.WithoutCancel(ctx), false))
+				}
 			}
 		}
+		if err != nil {
+			unstarted, causes = append(unstarted, repo), append(causes, err)
+			continue
+		}
+		wts = append(wts, w)
+	}
+	if len(unstarted) > 0 && len(wts) == 0 {
+		return nil, causes[0]
+	}
+	// One repo that can't start a branch holds back its own proposals; the
+	// rest go on.
+	for i, repo := range unstarted {
+		a.holdRepo(ctx, plan, res, repo, causes[i])
 	}
 
+	// What a git hook wrote as each worktree was added.
+	before := map[*review.Worktree]map[string]string{}
+	for _, w := range wts {
+		before[w] = stamps(ctx, w)
+	}
 	m := a.mapping(wts)
 	settings := a.stageSettings(plan, m)
 	if err := settings.preflight(ctx, plan, res); err != nil {
@@ -502,7 +531,7 @@ func (a *Applier) Run(ctx context.Context, plan *Plan) (*ApplyResult, error) {
 		cleanup()
 		done = true
 		_ = os.Remove(filepath.Join(plan.Dir, "worktrees"))
-		return res, a.save(plan, res)
+		return res, errors.Join(a.save(plan, res), unstartedErr(unstarted))
 	}
 
 	var modelOutcomes []Outcome
@@ -563,26 +592,75 @@ func (a *Applier) Run(ctx context.Context, plan *Plan) (*ApplyResult, error) {
 	}
 
 	done = true // a failed check keeps its worktree staged
+	// Nothing is committed yet: a run its context ends here keeps nothing.
+	kept := func(w *review.Worktree, err error) error {
+		if ctx.Err() != nil {
+			cleanup()
+			return fmt.Errorf("%s: %w", w.Dir, err)
+		}
+		return fmt.Errorf("%s: %w (worktree kept)", w.Dir, err)
+	}
 	var changed []*review.Worktree
-	paths := map[*review.Worktree][]string{}
+	paths, routed := map[*review.Worktree][]string{}, map[*review.Worktree][]string{}
+	stuck := map[*review.Worktree]error{} // why a repo's change is held back
 	for _, w := range wts {
 		p, err := w.Changed(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w (worktree kept)", w.Dir, err)
+			return nil, kept(w, err)
 		}
-		if len(p) == 0 {
+		// What a git hook wrote when the worktree was added stays as it is,
+		// neither put back nor committed.
+		p = slices.DeleteFunc(p, func(rel string) bool { return untouched(before[w], w.Dir, rel) })
+		// Only a routed path is ever committed. Any other file goes back as
+		// it was, so nothing run in the worktree from here on, learn.check or
+		// a git hook, reads what the model left in it.
+		r, _ := a.routed(plan, m, w, p)
+		var other []string
+		for _, rel := range p {
+			if !slices.Contains(r, rel) {
+				if err := w.Restore(ctx, rel); err != nil {
+					err = fmt.Errorf("putting back %s: %w", rel, err)
+					if ctx.Err() != nil {
+						return nil, kept(w, err)
+					}
+					// This repo's change stays staged; the others go on.
+					stuck[w] = err
+					break
+				}
+				other = append(other, rel)
+			}
+		}
+		if len(other) > 0 {
+			fmt.Fprintf(a.out(), "recall: apply: %s: put back files no proposal was routed to: %s\n", w.Repo, strings.Join(other, ", "))
+		}
+		if len(r) == 0 {
 			if err := w.Remove(ctx, false); err != nil {
 				fmt.Fprintf(a.out(), "recall: %v\n", err)
 			}
 			continue
 		}
 		changed = append(changed, w)
-		paths[w] = p
+		paths[w], routed[w] = r, r
+	}
+
+	// A linked proposal the model reported applied changed a routed file
+	// somewhere.
+	placed := place(plan, res.Outcomes, m, changed, routed)
+	for i := range res.Outcomes {
+		if o := &res.Outcomes[i]; o.Applied && o.Route != "" && len(placed[i]) == 0 {
+			o.Applied, o.Detail = false, "the apply model reported it applied, but none of its files changed"
+		}
 	}
 
 	var failed []string
 	for _, w := range changed {
-		l := a.land(ctx, plan, res, m, w, paths[w], len(changed) == 1)
+		var l Landed
+		if err := stuck[w]; err != nil {
+			l = Landed{Repo: w.Repo, Branch: w.Branch, Base: w.Base, Proposals: []string{},
+				Error: fmt.Sprintf("%v; the change is staged in %s", err, w.Dir)}
+		} else {
+			l = a.land(ctx, plan, res, m, w, paths[w], placed)
+		}
 		if l.Error != "" {
 			failed = append(failed, w.Repo)
 		}
@@ -593,9 +671,39 @@ func (a *Applier) Run(ctx context.Context, plan *Plan) (*ApplyResult, error) {
 		return res, err
 	}
 	if len(failed) > 0 {
-		return res, fmt.Errorf("change not published for %s; see apply.json", strings.Join(failed, ", "))
+		return res, errors.Join(fmt.Errorf("change not published for %s; see apply.json", strings.Join(failed, ", ")), unstartedErr(unstarted))
 	}
-	return res, nil
+	return res, unstartedErr(unstarted)
+}
+
+// holdRepo holds back every proposal that changes a file in repo, which
+// has no worktree to change it in.
+func (a *Applier) holdRepo(ctx context.Context, plan *Plan, res *ApplyResult, repo string, cause error) {
+	for i := range plan.Routes {
+		r := &plan.Routes[i]
+		if r.Skip != "" {
+			continue
+		}
+		for _, path := range append(append(append([]string(nil), r.Edit...), r.Script), r.Settings) {
+			if path == "" {
+				continue
+			}
+			if root, _ := a.Git.RepoRoot(ctx, path); root == repo {
+				r.Skip = fmt.Sprintf("no review branch could be started: %v", cause)
+				res.Outcomes = append(res.Outcomes, Outcome{Kind: r.Kind, Title: r.Title, Route: r.ID, Detail: r.Skip})
+				break
+			}
+		}
+	}
+}
+
+// unstartedErr names the repos whose proposals were held back for want of
+// a worktree, or is nil.
+func unstartedErr(repos []string) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	return fmt.Errorf("no review branch could be started in %s; see apply.json", strings.Join(repos, ", "))
 }
 
 // runEditor runs the Editor with file tools confined to the worktrees, and

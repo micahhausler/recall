@@ -145,7 +145,7 @@ func (g GitDirs) AddWorktree(ctx context.Context, root, dir, branch string) (*Wo
 	w := &Worktree{Repo: root, Dir: dir, Branch: branch, Base: "HEAD", dirs: g}
 	remotes, err := g.git(ctx, root, "remote")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", root, err)
 	}
 	for r := range strings.FieldsSeq(remotes) {
 		if r == "origin" {
@@ -154,7 +154,7 @@ func (g GitDirs) AddWorktree(ctx context.Context, root, dir, branch string) (*Wo
 	}
 	if w.Remote != "" {
 		if _, err := g.git(ctx, root, "fetch", "-q", w.Remote); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", root, err)
 		}
 		w.Base = g.defaultBranch(ctx, root, w.Remote)
 		if g.exists(ctx, root, "refs/remotes/"+w.Remote+"/"+branch) {
@@ -168,7 +168,7 @@ func (g GitDirs) AddWorktree(ctx context.Context, root, dir, branch string) (*Wo
 		return nil, err
 	}
 	if _, err := g.git(ctx, root, "worktree", "add", "-q", "--no-track", "-b", branch, dir, w.Base); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", root, err)
 	}
 	w.Dir = Resolve(dir)
 	// With extensions.worktreeConfig on, a core.worktree or core.bare in the
@@ -211,8 +211,8 @@ func (w *Worktree) BaseBranch() string {
 // Changed lists the paths, relative to the worktree, that differ from the
 // branch's start: edited, added, or deleted, untracked files included.
 func (w *Worktree) Changed(ctx context.Context) ([]string, error) {
-	// A fresh worktree starts clean, so an ignored file present was
-	// written by this apply; --ignored lists it with the rest.
+	// An ignored file present was written since the worktree was added,
+	// by a git hook then or by this apply; --ignored lists it with the rest.
 	out, err := gitRaw(ctx, w.Dir, "", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored")
 	if err != nil {
 		return nil, err
@@ -339,14 +339,43 @@ func (w *Worktree) Head(ctx context.Context) (string, error) {
 func (w *Worktree) Restore(ctx context.Context, rel string) error {
 	at := filepath.Join(w.Dir, rel)
 	if _, err := git(ctx, w.Dir, "", "cat-file", "-e", "HEAD:"+filepath.ToSlash(rel)); err != nil {
-		// Not in the branch's start: the stage created it.
+		// Not in the branch's start: the stage created it, and only inside
+		// the worktree's own directories.
+		if linked, err := w.pastLink(rel); linked || err != nil {
+			return err
+		}
 		if err := os.Remove(at); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
 	}
-	_, err := git(ctx, w.Dir, "", "checkout", "-q", "HEAD", "--", rel)
+	// Plumbing: no hook in the work tree runs for it.
+	_, err := gitEnv(ctx, w.Dir, "", configEnv([2]string{"core.hooksPath", os.DevNull}), "checkout", "-q", "HEAD", "--", rel)
 	return err
+}
+
+// pastLink reports whether a directory between the worktree and rel is a
+// symlink.
+func (w *Worktree) pastLink(rel string) (bool, error) {
+	dir := filepath.Dir(filepath.Clean(rel))
+	if dir == "." {
+		return false, nil
+	}
+	p := w.Dir
+	for _, part := range strings.Split(dir, string(filepath.Separator)) {
+		p = filepath.Join(p, part)
+		fi, err := os.Lstat(p)
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Remove deletes the worktree, and the branch too unless keepBranch.

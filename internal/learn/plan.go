@@ -141,8 +141,17 @@ func (p *Plan) Ready() int {
 	return n
 }
 
+// runDate is the date in a reduce run directory's name, less the suffix a
+// day's later runs carry; "" when the name isn't a run's.
+func runDate(dir string) string {
+	if m := datePattern.FindStringSubmatch(filepath.Base(dir)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 var (
-	datePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	datePattern = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?:-\d+)?$`)
 	namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	// scriptPattern is a graduated script's whole file name. It ends up in
 	// a hook command, so it holds nothing a shell reads as more than a name.
@@ -169,8 +178,8 @@ func (a *Applier) Plan(ctx context.Context, dir string) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Plan{Dir: dir, Date: filepath.Base(dir)}
-	if !datePattern.MatchString(p.Date) {
+	p := &Plan{Dir: dir, Date: runDate(dir)}
+	if p.Date == "" {
 		p.Date = a.Clock.Now().Format("2006-01-02")
 	}
 	p.Branch = "learn-" + p.Date
