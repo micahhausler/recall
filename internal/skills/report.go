@@ -69,10 +69,24 @@ func frontmatterName(path string) string {
 			return ""
 		}
 		if rest, ok := strings.CutPrefix(line, "name:"); ok {
-			return strings.TrimSpace(rest)
+			return scalar(rest)
 		}
 	}
 	return ""
+}
+
+// scalar is a YAML value's text, without its quotes or a trailing comment.
+func scalar(v string) string {
+	v = strings.TrimSpace(v)
+	if len(v) > 1 && (v[0] == '"' || v[0] == '\'') {
+		if i := strings.IndexByte(v[1:], v[0]); i >= 0 {
+			return v[1 : 1+i]
+		}
+	}
+	if i := strings.Index(v, " #"); i >= 0 {
+		v = strings.TrimSpace(v[:i])
+	}
+	return v
 }
 
 // Row is one skill's usage over the window.
