@@ -25,14 +25,15 @@ Apply each proposal by kind:
 - **reword**: replace the existing rule with the proposed text.
 - **retire**: remove the rule.
 - **skill**: create or change the skill file at its `- edit:` path, with `name` and `description` frontmatter.
+  Add no `allowed-tools`, `hooks`, `permissions`, or `permissionMode` key and change none already there; the binary holds back a skill that does.
 - **graduate**: write the sketched script at its `- script:` path, starting with a shebang, and replace the prose rule it retires, in whichever target holds it, with a one-line pointer to the script.
   The binary makes the script executable after it writes it.
   A graduate with an `- enforced:` line is enforced by the harness, not remembered by the agent: remove the prose rule and leave no pointer.
   For a hook, write the script so it reads the hook's JSON from stdin and exits 2 with a short message on stderr to block a call, and exits 0 otherwise.
   A hook script only blocks and prints no JSON.
-  The binary stops the run when the script holds, even in a comment or a message, any name the harness reads from a hook's output: decision, reason, continue, retry, behavior, interrupt, updated input, updated permissions, updated tool output, updated MCP tool output, additional context, suppress output, system message, or hook specific output.
+  The binary holds the proposal back when the script holds, even in a comment or a message, any name the harness reads from a hook's output: decision, reason, continue, retry, behavior, interrupt, updated input, updated permissions, updated tool output, updated MCP tool output, additional context, suppress output, system message, or hook specific output.
   It matches them anywhere in the script, whatever their case and spacing.
-  A loop's `continue` stops the run, and so does "before trying", which spells retry across two words.
+  A loop's `continue` holds it back, and so does "before trying", which spells retry across two words.
   Never change a settings file; the binary adds the hook or the permission rule.
 
 Rules:

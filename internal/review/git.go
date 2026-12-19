@@ -378,6 +378,17 @@ func (w *Worktree) Head(ctx context.Context) (string, error) {
 	return git(ctx, w.Dir, "", "rev-parse", "HEAD")
 }
 
+// AtStart is rel as the branch started, or nil when the branch's start has
+// no such file.
+func (w *Worktree) AtStart(ctx context.Context, rel string) ([]byte, error) {
+	spec := "HEAD:" + filepath.ToSlash(rel)
+	if _, err := git(ctx, w.Dir, "", "cat-file", "-e", spec); err != nil {
+		return nil, nil
+	}
+	out, err := gitRaw(ctx, w.Dir, "", "cat-file", "blob", spec)
+	return []byte(out), err
+}
+
 // Restore puts one staged file back the way it was when the stage was
 // made, undoing whatever was written to it: its original content, or gone
 // if the stage created it.

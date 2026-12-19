@@ -208,7 +208,9 @@ Neither leaves prose behind, so the rule stops costing context.
 
 - **The loop can narrow what the agent may do and can't widen it.** The binary never adds an `allow` rule, even through a reviewed change.
 - **The model never edits a settings file.** The binary makes that edit itself.
-- **A hook script may only block.** One that could approve a call or steer the agent stops the run.
+- **A hook script may only block.** A script that names any hook output field Claude Code reads, even in a comment, is held back with its edits undone, and the rest of the run is published.
+- **A learned skill can't grant tools.** A proposal whose `SKILL.md` frontmatter adds or changes `allowed-tools`, `hooks`, `permissions`, or `permissionMode` is held back the same way; one the owner already wrote stays.
+  A proposal that changes a file a held one changed is held back with it.
 
 ## Native memory: an input, not a competitor
 

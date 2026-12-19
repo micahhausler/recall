@@ -426,9 +426,15 @@ func (s *settingsSession) preflight(ctx context.Context, plan *Plan, res *ApplyR
 // reapply runs after the model. The settings files are the binary's to
 // edit, and only in the shapes Enforce writes: whatever the model did to
 // them is undone, then each applied proposal's hook or permission rule is
-// added, and a graduated hook's script must pass the tripwire.
+// added. A graduated hook whose script trips the tripwire, and a skill
+// whose frontmatter newly grants tools, is held back first, with every
+// proposal that shares a file with it, so its edits go back as the
+// change is staged.
 func (s *settingsSession) reapply(ctx context.Context, plan *Plan, res *ApplyResult) error {
 	if err := s.reset(ctx); err != nil {
+		return err
+	}
+	if err := s.a.holdUnsafe(ctx, plan, res, s.m); err != nil {
 		return err
 	}
 	for _, r := range plan.Routes {
@@ -444,9 +450,6 @@ func (s *settingsSession) reapply(ctx context.Context, plan *Plan, res *ApplyRes
 			if err == nil {
 				err = Enforce(at, r.Enforce, s.a.hookCommand(r.Script))
 			}
-			if err == nil && r.Script != "" {
-				err = s.a.hookScriptOK(s.m, r.Script)
-			}
 			if err != nil {
 				// The model has already removed the prose rule, so publishing
 				// would retire a rule with nothing enforcing it. Stop the run.
@@ -456,6 +459,129 @@ func (s *settingsSession) reapply(ctx context.Context, plan *Plan, res *ApplyRes
 		}
 	}
 	return nil
+}
+
+// holdUnsafe holds back each applied graduate whose hook script trips the
+// tripwire and each applied skill whose frontmatter newly grants tools,
+// with the reason, and every unskipped proposal that shares a file with a
+// held one, then puts the held proposals' files back as they were.
+func (a *Applier) holdUnsafe(ctx context.Context, plan *Plan, res *ApplyResult, m mapping) error {
+	applied := map[string]bool{}
+	for _, o := range res.Outcomes {
+		if o.Applied {
+			applied[o.Route] = true
+		}
+	}
+	held := map[string]string{}
+	for _, r := range plan.Routes {
+		if r.Skip != "" || !applied[r.ID] {
+			continue
+		}
+		var err error
+		if r.Script != "" && r.Enforce.Kind == enforceHook {
+			err = a.hookScriptOK(m, r.Script)
+		}
+		if err == nil {
+			err = skillGrantsOK(ctx, m, r)
+		}
+		if err != nil {
+			held[r.ID] = err.Error()
+		}
+	}
+	for grew := len(held) > 0; grew; {
+		grew = false
+		for _, r := range plan.Routes {
+			if r.Skip != "" || held[r.ID] != "" {
+				continue
+			}
+			for id := range held {
+				if o := plan.route(id); o != nil && a.sharesFile(r, *o) {
+					held[r.ID] = fmt.Sprintf("it shares a file with %s %q, which was held back", o.Kind, o.Title)
+					grew = true
+					break
+				}
+			}
+		}
+	}
+	for i := range plan.Routes {
+		r := &plan.Routes[i]
+		why, ok := held[r.ID]
+		if !ok {
+			continue
+		}
+		r.Skip = why
+		found := false
+		for j := range res.Outcomes {
+			if o := &res.Outcomes[j]; o.Route == r.ID {
+				o.Applied, o.Detail, found = false, why, true
+			}
+		}
+		if !found {
+			res.Outcomes = append(res.Outcomes, Outcome{Kind: r.Kind, Title: r.Title, Route: r.ID, Detail: why})
+		}
+		for _, live := range a.ownFiles(*r) {
+			if err := restoreLive(ctx, m, live); err != nil {
+				return fmt.Errorf("holding back %s %q: %w", r.Kind, r.Title, err)
+			}
+		}
+	}
+	return nil
+}
+
+// restoreLive puts one live file's staged copy back, and with a skill
+// directory, every file the stage changed in it.
+func restoreLive(ctx context.Context, m mapping, live string) error {
+	at, w := m.at(live)
+	if w == nil {
+		return nil
+	}
+	rel, err := filepath.Rel(w.Dir, at)
+	if err != nil {
+		return err
+	}
+	changed, err := w.Changed(ctx)
+	if err != nil {
+		return err
+	}
+	for _, c := range changed {
+		if c == filepath.ToSlash(rel) || within(filepath.Join(w.Dir, c), at) {
+			if err := w.Restore(ctx, c); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ownFiles are the live files a route changes, settings files aside,
+// which the binary resets: a graduate's script and the file of the rule
+// it retires, a skill's directory, or what else it edits.
+func (a *Applier) ownFiles(r Route) []string {
+	var out []string
+	switch {
+	case r.Kind == "graduate":
+		out = append(out, r.Script)
+		if rule := a.rule(r.Proposal.Replaces); rule != nil {
+			out = append(out, review.Resolve(rule.Target))
+		}
+	case r.Kind == "skill" && r.Name != "" && len(r.Edit) == 1:
+		out = append(out, filepath.Dir(r.Edit[0]))
+	default:
+		out = slices.DeleteFunc(slices.Clone(r.Edit), func(s string) bool { return s == r.Settings })
+	}
+	return slices.DeleteFunc(out, func(s string) bool { return s == "" })
+}
+
+// sharesFile reports two routes that change one file.
+func (a *Applier) sharesFile(x, y Route) bool {
+	for _, p := range a.ownFiles(x) {
+		for _, q := range a.ownFiles(y) {
+			if within(p, q) || within(q, p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Run applies plan: a worktree per repo, one model run with file tools
