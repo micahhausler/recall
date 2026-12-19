@@ -292,8 +292,8 @@ func (r *Reducer) Run(ctx context.Context, window []SessionObservations, outDir 
 	// The reduce cites candidates; spell out the sessions behind each, and
 	// mark the cited candidates as used.
 	out = ExpandEvidence(out, open)
-	date := filepath.Base(outDir)
-	if !datePattern.MatchString(date) {
+	date := runDate(outDir)
+	if date == "" {
 		date = r.Clock.Now().Format("2006-01-02") // the date an apply of this run records
 	}
 	props := ParseProposals(out)
