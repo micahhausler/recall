@@ -135,21 +135,21 @@ func (k *adapter) MetadataSession(p string) (string, bool) {
 // ReadSessionMetadata reads a session's working directory from its metadata
 // stream: cwd in V2, the first workspace path in v3. Metadata that is
 // missing, unreadable, or silent is just an empty cwd.
-func (k *adapter) ReadSessionMetadata(r io.Reader) string {
+func (k *adapter) ReadSessionMetadata(r io.Reader) (string, bool) {
 	var meta struct {
 		CWD            string   `json:"cwd"`
 		WorkspacePaths []string `json:"workspacePaths"`
 	}
 	if json.NewDecoder(r).Decode(&meta) != nil {
-		return ""
+		return "", false
 	}
 	if meta.CWD != "" {
-		return meta.CWD
+		return meta.CWD, false
 	}
 	if len(meta.WorkspacePaths) > 0 {
-		return meta.WorkspacePaths[0]
+		return meta.WorkspacePaths[0], false
 	}
-	return ""
+	return "", false
 }
 
 // cwd reads a session's working directory from its metadata file on disk.
@@ -163,5 +163,6 @@ func (k *adapter) cwd(transcript string) string {
 		return ""
 	}
 	defer f.Close()
-	return k.ReadSessionMetadata(f)
+	cwd, _ := k.ReadSessionMetadata(f)
+	return cwd
 }

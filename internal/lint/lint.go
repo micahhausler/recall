@@ -42,6 +42,7 @@ type Linter struct {
 }
 
 var backtickRE = regexp.MustCompile("`([^`\n]+)`")
+var atIncludeRE = regexp.MustCompile(`^@\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)$`)
 var importRE = regexp.MustCompile(`^@(\S+)$`)
 
 // linkRE is a Markdown link, [text](target) with an optional "title".
@@ -111,7 +112,22 @@ func (l *Linter) walk(files []string, report func(Finding)) (map[string]bool, er
 		for sc.Scan() {
 			n++
 			line := sc.Text()
-			if m := importRE.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			trimmed := strings.TrimSpace(line)
+			if m := atIncludeRE.FindStringSubmatch(trimmed); m != nil {
+				target, ok := l.linkTarget(abs, m[1])
+				if !ok {
+					continue
+				}
+				if st, err := os.Stat(target); err != nil {
+					if report != nil && !l.Ignore[target] {
+						report(Finding{abs, n, fmt.Sprintf("include %s: %s doesn't exist", m[1], target)})
+					}
+				} else if !st.IsDir() {
+					imports = append(imports, target)
+				}
+				continue
+			}
+			if m := importRE.FindStringSubmatch(trimmed); m != nil {
 				target := l.expand(m[1])
 				if !filepath.IsAbs(target) {
 					target = filepath.Join(filepath.Dir(abs), target)

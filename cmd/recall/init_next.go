@@ -55,6 +55,10 @@ func printInitNext(env *archiveEnv, ch initChoice, claude, observed bool, timerE
 		step("Install the plugin into Codex, then open Codex and run /hooks to trust its session-start hook:")
 		fmt.Println("       codex plugin marketplace add micahhausler/recall && codex plugin add recall@recall")
 	}
+	if _, agy := s.Harnesses[config.HarnessAgy]; agy {
+		step("Install the plugin into Antigravity, which carries the skills:")
+		fmt.Println("       agy plugin install https://github.com/micahhausler/recall")
+	}
 	timer, timerOn := s.Recur.Jobs[config.SyncJob]
 	switch {
 	case timerOn && crontabUnreadable(timerErr):

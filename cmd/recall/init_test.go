@@ -384,6 +384,7 @@ func TestGitInitFix(t *testing.T) {
 	const home = "/home/you"
 	for target, want := range map[string]string{
 		"/home/you/.claude/CLAUDE.md":          "`git init ~/.claude`, with a .gitignore that ignores everything there but CLAUDE.md",
+		"/home/you/.gemini/GEMINI.md":          "`git init ~/.gemini`, with a .gitignore that ignores everything there but GEMINI.md",
 		"/home/you/.kiro/steering/AGENTS.md":   "`git init ~/.kiro/steering`",
 		"/home/you/src/notes/context/RULES.md": "`git init ~/src/notes/context`",
 	} {
@@ -405,6 +406,25 @@ func TestInitNextCodexPlugin(t *testing.T) {
 		out := captureStdout(t, func() { printInitNext(&archiveEnv{settings: s}, initChoice{}, false, true, nil) })
 		if got := strings.Contains(out, step) && strings.Contains(out, "run /hooks to trust its session-start hook"); got != enabled {
 			t.Errorf("codex enabled %v:\n%s", enabled, out)
+		}
+	}
+}
+
+// With agy enabled, the next steps install the plugin into Antigravity for its
+// skills and do not claim a session-start hook; without it, they omit it.
+func TestInitNextAgyPlugin(t *testing.T) {
+	const step = "agy plugin install https://github.com/micahhausler/recall"
+	for _, enabled := range []bool{false, true} {
+		s := &config.Settings{Harnesses: map[string]config.HarnessSettings{}, Recur: config.RecurSettings{Jobs: map[string]config.Job{}}}
+		if enabled {
+			s.Harnesses[config.HarnessAgy] = config.HarnessSettings{Enabled: true}
+		}
+		out := captureStdout(t, func() { printInitNext(&archiveEnv{settings: s}, initChoice{}, false, true, nil) })
+		if got := strings.Contains(out, step); got != enabled {
+			t.Errorf("agy enabled %v:\n%s", enabled, out)
+		}
+		if strings.Contains(out, "session-start hook") {
+			t.Errorf("agy must not claim a session-start hook:\n%s", out)
 		}
 	}
 }

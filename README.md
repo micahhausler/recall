@@ -31,8 +31,8 @@ recall init
 Once you confirm, it sends one short test prompt through your agent's CLI to check the model answers, and skips the first observe pass when it doesn't.
 `recall init --dry-run` prints that summary and changes nothing.
 
-recall reads Claude Code, Codex CLI, and Kiro CLI sessions.
-Archiving needs only the binary, and observe and propose call `claude`, `codex`, or `kiro-cli` for the model.
+recall reads Claude Code, Codex CLI, Kiro CLI, and Antigravity CLI sessions.
+Archiving needs only the binary, and observe and propose call `claude`, `codex`, `kiro-cli`, or `agy` for the model.
 With more than one agent enabled, `recall init` asks which one runs them, and the others' sessions are only archived and observed.
 Review by pull request needs `gh`, and the timer needs cron or launchd.
 
@@ -98,7 +98,7 @@ Redaction matches token shapes, so a secret in any other shape gets through, and
 
 `recall init` turns on paid model calls on a timer, so its summary prices them before you confirm.
 It shows the observe calls for the window you pick now, and a weekly figure at your last 30 days' pace, from the observe model's published price.
-Codex doesn't report a price, whether it bills through a ChatGPT plan or an API key, so its figures are input tokens only.
+Codex and Antigravity don't report a price, so their figures are input tokens only.
 The proposing machine adds one propose and one apply model call a week.
 On an S3 store, the summary also prices the storage.
 
@@ -166,7 +166,7 @@ A local store is `~/recall-store` unless `store.path` names another directory, a
 
 - [`docs/commands.md`](docs/commands.md): every command, including the ones the timer, skills, and scripts call (`recall --help --all`).
 - [`docs/config.md`](docs/config.md): the layered config, extension files, and every key's default.
-- [`docs/harnesses.md`](docs/harnesses.md): Claude Code, Codex CLI, Kiro CLI, and agents recall has no adapter for, through a known format or an import plugin.
+- [`docs/harnesses.md`](docs/harnesses.md): Claude Code, Codex CLI, Kiro CLI, Antigravity CLI, and agents recall has no adapter for, through a known format or an import plugin.
 - [`docs/learning.md`](docs/learning.md): the design of the learning loop.
 - [`docs/store.md`](docs/store.md): the store's keys, IAM policies, and redaction.
 - [`docs/github-app.md`](docs/github-app.md): `recall-github-app`, an optional cask (`brew install --cask recall-github-app`) whose bot opens recall's pull requests so you approve them as yourself.

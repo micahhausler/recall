@@ -1194,7 +1194,7 @@ func TestHarnessFormat(t *testing.T) {
 func TestHarnessFormatErrors(t *testing.T) {
 	for _, tc := range []struct{ toml, want string }{
 		{"[harness.kiro]\nformat = \"claude\"\n", "is a harness recall knows"},
-		{"[harness.work]\nformat = \"other\"\nsource = \"/w\"\n", "claude, codex, kiro, events"},
+		{"[harness.work]\nformat = \"other\"\nsource = \"/w\"\n", "claude, codex, kiro, agy, events"},
 		{"[harness.claude]\nformat = \"events\"\n", "is a harness recall knows"},
 		{"[harness.analysis]\nformat = \"events\"\n", "store prefix"},
 		{"[harness.hits]\nformat = \"events\"\n", "store prefix"},

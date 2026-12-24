@@ -78,6 +78,8 @@ func TestRepoNoteHarnesses(t *testing.T) {
 		{map[string]HarnessSettings{HarnessKiro: on}, nil},
 		{map[string]HarnessSettings{HarnessCodex: on, HarnessKiro: on}, []string{HarnessCodex}},
 		{map[string]HarnessSettings{HarnessCodex: on, HarnessClaude: on}, []string{HarnessClaude, HarnessCodex}},
+		{map[string]HarnessSettings{HarnessAgy: on}, nil},
+		{map[string]HarnessSettings{HarnessClaude: on, HarnessAgy: on}, []string{HarnessClaude}},
 		{nil, nil},
 	} {
 		if got := RepoNoteHarnesses(tc.enabled); !slices.Equal(got, tc.want) {
@@ -198,7 +200,9 @@ func TestIsHarnessHome(t *testing.T) {
 	const home = "/home/you"
 	for dir, want := range map[string]bool{
 		"/home/you/.claude": true, "/home/you/.claude/": true, "/home/you/.kiro": true,
-		"/home/you/.kiro/steering": false, "/home/you": false, "/home/you/src/app": false,
+		"/home/you/.gemini": true, "/home/you/.gemini/antigravity-cli": true,
+		"/home/you/.gemini/config": false, "/home/you/.kiro/steering": false,
+		"/home/you": false, "/home/you/src/app": false,
 	} {
 		if got := IsHarnessHome(dir, home); got != want {
 			t.Errorf("IsHarnessHome(%q) = %v, want %v", dir, got, want)
@@ -228,6 +232,59 @@ func TestCodexDefaults(t *testing.T) {
 	}
 	if CLIPromptTokens(HarnessCodex) != 13000 {
 		t.Errorf("prompt tokens = %d", CLIPromptTokens(HarnessCodex))
+	}
+}
+
+// Antigravity's defaults: auto models, six effort levels, GEMINI.md, and
+// personal skills under ~/.gemini/config/skills.
+func TestAgyDefaults(t *testing.T) {
+	const home = "/home/you"
+	if got := Efforts(HarnessAgy); !slices.Equal(got, []string{"none", "low", "medium", "high", "xhigh", "max"}) {
+		t.Errorf("efforts = %v", got)
+	}
+	m, r, a := DefaultModels(HarnessAgy)
+	if m != "auto" || r != "auto" || a != "auto" {
+		t.Errorf("models = %q, %q, %q", m, r, a)
+	}
+	for what, got := range map[string]string{
+		"cli": DefaultCLI(HarnessAgy), "source": DefaultSource(HarnessAgy, home), "target": DefaultTarget(HarnessAgy, home),
+		"skills": DefaultSkills(HarnessAgy, home), "trailer": DefaultTrailer(HarnessAgy),
+	} {
+		want := map[string]string{"cli": "agy", "source": home + "/.gemini/antigravity-cli/brain", "target": home + "/.gemini/GEMINI.md",
+			"skills": home + "/.gemini/config/skills", "trailer": "Co-Authored-By: Antigravity"}[what]
+		if got != want {
+			t.Errorf("%s = %q, want %q", what, got, want)
+		}
+	}
+	if CLIPromptTokens(HarnessAgy) != 1100 {
+		t.Errorf("prompt tokens = %d", CLIPromptTokens(HarnessAgy))
+	}
+}
+
+// A machine with only Antigravity sessions: init enables agy and pins it as
+// the runner, and claude stays disabled.
+func TestAgyOnlyMachine(t *testing.T) {
+	const home = "/home/you"
+	old := sourceExists
+	sourceExists = func(p string) bool { return p == DefaultSource(HarnessAgy, home) }
+	t.Cleanup(func() { sourceExists = old })
+	a := DefaultAnswers()
+	a.Detected, a.Home = []string{HarnessAgy}, home
+	c := loadText(t, "")
+	plan, _ := Fresh(c, a, "")
+	if got := planKeys(plan); !strings.HasPrefix(got, `harness.agy.enabled=true learn.runner="agy" `) {
+		t.Errorf("plan = %s", got)
+	}
+	s, err := c.With(plan).Settings(home, "laptop-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, claude := s.Harnesses[HarnessClaude]
+	l := s.Learn
+	if claude || PrimaryHarness(s.Harnesses) != HarnessAgy || l.Runner != HarnessAgy ||
+		!slices.Equal(l.Targets, []string{home + "/.gemini/GEMINI.md"}) || l.Skills != home+"/.gemini/config/skills" ||
+		l.EvidenceTrailer != "Co-Authored-By: Antigravity" || l.ObserveModel != "auto" {
+		t.Errorf("claude enabled %v, learn %+v", claude, l)
 	}
 }
 
@@ -305,6 +362,7 @@ func TestSkillDirs(t *testing.T) {
 		{HarnessClaude, []string{home + "/.claude/skills"}},
 		{HarnessKiro, []string{home + "/.kiro/skills"}},
 		{HarnessCodex, []string{home + "/.codex/skills", home + "/.agents/skills"}},
+		{HarnessAgy, []string{home + "/.gemini/config/skills", home + "/.agents/skills", home + "/.gemini/antigravity-cli/skills", home + "/.gemini/skills"}},
 		{"other", nil},
 	} {
 		if got := SkillDirs(tc.name, home); !slices.Equal(got, tc.want) {
@@ -320,7 +378,7 @@ func TestSkillDirs(t *testing.T) {
 // 30-day default.
 func TestRetentionDays(t *testing.T) {
 	home := t.TempDir()
-	want := map[string]int{HarnessClaude: 30, HarnessCodex: 0, HarnessKiro: 0, "other": 0}
+	want := map[string]int{HarnessClaude: 30, HarnessCodex: 0, HarnessKiro: 0, HarnessAgy: 0, "other": 0}
 	for name, days := range want {
 		if got := RetentionDays(name, home); got != days {
 			t.Errorf("%s: %d, want %d", name, got, days)
@@ -343,8 +401,8 @@ func TestRetentionDays(t *testing.T) {
 // A repo's files are every known harness's, once each.
 func TestRepoLayout(t *testing.T) {
 	root, rules, nested, settings := RepoLayout()
-	if !slices.Equal(root, []string{"CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"}) ||
-		rules != ".claude/rules" || !slices.Equal(nested, []string{"CLAUDE.md", "AGENTS.md"}) ||
+	if !slices.Equal(root, []string{"CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", "GEMINI.md", ".agents/AGENTS.md", ".agents/GEMINI.md"}) ||
+		rules != ".claude/rules" || !slices.Equal(nested, []string{"CLAUDE.md", "AGENTS.md", "GEMINI.md"}) ||
 		settings != ".claude/settings.json" {
 		t.Errorf("layout = %v %q %v %q", root, rules, nested, settings)
 	}

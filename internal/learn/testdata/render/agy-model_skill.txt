@@ -1,0 +1,5 @@
+[owner] use the deploy helper
+
+[tool: read_file]
+[skill: deploy-helper]
+[tool: view_file]

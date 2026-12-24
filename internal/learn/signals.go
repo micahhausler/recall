@@ -118,7 +118,7 @@ func nameByte(b byte) bool {
 }
 
 // shellTools are the tools that run a shell command line, by harness.
-var shellTools = map[string]bool{"Bash": true, "exec_command": true, "shell": true, "shell_command": true}
+var shellTools = map[string]bool{"Bash": true, "exec_command": true, "run_command": true, "shell": true, "shell_command": true}
 
 // shellTool reports whether tool runs a shell command line.
 func shellTool(tool string) bool { return shellTools[tool] }
@@ -141,6 +141,12 @@ func signalsOf(evs []events.Event, home string) []Signal {
 		switch e.Tool {
 		case "Read", "Glob", "Grep":
 			found = []Signal{{Tool: e.Tool, Input: e.Input}}
+		case "read_file", "view_file":
+			found = []Signal{{Tool: "Read", Input: e.Input}}
+		case "find_by_name", "list_dir":
+			found = []Signal{{Tool: "Glob", Input: e.Input}}
+		case "grep_search":
+			found = []Signal{{Tool: "Grep", Input: e.Input}}
 		default:
 			if shellTool(e.Tool) {
 				found = lookArounds(e.Input)
