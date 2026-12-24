@@ -155,3 +155,36 @@ func TestRunReportsRedactions(t *testing.T) {
 		t.Errorf("output with redaction off = %s", out2)
 	}
 }
+
+func TestBuildExtraMembersRedactedAndSkippedWhenEmpty(t *testing.T) {
+	tr := newTree(t)
+	start, _ := Week{2026, 45}.Span()
+	tr.touch("p/a.jsonl", start, `{"text":"ok"}`+"\n")
+
+	extra := []Member{{
+		Name: "cache/conversation_metadata.json",
+		Data: []byte(`{"conversations":{"s1":{"summary":{"WorkspaceURIs":["file:///home/you/` + fakeToken + `"]}}}}`),
+	}}
+
+	// When all on-disk files vanished, extra members alone never produce an archive.
+	var empty bytes.Buffer
+	built, err := Build(filepath.Dir(tr.source), []string{"projects/p/gone.jsonl"}, &empty, Options{Extra: extra})
+	if err != nil || len(built.Files) != 0 || empty.Len() != 0 {
+		t.Fatalf("empty build = %+v, %d bytes, %v; want empty", built, empty.Len(), err)
+	}
+
+	// With a real on-disk file and Redact=true, extra JSON member is archived and redacted.
+	var redacted bytes.Buffer
+	built, err = Build(filepath.Dir(tr.source), []string{"projects/p/a.jsonl"}, &redacted, Options{Redact: true, Extra: extra})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(built.Files) != 2 || built.Redactions != 1 {
+		t.Fatalf("built = %+v, want 2 files and 1 redaction", built)
+	}
+	got := members(t, &redacted)
+	meta := got["cache/conversation_metadata.json"]
+	if strings.Contains(meta, fakeToken) || !strings.Contains(meta, "[REDACTED:github-token]") {
+		t.Errorf("extra member = %q, want redacted token", meta)
+	}
+}

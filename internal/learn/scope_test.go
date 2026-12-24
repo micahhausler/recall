@@ -264,6 +264,44 @@ func TestSignalsSkipSkillReads(t *testing.T) {
 	}
 }
 
+// Antigravity read/search/shell tools normalize onto the shared signal names,
+// and a read_file followed by skill_invoked is skipped.
+func TestSignalsOfAgyTools(t *testing.T) {
+	call := func(tool, input string) events.Event {
+		return events.Event{Kind: events.ToolCall, Tool: tool, Input: input, CWD: "/home/you/src/project"}
+	}
+	skillRead := call("read_file", "/home/you/.gemini/config/skills/demo/SKILL.md")
+	skillInv := skillRead
+	skillInv.Kind, skillInv.Skill = events.SkillInvoked, "demo"
+	evs := []events.Event{
+		skillRead,
+		skillInv,
+		call("read_file", "/home/you/src/project/README.md"),
+		call("view_file", "/home/you/src/project/go.mod"),
+		call("grep_search", "func main in /home/you/src/project/cmd"),
+		call("find_by_name", "*.go in /home/you/src/project"),
+		call("list_dir", "/home/you/src/project/internal"),
+		call("run_command", "cat /home/you/src/project/Makefile"),
+	}
+	got := signalsOf(evs, "/home/you")
+	want := []Signal{
+		{"Read", "README.md"},
+		{"Read", "go.mod"},
+		{"Grep", "func main in cmd"},
+		{"Glob", "*.go in ."},
+		{"Glob", "internal"},
+		{"Read", "Makefile"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("signals = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("signal %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 // placeless strips a directory only on a path-separator boundary: cwd /a/b
 // must not rewrite /a/bc or /a/b.txt, nor home /data/u rewrite /data/u2.
 func TestPlacelessBoundary(t *testing.T) {

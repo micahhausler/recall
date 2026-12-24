@@ -48,9 +48,16 @@ recall's config is layered TOML.
 - `learn.targets` includes `~/.codex/AGENTS.override.md` when that file has text in it, since Codex then loads only it, and `~/.codex/AGENTS.md` otherwise.
 - `learn.observe_model`, `learn.propose_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "codex"`, which leaves the model to Codex's own config, and `codex debug models` lists the IDs Codex accepts.
 
+### Antigravity's keys follow its layout and its models
+
+- `harness.agy.source` holds Antigravity CLI's `<id>/.system_generated/logs/transcript_full.jsonl` (and `transcript.jsonl`) sessions under `~/.gemini/antigravity-cli/brain`.
+- `learn.targets` defaults to `~/.gemini/GEMINI.md`, and `learn.skills` defaults to `~/.gemini/config/skills`.
+- `learn.observe_model`, `learn.propose_model`, and `learn.apply_model` default to `"auto"` with `learn.runner = "agy"`, which omits `--model` so Antigravity uses its configured default; `agy models` lists the model IDs it accepts.
+- When setting `learn.observe_effort`, `learn.propose_effort`, or `learn.apply_effort`, set the matching model key to `"auto"` or a base model slug rather than an effort-suffixed slug, since `agy` rejects conflicting model and `--effort` combinations.
+
 ### Learn and lint keys name files in git checkouts
 
-- `learn.repos` lets a lesson whose every session ran in a listed repo land in that repo's `CLAUDE.md`, `.claude/CLAUDE.md`, or `AGENTS.md`, a path-scoped rule under `.claude/rules`, or a directory's own `CLAUDE.md`.
+- `learn.repos` lets a lesson whose every session ran in a listed repo land in that repo's `CLAUDE.md`, `.claude/CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.agents/AGENTS.md`, or `.agents/GEMINI.md`, a path-scoped rule under `.claude/rules`, or a directory's own `CLAUDE.md`, `AGENTS.md`, or `GEMINI.md`.
 - `learn.targets` and `learn.repos` count only files git tracks, so a checkout at `~` skips the untracked and ignored context files under it.
 - `learn.repo_notes` must sit inside a git checkout, and config load refuses a directory under a `keep.public` path, since repo notes describe other people's repos.
 - `learn.skills` and `learn.bin` must sit in git checkouts like every target, since the apply stages its edits in a worktree.
@@ -116,6 +123,7 @@ The defaults below are a Claude Code machine's with no config file, whose host i
 | `harness.claude.source` | `"~/.claude/projects"` |
 | `harness.codex.source` | `"~/.codex/sessions"` |
 | `harness.kiro.source` | `"~/.kiro/sessions"` |
+| `harness.agy.source` | `"~/.gemini/antigravity-cli/brain"` |
 | `harness.<name>.enabled` | `true` |
 | `harness.<name>.format` | unset |
 | `harness.<name>.import.command` | unset |

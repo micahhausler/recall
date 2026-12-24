@@ -71,3 +71,46 @@ func TestReachKeepsFilesBeforeAReadError(t *testing.T) {
 		t.Errorf("Run error = %v, want it to name %s", err, huge)
 	}
 }
+
+// Antigravity @[label](path) includes are followed by Reach and checked by Run
+// without being misparsed as bare @path imports.
+func TestReachFollowsAtLabelIncludes(t *testing.T) {
+	home := t.TempDir()
+	sharedDir := filepath.Join(home, ".agents")
+	if err := os.MkdirAll(sharedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shared := filepath.Join(sharedDir, "shared.md")
+	nested := filepath.Join(home, "nested.md")
+	root := filepath.Join(home, "GEMINI.md")
+	for p, s := range map[string]string{
+		root:   "# rules\n@[shared](~/.agents/shared.md)\n@[rel](./nested.md)\n",
+		shared: "# shared\n",
+		nested: "# nested\n",
+	} {
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := &Linter{Home: home}
+	if got := l.Reach([]string{root}); len(got) != 3 {
+		t.Errorf("Reach = %v, want all three files", got)
+	}
+	if findings, err := l.Run([]string{root}); err != nil || len(findings) != 0 {
+		t.Errorf("Run = %v, %v; want zero findings", findings, err)
+	}
+
+	// A missing @[label](path) reports a finding unless ignored.
+	missing := filepath.Join(home, "nope.md")
+	if err := os.WriteFile(root, []byte("@[missing](./nope.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	findings, err := l.Run([]string{root})
+	if err != nil || len(findings) != 1 || !strings.Contains(findings[0].Message, "include ./nope.md") {
+		t.Errorf("missing include: findings=%v err=%v", findings, err)
+	}
+	l.Ignore = map[string]bool{missing: true}
+	if findings, err := l.Run([]string{root}); err != nil || len(findings) != 0 {
+		t.Errorf("ignored include: findings=%v err=%v", findings, err)
+	}
+}

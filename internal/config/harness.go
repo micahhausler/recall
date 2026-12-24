@@ -14,6 +14,7 @@ const (
 	HarnessClaude = "claude"
 	HarnessCodex  = "codex"
 	HarnessKiro   = "kiro"
+	HarnessAgy    = "agy"
 )
 
 // FormatEvents is the harness.<name>.format of a harness whose transcripts
@@ -48,6 +49,9 @@ type harnessDefaults struct {
 	cli string
 	// source is where it keeps transcripts.
 	source []string
+	// home is an additional harness home directory above source's parent
+	// that holds credentials and state (e.g. ~/.gemini for agy).
+	home []string
 	// target is the context file it loads into every session.
 	target []string
 	// override, when OverrideLoaded, is loaded in place of target, so it
@@ -159,6 +163,29 @@ var harnesses = []harnessDefaults{
 		// repo notes.
 		repoFiles:  []string{"AGENTS.md"},
 		repoNested: []string{"AGENTS.md"},
+	},
+	{
+		name:   HarnessAgy,
+		cli:    "agy",
+		source: []string{".gemini", "antigravity-cli", "brain"},
+		home:   []string{".gemini"},
+		target: []string{".gemini", "GEMINI.md"},
+		skills: []string{".gemini", "config", "skills"},
+		skillDirs: [][]string{
+			{".gemini", "config", "skills"},
+			{".agents", "skills"},
+			{".gemini", "antigravity-cli", "skills"},
+			{".gemini", "skills"},
+		},
+		trailer:      "Co-Authored-By: Antigravity",
+		mapModel:     "auto",
+		reduceModel:  "auto",
+		applyModel:   "auto",
+		efforts:      []string{"none", "low", "medium", "high", "xhigh", "max"},
+		promptTokens: 1100,
+		unpriced:     true,
+		repoFiles:    []string{"AGENTS.md", "GEMINI.md", ".agents/AGENTS.md", ".agents/GEMINI.md"},
+		repoNested:   []string{"AGENTS.md", "GEMINI.md"},
 	},
 }
 
@@ -328,11 +355,15 @@ func DefaultSource(name, home string) string {
 }
 
 // IsHarnessHome reports whether dir is a known harness's own home, the
-// parent of its default source, which holds its credentials and state.
+// parent of its default source (or its explicit home), which holds its
+// credentials and state.
 func IsHarnessHome(dir, home string) bool {
 	dir = filepath.Clean(dir)
 	for _, h := range harnesses {
 		if src := under(home, h.source); src != "" && filepath.Dir(src) == dir {
+			return true
+		}
+		if len(h.home) > 0 && under(home, h.home) == dir {
 			return true
 		}
 	}

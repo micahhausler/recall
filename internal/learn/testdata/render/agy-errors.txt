@@ -1,0 +1,13 @@
+[owner] search and vet
+
+[tool: grep_search]
+[tool: run_command]
+[tool: edit_file]
+[tool: run_command]
+[tool: run_command]
+[tool run_command FAILED on `go vet ./...`: Exit code 1
+./main.go:3: undefined: foo]
+[tool edit_file FAILED on `/home/you/src/example/missing.go`: file does not exist]
+[tool run_command FAILED on `go test ./...`: Canceled by user.]
+[earlier turns compacted]
+[refusal: blocked by safety policy]

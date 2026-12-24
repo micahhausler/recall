@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/micahhausler/recall/internal/harness"
 	"github.com/micahhausler/recall/internal/redact"
 )
 
@@ -18,10 +20,35 @@ import (
 // so plain `zstd -d` reads the output without flags.
 const zstdWindow = 1 << 27
 
+// Member is an in-memory archive entry added beside on-disk files, such as
+// a filtered session-metadata index.
+type Member struct {
+	Name    string
+	Data    []byte
+	ModTime time.Time
+}
+
 // Options change what a week's tarball holds.
 type Options struct {
 	// Redact replaces secret-shaped tokens in text members (archive-chats.redact).
 	Redact bool
+	// Extra holds additional in-memory members archived after the on-disk files.
+	Extra []Member
+}
+
+// OptionsFor returns opts with any harness-provided batch metadata for files
+// appended to Extra.
+func OptionsFor(h harness.Harness, files []string, opts Options) Options {
+	bmd, ok := h.(harness.BatchSessionMetadata)
+	if !ok {
+		return opts
+	}
+	name, data, ok := bmd.BatchMetadataMember(files)
+	if !ok || name == "" || len(data) == 0 {
+		return opts
+	}
+	opts.Extra = append(append([]Member{}, opts.Extra...), Member{Name: name, Data: data})
+	return opts
 }
 
 // Built is what a build archived.
@@ -44,9 +71,13 @@ var redactable = map[string]bool{".jsonl": true, ".json": true, ".txt": true, ".
 // vanished.
 func Build(base string, files []string, out io.Writer, opts Options) (Built, error) {
 	var b Built
+	var latestMod time.Time
 	for _, f := range files {
 		if st, err := os.Lstat(filepath.Join(base, filepath.FromSlash(f))); err == nil && st.Mode().IsRegular() {
 			b.Files = append(b.Files, f)
+			if st.ModTime().After(latestMod) {
+				latestMod = st.ModTime()
+			}
 		}
 	}
 	if len(b.Files) == 0 {
@@ -66,6 +97,17 @@ func Build(base string, files []string, out io.Writer, opts Options) (Built, err
 		}
 		b.Redactions += n
 	}
+	for _, m := range opts.Extra {
+		if m.ModTime.IsZero() {
+			m.ModTime = latestMod
+		}
+		n, err := addBytesMember(tw, m, opts)
+		if err != nil {
+			return Built{}, fmt.Errorf("%s: %w", m.Name, err)
+		}
+		b.Files = append(b.Files, m.Name)
+		b.Redactions += n
+	}
 	if err := tw.Close(); err != nil {
 		return Built{}, err
 	}
@@ -73,6 +115,28 @@ func Build(base string, files []string, out io.Writer, opts Options) (Built, err
 		return Built{}, err
 	}
 	return b, nil
+}
+
+// addBytesMember writes an in-memory member into the tar, redacting text
+// members when Options.Redact is set.
+func addBytesMember(tw *tar.Writer, m Member, opts Options) (int, error) {
+	data := m.Data
+	n := 0
+	if opts.Redact && redactable[strings.ToLower(filepath.Ext(m.Name))] {
+		data, n = redact.Bytes(data)
+	}
+	hdr := &tar.Header{
+		Name:    m.Name,
+		Mode:    0o644,
+		Size:    int64(len(data)),
+		ModTime: m.ModTime,
+		Format:  tar.FormatPAX,
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return 0, err
+	}
+	_, err := tw.Write(data)
+	return n, err
 }
 
 // addMember writes one file into the tar and returns how many tokens were

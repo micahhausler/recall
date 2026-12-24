@@ -1,0 +1,8 @@
+[owner] run the tests and check README.md
+
+[assistant] Checking README.md and running the test suite.
+
+[tool: read_file]
+[tool: run_command]
+[assistant] All tests pass.
+

@@ -91,7 +91,7 @@ func (r *Runner) one(ctx context.Context, h harness.Harness, w Week, key string,
 	}
 	defer os.RemoveAll(tmp)
 	out := filepath.Join(tmp, "a.tar.zst")
-	built, size, err := BuildFile(filepath.Dir(h.SourceDir()), files, out, r.Build)
+	built, size, err := BuildFile(filepath.Dir(h.SourceDir()), files, out, OptionsFor(h, files, r.Build))
 	if err != nil {
 		return "", false, err
 	}

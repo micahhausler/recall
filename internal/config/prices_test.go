@@ -26,6 +26,8 @@ func TestNoPrice(t *testing.T) {
 		{HarnessKiro, "auto", ""},
 		{HarnessCodex, "auto", "codex doesn't report a price"},
 		{HarnessCodex, "gpt-example-1", "codex doesn't report a price"},
+		{HarnessAgy, "auto", "agy doesn't report a price"},
+		{HarnessAgy, "gemini-helium", "agy doesn't report a price"},
 		{HarnessClaude, "sonnet-9", "price unknown for model sonnet-9"},
 		{"unknown", "sonnet", "price unknown for model sonnet"},
 	} {

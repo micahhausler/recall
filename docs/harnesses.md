@@ -1,15 +1,16 @@
 # Harnesses: the coding agents recall reads
 
 A harness is a coding agent whose transcripts recall reads.
-recall has adapters for Claude Code, OpenAI's Codex CLI, and Kiro CLI, and reads any other agent through one of their formats or through recall's own normalized events.
+recall has adapters for Claude Code, OpenAI's Codex CLI, Kiro CLI, and Google Antigravity CLI, and reads any other agent through one of their formats or through recall's own normalized events.
 
-## Claude Code, Codex CLI, and Kiro CLI have adapters
+## Claude Code, Codex CLI, Kiro CLI, and Antigravity CLI have adapters
 
 | Harness | Transcripts | Context files | Runner |
 | --- | --- | --- | --- |
 | `claude` (enabled when `~/.claude/projects` exists) | `~/.claude/projects` | `~/.claude/CLAUDE.md` and its `@` imports | `claude -p` |
 | `codex` | `~/.codex/sessions` | `~/.codex/AGENTS.md`, or `~/.codex/AGENTS.override.md` in its place | `codex exec` |
 | `kiro` | `~/.kiro/sessions`, both the v2 and v3 engine layouts | `~/.kiro/steering/**/*.md`, including `AGENTS.md`, and the Markdown files they link | `kiro-cli chat --no-interactive` |
+| `agy` | `~/.gemini/antigravity-cli/brain` | `~/.gemini/GEMINI.md`, `~/.gemini/AGENTS.md`, `~/.gemini/config/{GEMINI,AGENTS}.md`, `~/.gemini/config/rules/*.md`, and their `@[label](path)` includes | `agy --input-format stream-json --output-format stream-json` |
 
 - `recall init --advanced` asks which agents stay on, and `recall config set harness.kiro.enabled true` turns Kiro on.
 - `recall init` asks which agent runs recall's prompts when more than one is enabled, lists them in the order of the table above, and writes the answer to `learn.runner`.
@@ -37,6 +38,24 @@ recall has adapters for Claude Code, OpenAI's Codex CLI, and Kiro CLI, and reads
 - A skill shows up as a command that reads its `SKILL.md`, since Codex has no skill tool; the first plain read of it in a session, such as `cat` or `sed -n`, counts as invoking the skill.
 - `recall skills` lists Codex's system skills, the ones in `~/.codex/skills/.system`, only when a session invoked one, and never flags one for retirement.
   With Codex as the runner it lists the skills Codex's app server reports outside the `system` scope and keeps the system skills' names taken; otherwise it lists the skills in `~/.codex/skills` and `~/.agents/skills`, and leaves out plugin skills.
+
+### Antigravity CLI
+
+- `recall init` on a machine with `~/.gemini/antigravity-cli/brain` enables Antigravity, and `recall config set harness.agy.enabled true` enables it by hand.
+- Proposals target `~/.gemini/GEMINI.md` by default, and `recall` reads global rules from `~/.gemini/GEMINI.md`, `~/.gemini/AGENTS.md`, `~/.gemini/config/GEMINI.md`, `~/.gemini/config/AGENTS.md`, `~/.gemini/config/rules/*.md`, and their `@[label](path)` includes.
+- Weekly archives include each modified session's `transcript_full.jsonl` (or `transcript.jsonl`), subagent descriptors under `.system_generated/subagents/*.json`, and a filtered `cache/conversation_metadata.json` carrying only the archived week's conversation IDs and workspace URIs so archive reads on other machines recover working directories without archiving titles, previews, other weeks, or credentials.
+- The `agy` runner applies in [text mode](learning.md#apply-one-worktree-per-repo-and-no-live-file), as the codex and kiro runners do.
+- Each headless `agy` run starts in its own empty scratch directory containing the `recall-headless` custom agent (`tools: []`, `inheritMcp: false`, `excludeDefaultComponents: true`, `commandExecutionPolicy: off`) paired with `--no-server`, `--disable-slash-commands`, and `--settings` deny rules across every permission namespace.
+  With `inheritMcp: false`, MCP tools (`call_mcp_tool`, `list_resources`, `read_resource`) are removed from the model's tool schema, leaving only `manage_task` declared.
+  `search_web` has no permission deny namespace in Antigravity, so `tools: []` is its guard.
+  Global user hooks still run during headless `agy` calls (with `RECALL_HOOK=1` in the environment so recall's own hooks can skip).
+- `agy` persists every headless run on disk, so the runner deletes only its own conversation via `agy conversations clean --yes <id>` and removes `~/.gemini/antigravity-cli/brain/<id>` before returning.
+  Each run also leaves a `<scratch-dir> -> <id>` entry in `cache/last_conversations.json`, so each run uses its own scratch directory rather than sharing one across concurrent workers.
+- Antigravity reports usage in tokens only and doesn't report a price, so cost estimates for `recall observe` show input tokens without a dollar amount.
+- When `learn.runner = "agy"`, `recall skills` queries `agy --no-server -p /help` and `-p /skills` with zero model calls, excluding built-in skills under `~/.gemini/antigravity-cli/builtin/skills` from the owner skill list while keeping their names in commands; otherwise it scans `~/.gemini/config/skills`, `~/.agents/skills`, `~/.gemini/antigravity-cli/skills`, and `~/.gemini/skills`.
+- `agy plugin install https://github.com/micahhausler/recall` installs recall's skills (`keep`, `recur`, `report-issue`) into Antigravity via `plugin.json`.
+  recall installs no session-start hook for Antigravity, so Antigravity does not load `learn.repo_notes`.
+- Antigravity App (`~/.gemini/antigravity/brain`) and Antigravity IDE (`~/.gemini/antigravity-ide/brain`) sessions can be archived and observed by declaring a custom harness table with `format = "agy"` and the matching `source`.
 
 ## Claude Code is enabled when its transcripts directory exists
 

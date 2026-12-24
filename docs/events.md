@@ -9,7 +9,7 @@ One JSON object per event:
 
 | Field | Meaning |
 | --- | --- |
-| `harness` | The harness the session belongs to: `claude`, `codex`, `kiro`, or the name of a `[harness.<name>]` table read through a `format`. |
+| `harness` | The harness the session belongs to: `claude`, `codex`, `kiro`, `agy`, or the name of a `[harness.<name>]` table read through a `format`. |
 | `host` | The machine the session ran on; empty when reading a downloaded archive, whose key path names the host. |
 | `session` | The session id: the transcript file name without `.jsonl`. |
 | `cwd` | The working directory of the turn. |
@@ -40,7 +40,7 @@ For example, a typed prompt and the tool call that followed it:
 ## An event's kind says what happened
 
 The transcript details in this section and the next are Claude Code's.
-The Kiro and Codex sections below say how their transcripts map onto the same kinds.
+The Kiro, Codex, and Antigravity sections below say how their transcripts map onto the same kinds.
 
 - `user_prompt`: text a person typed into the harness's interface, the interactive CLI or a product's chat window. For Claude Code, what counts as typed: a user turn with text, on the `cli` entrypoint, not meta, not a compaction summary, not wrapped in `<...>` tags. A turn that opens with a `<pasted_content>` block is a prompt of the words typed after the paste, and emits nothing when only the paste is there. A `sdk-cli` session (a scripted `claude -p` run) emits no user prompts.
   A `queued_command` attachment with a `human` origin, which holds what a person typed while the agent worked, is a `user_prompt` too.
@@ -134,3 +134,24 @@ The mapping:
   A read whose stdout goes into a file, an in-place `sed` (`-i` or `-I`), and anything from a heredoc on don't count, while a here-string (`<<<`) is an ordinary redirection.
 
 Codex writes no slash-command record, so `slash_command` and `builtin_command` never come from Codex.
+
+### Antigravity
+
+`agy` reads Antigravity CLI's transcripts under `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`, falling back to `transcript.jsonl` when `transcript_full.jsonl` is absent.
+The session id is `<id>`.
+Working directories are recovered locally from `<id>`'s subagent descriptor (`brain/*/.system_generated/subagents/<id>.json`), `cache/conversation_metadata.json`, `history.jsonl`, and `cache/last_conversations.json`, and from archives via subagent descriptors and a filtered `cache/conversation_metadata.json` member containing only that week's archived session workspace URIs.
+
+The mapping:
+
+- A `USER_INPUT` step with `source` empty or `USER_EXPLICIT` extracts the text inside `<USER_REQUEST>...</USER_REQUEST>`.
+  When `<ADDITIONAL_METADATA>` carries `/<name> is a [Slash Command]:` with a `<SKILL>` path ending in `/SKILL.md` and the request starts with `/<name>`, it emits `slash_command` with `skill`, `skill_dir`, and any trailing arguments in `text`; otherwise it emits `user_prompt`.
+  Unlike `claude` and `codex`, the `agy` adapter does not exclude scripted `agy -p` runs, because no transcript marker distinguishing them has been verified.
+- `SYSTEM_MESSAGE` steps emit nothing.
+- A `PLANNER_RESPONSE` step emits `assistant_text` for non-blank `content`, ignores `thinking`, and emits one `tool_call` per entry in `tool_calls` with decoded, redacted, 200-character-trimmed input.
+  The first `read_file` or `view_file` call in a session targeting `.../<name>/SKILL.md` emits a `skill_invoked` event with `skill` and `skill_dir` immediately after its `tool_call`.
+- Each `GENERIC` step pops the oldest pending tool call in FIFO order and emits `tool_result` with leading `Created At:` and `Completed At:` headers removed.
+  A `GENERIC` step with `status: "RUNNING"` (such as a background command start) leaves `ok` unset so it is not recorded as a failure.
+  Any other non-`DONE` status (including `ERROR` and `CANCELED`), a non-empty `error`, or a nonzero `exit_code` sets `ok = false`.
+  A nonzero `exit_code` normalizes the prefix to `Exit code <n>\n` so downstream failure filtering handles `run_command` like other shell tools.
+- The adapter also maps `CHECKPOINT` and `COMPACT` steps with non-blank content to `compact`, and a `PLANNER_RESPONSE` with `status: "ERROR"` and a safety or policy error to `refusal`, though neither step shape has been observed in live transcripts yet.
+  `ERROR_MESSAGE` steps are dropped.

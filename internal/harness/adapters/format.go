@@ -44,9 +44,32 @@ func (f *formatted) MetadataSession(path string) (string, bool) {
 	return "", false
 }
 
-func (f *formatted) ReadSessionMetadata(r io.Reader) string {
+func (f *formatted) ReadSessionMetadata(r io.Reader) (string, bool) {
 	if md, ok := f.Harness.(harness.SessionMetadata); ok {
 		return md.ReadSessionMetadata(r)
 	}
-	return ""
+	return "", false
+}
+
+// BatchMetadataMember, IsBatchMetadata, and ReadBatchMetadata pass through to
+// an adapter that archives and reads a batch session-metadata index.
+func (f *formatted) BatchMetadataMember(weekFiles []string) (string, []byte, bool) {
+	if bmd, ok := f.Harness.(harness.BatchSessionMetadata); ok {
+		return bmd.BatchMetadataMember(weekFiles)
+	}
+	return "", nil, false
+}
+
+func (f *formatted) IsBatchMetadata(path string) bool {
+	if bmd, ok := f.Harness.(harness.BatchSessionMetadata); ok {
+		return bmd.IsBatchMetadata(path)
+	}
+	return false
+}
+
+func (f *formatted) ReadBatchMetadata(r io.Reader) map[string]string {
+	if bmd, ok := f.Harness.(harness.BatchSessionMetadata); ok {
+		return bmd.ReadBatchMetadata(r)
+	}
+	return nil
 }

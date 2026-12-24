@@ -90,8 +90,27 @@ type SessionMetadata interface {
 	// false for a path that isn't session metadata.
 	MetadataSession(path string) (id string, ok bool)
 	// ReadSessionMetadata parses one metadata stream into the session's
-	// working directory, empty when it doesn't say.
-	ReadSessionMetadata(r io.Reader) string
+	// working directory (empty when it doesn't say) and whether the session
+	// is a sidechain such as a subagent.
+	ReadSessionMetadata(r io.Reader) (cwd string, sidechain bool)
+}
+
+// BatchSessionMetadata recovers working directories for multiple sessions
+// from one index archived beside the week's transcripts. A harness whose
+// transcripts lack a working directory and keep it in a shared file outside
+// SourceDir implements this so archive reads recover CWDs without carrying
+// entries or fields from other weeks.
+type BatchSessionMetadata interface {
+	// BatchMetadataMember returns an archive member (name relative to
+	// SourceDir's parent, and its bytes) containing only the working-directory
+	// mapping for the given week's files, or ok=false when none is available.
+	BatchMetadataMember(weekFiles []string) (name string, data []byte, ok bool)
+	// IsBatchMetadata reports whether an archive member path is a batch
+	// metadata index.
+	IsBatchMetadata(path string) bool
+	// ReadBatchMetadata parses a batch metadata stream into session id ->
+	// working directory.
+	ReadBatchMetadata(r io.Reader) map[string]string
 }
 
 // Factory opens a harness from its merged settings.
@@ -223,7 +242,9 @@ func ReadTarZstSkipping(h Harness, r io.Reader, host string, skip func(member st
 	defer dec.Close()
 	tr := tar.NewReader(dec)
 	md, _ := h.(SessionMetadata)
+	bmd, _ := h.(BatchSessionMetadata)
 	cwds := map[string]string{}
+	sidechains := map[string]bool{}
 	type copied struct {
 		mod time.Time
 		evs []events.Event
@@ -240,11 +261,23 @@ func ReadTarZstSkipping(h Harness, r io.Reader, host string, skip func(member st
 		}
 		if md != nil {
 			if session, ok := md.MetadataSession(hdr.Name); ok {
-				if cwd := md.ReadSessionMetadata(tr); cwd != "" {
+				cwd, sidechain := md.ReadSessionMetadata(tr)
+				if cwd != "" {
 					cwds[session] = cwd
+				}
+				if sidechain {
+					sidechains[session] = true
 				}
 				continue
 			}
+		}
+		if bmd != nil && bmd.IsBatchMetadata(hdr.Name) {
+			for session, cwd := range bmd.ReadBatchMetadata(tr) {
+				if cwd != "" && cwds[session] == "" {
+					cwds[session] = cwd
+				}
+			}
+			continue
 		}
 		session, ok := h.SessionID(hdr.Name)
 		if !ok {
@@ -277,6 +310,9 @@ func ReadTarZstSkipping(h Harness, r io.Reader, host string, skip func(member st
 	for i := range out {
 		if out[i].CWD == "" {
 			out[i].CWD = cwds[out[i].Session]
+		}
+		if sidechains[out[i].Session] {
+			out[i].Sidechain = true
 		}
 	}
 	return out, nil

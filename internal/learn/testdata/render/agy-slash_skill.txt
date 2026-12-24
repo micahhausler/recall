@@ -1,0 +1,3 @@
+[command: /demo-skill check layout]
+[assistant] Running demo-skill on the layout.
+
