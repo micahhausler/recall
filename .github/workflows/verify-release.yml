@@ -19,7 +19,7 @@ jobs:
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: v2.20.3  # test.yml checks the config and cask against this version
+          version: v2.20.7  # test.yml checks the config and cask against this version
           args: build --snapshot --clean
       - name: Published binaries match the rebuild
         env:
