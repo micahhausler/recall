@@ -1,4 +1,7 @@
-# Release config: `goreleaser release` on a pushed v* tag (.github/workflows/release.yml).
+# Release config: a maintainer runs `goreleaser release --clean` on a pushed v*
+# tag, and .github/workflows/verify-release.yml checks what was published.
+# RECALL_CODESIGN names a command that takes one macOS binary and signs and
+# notarizes it in place. GoReleaser runs several of these at once.
 # Binaries for linux and macOS only, plus a Homebrew cask in this repo's Casks/.
 version: 2
 project_name: recall
@@ -6,6 +9,7 @@ project_name: recall
 # Shell completion scripts the recall archive and cask carry.
 before:
   hooks:
+    - sh -c '{{ if not .IsSnapshot }}hack/release-check.sh {{ .Tag }}{{ end }}'
     - mkdir -p completions
     - sh -c "go run ./cmd/recall completion bash > completions/recall.bash"
     - sh -c "go run ./cmd/recall completion zsh > completions/_recall"
@@ -16,6 +20,10 @@ builds:
     main: ./cmd/recall
     binary: recall
     env: [CGO_ENABLED=0]
+    hooks:
+      post:
+        - cmd: sh -c 'test "{{ .Os }}" != darwin || test -z "$RECALL_CODESIGN" || "$RECALL_CODESIGN" "$1"' sh "{{ .Path }}"
+          output: true
     goos: [linux, darwin]
     goarch: [amd64, arm64]
     mod_timestamp: "{{ .CommitTimestamp }}"
@@ -27,6 +35,10 @@ builds:
     main: ./cmd/recall-github-app
     binary: recall-github-app
     env: [CGO_ENABLED=0]
+    hooks:
+      post:
+        - cmd: sh -c 'test "{{ .Os }}" != darwin || test -z "$RECALL_CODESIGN" || "$RECALL_CODESIGN" "$1"' sh "{{ .Path }}"
+          output: true
     goos: [linux, darwin]
     goarch: [amd64, arm64]
     mod_timestamp: "{{ .CommitTimestamp }}"
@@ -114,13 +126,6 @@ homebrew_casks:
     repository:
       owner: micahhausler
       name: recall
-    hooks:
-      post:
-        # The binary isn't notarized; without this macOS refuses to run it.
-        install_steps: |
-          on_macos do
-            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/recall"]
-          end
   - name: recall-github-app
     ids: [recall-github-app]
     binaries: [recall-github-app]
@@ -132,9 +137,3 @@ homebrew_casks:
     repository:
       owner: micahhausler
       name: recall
-    hooks:
-      post:
-        install_steps: |
-          on_macos do
-            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/recall-github-app"]
-          end

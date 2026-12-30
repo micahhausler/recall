@@ -79,7 +79,7 @@ jobs:
             echo ".claude-plugin/plugin.json is $claude but plugin.json is $agent"; exit 1
           fi
 
-  # Lints the cask GoReleaser would publish, with the version release.yml pins.
+  # Lints the cask GoReleaser would publish, with the version verify-release.yml pins.
   cask:
     runs-on: ubuntu-latest
     steps:
@@ -89,10 +89,10 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: GoReleaser version from release.yml
+      - name: GoReleaser version from verify-release.yml
         id: goreleaser
         run: |
-          v="$(yq '.jobs.release.steps[] | select(.uses == "goreleaser/goreleaser-action*") | .with.version' .github/workflows/release.yml)"
+          v="$(yq '.jobs.rebuild.steps[] | select(.uses == "goreleaser/goreleaser-action*") | .with.version' .github/workflows/verify-release.yml)"
           test -n "$v" && echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: goreleaser/goreleaser-action@v7
         with:

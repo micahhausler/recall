@@ -1,0 +1,64 @@
+# On a published release: rebuild the tag and compare it with the published
+# archives, ignoring macOS signatures, then check those are notarized.
+name: verify-release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.20.3  # test.yml checks the config and cask against this version
+          args: build --snapshot --clean
+      - name: Published binaries match the rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          pub="$RUNNER_TEMP/published"
+          gh release download "$TAG" --dir "$pub"
+          (cd "$pub" && sha256sum --check --strict checksums.txt)
+          go build -o "$RUNNER_TEMP/machohash" ./hack/machohash
+          jq -r '.[] | select(.type == "Binary") | [.path, .goos, .goarch, .extra.Binary] | @tsv' dist/artifacts.json >"$RUNNER_TEMP/built"
+          test "$(wc -l <"$RUNNER_TEMP/built")" -eq 8
+          while IFS=$'\t' read -r built os arch bin; do
+            out="$RUNNER_TEMP/$bin-$os-$arch"
+            mkdir -p "$out"
+            tar -xzf "$pub/${bin}_${TAG#v}_${os}_${arch}.tar.gz" -C "$out" "$bin"
+            if [ "$os" = darwin ]; then
+              want="$("$RUNNER_TEMP/machohash" "$built" | cut -d' ' -f1)"
+              got="$("$RUNNER_TEMP/machohash" "$out/$bin" | cut -d' ' -f1)"
+              [ "$want" = "$got" ] || { echo "$bin $os/$arch differs from the rebuild"; exit 1; }
+            else
+              cmp "$built" "$out/$bin"
+            fi
+          done <"$RUNNER_TEMP/built"
+
+  notarized:
+    runs-on: macos-latest
+    steps:
+      - name: Published macOS binaries are notarized
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*_darwin_*.tar.gz'
+          for archive in *_darwin_*.tar.gz; do
+            bin="${archive%%_*}"
+            mkdir "${archive%.tar.gz}"
+            tar -xzf "$archive" -C "${archive%.tar.gz}" "$bin"
+            codesign --verify --strict --check-notarization -R=notarized -v "${archive%.tar.gz}/$bin"
+          done
