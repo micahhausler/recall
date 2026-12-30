@@ -54,9 +54,9 @@ Each package's Go doc comment says what it holds; this map covers what code can'
 
 ## Releasing
 
-A release is a tag `vX.Y.Z` on main; the release workflow runs GoReleaser and updates the Homebrew cask.
-The workflow refuses a tag that doesn't match `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `plugin.json`, so bump all three in the same change and tag the commit that carries it.
-Order: bump the three plugin manifests, push main, wait for test and gitleaks to pass, then tag that commit and push the tag.
+A release is a tag `vX.Y.Z` on main; a maintainer runs GoReleaser on it, which signs through `$RECALL_CODESIGN`, publishes, and updates the Homebrew cask.
+`hack/release-check.sh` refuses a tag that doesn't match `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `plugin.json`, so bump all three in the same change and tag the commit that carries it.
+Order: bump the three plugin manifests, push main, wait for test and gitleaks to pass, then tag that commit, push the tag, and run GoReleaser (see CONTRIBUTING.md).
 
 ## Checks
 

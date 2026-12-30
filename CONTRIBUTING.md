@@ -103,8 +103,10 @@ For a vulnerability, don't open a public issue. Report it privately through the 
 
 ## Releasing
 
-A release is a `vX.Y.Z` tag on `main`. The release workflow runs GoReleaser and updates the Homebrew cask, and it rejects a tag that doesn't match `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `plugin.json`.
+A release is a `vX.Y.Z` tag on `main`. A maintainer runs GoReleaser, which signs and notarizes the macOS binaries, publishes the GitHub release, and updates the Homebrew casks. It rejects a tag that doesn't match `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `plugin.json`. The verify-release workflow then rebuilds the tag and compares it with what was published.
 
 1. Bump `version` in `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, and `plugin.json`, and push `main`.
 2. Wait for the test and gitleaks checks to pass.
 3. Tag that commit and push the tag.
+4. Set `RECALL_CODESIGN` to a command that signs and notarizes the macOS binary it is given.
+5. Run `GITHUB_TOKEN="$(gh auth token)" goreleaser release --clean` on the tag, with the GoReleaser version the verify-release workflow pins.
