@@ -15,7 +15,14 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
-          go-version: stable
+          go-version-file: go.mod
+      - name: Go is the version go.mod pins
+        run: |
+          want="$(go mod edit -json | jq -r .Toolchain)"
+          got="$(go env GOVERSION)"
+          if [ "$got" != "$want" ]; then
+            echo "building with $got but go.mod pins $want"; exit 1
+          fi
       - name: Tag matches the plugin versions
         run: |
           for manifest in .claude-plugin/plugin.json .codex-plugin/plugin.json plugin.json; do
