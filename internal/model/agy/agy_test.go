@@ -358,7 +358,7 @@ printf '%s\n' '{"event":"init","conversation_id":"`+testUUID3+`","init":{"model"
 sleep 10
 `)
 	log.Reset()
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	r = &Runner{Command: hangBin, BrainDir: brain2, Log: &log}
 	if _, _, err := r.Run(ctx, model.Call{Model: "auto"}, "hi"); err == nil {
