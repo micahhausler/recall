@@ -18,11 +18,11 @@ import (
 func TestRepoRuleIsScopedByItsOrigin(t *testing.T) {
 	rule := Rule{ID: "r-0001", Target: "/Users/you/src/project/CLAUDE.md", Repo: "example.com/you/project"}
 	for name, s := range map[string]*Scoping{
-		"another path": {Home: "/home/you", Repos: []Repo{{
-			Root: "/home/you/code/proj", Remote: "example.com/you/project",
-			Files: []RepoFile{{Path: "/home/you/code/proj/CLAUDE.md"}},
+		"another path": {Home: testHome, Repos: []Repo{{
+			Root: testHome + "/code/proj", Remote: "example.com/you/project",
+			Files: []RepoFile{{Path: testHome + "/code/proj/CLAUDE.md"}},
 		}}},
-		"not held": {Home: "/home/you"},
+		"not held": {Home: testHome},
 	} {
 		if !s.AppliesRule(rule, Scope{Remote: "example.com/You/Project"}) {
 			t.Errorf("%s: the rule doesn't apply to a session in its repo", name)
@@ -37,7 +37,7 @@ func TestRepoRuleIsScopedByItsOrigin(t *testing.T) {
 		}
 	}
 	// A session in this machine's checkout that has no origin of its own.
-	s := &Scoping{Home: "/home/you", Repos: []Repo{{Root: "/home/you/code/proj", Remote: "example.com/you/project"}}}
+	s := &Scoping{Home: testHome, Repos: []Repo{{Root: testHome + "/code/proj", Remote: "example.com/you/project"}}}
 	if !s.AppliesRule(rule, Scope{Repo: "~/code/proj"}) {
 		t.Error("the rule doesn't apply to a session in this machine's checkout of its repo")
 	}
@@ -57,12 +57,12 @@ func TestPathKeyedRulesGetTheirRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	repos := []Repo{
-		{Root: "/home/you/src/project", Remote: "example.com/you/project", Files: []RepoFile{
-			{Path: "/home/you/src/project/CLAUDE.md"}, {Path: "/home/you/src/project/docs/AGENTS.md"},
+		{Root: testHome + "/src/project", Remote: "example.com/you/project", Files: []RepoFile{
+			{Path: testHome + "/src/project/CLAUDE.md"}, {Path: testHome + "/src/project/docs/AGENTS.md"},
 		}},
-		{Remote: "example.com/them/upstream", RepoNote: true, Files: []RepoFile{{Path: "/home/you/notes/repo-notes/example.com/them/upstream.md"}}},
+		{Remote: "example.com/them/upstream", RepoNote: true, Files: []RepoFile{{Path: testHome + "/notes/repo-notes/example.com/them/upstream.md"}}},
 	}
-	TagRepos(l.Rules, repos, "/home/you")
+	TagRepos(l.Rules, repos, testHome)
 	for _, want := range []struct{ id, repo string }{
 		{"r-0001", "example.com/you/project"},
 		{"r-0002", "example.com/you/project"},

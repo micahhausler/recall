@@ -28,9 +28,6 @@ func RepoNotePath(dir, remote string) string {
 		return ""
 	}
 	path := filepath.Join(dir, filepath.FromSlash(remote)+".md")
-	if _, err := os.Stat(path); err == nil {
-		return path
-	}
 	cur := dir
 	parts := strings.Split(remote+".md", "/")
 	for _, part := range parts {
@@ -38,7 +35,10 @@ func RepoNotePath(dir, remote string) string {
 		if err != nil {
 			return path
 		}
-		i := slices.IndexFunc(entries, func(e os.DirEntry) bool { return strings.EqualFold(e.Name(), part) })
+		i := slices.IndexFunc(entries, func(e os.DirEntry) bool { return e.Name() == part })
+		if i < 0 {
+			i = slices.IndexFunc(entries, func(e os.DirEntry) bool { return strings.EqualFold(e.Name(), part) })
+		}
 		if i < 0 {
 			return path
 		}

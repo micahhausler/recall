@@ -5,10 +5,10 @@ import "testing"
 // A repo file's rule, written with the proposing machine's home in its
 // target, applies on another machine only to that repo's sessions.
 func TestRepoRuleFromAnotherHomeAppliesToItsRepoOnly(t *testing.T) {
-	s := &Scoping{Home: "/home/you", Repos: []Repo{{
-		Root:   "/home/you/src/project",
+	s := &Scoping{Home: testHome, Repos: []Repo{{
+		Root:   testHome + "/src/project",
 		Remote: "example.com/you/project",
-		Files:  []RepoFile{{Path: "/home/you/src/project/CLAUDE.md"}},
+		Files:  []RepoFile{{Path: testHome + "/src/project/CLAUDE.md"}},
 	}}}
 	target := "/Users/you/src/project/CLAUDE.md"
 	if !s.Applies(target, Scope{Remote: "example.com/you/project"}) {
