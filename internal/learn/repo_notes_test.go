@@ -97,7 +97,7 @@ func TestRepoNoteContext(t *testing.T) {
 }
 
 func TestRepoNoteScope(t *testing.T) {
-	path := "/home/you/src/notes/repo-notes/example.com/them/upstream.md"
+	path := testHome + "/src/notes/repo-notes/example.com/them/upstream.md"
 	note := Repo{Remote: "example.com/them/upstream", RepoNote: true, Files: []RepoFile{{Path: path}}}
 	rules := []Rule{{ID: "r-0001", Target: path, Text: "x"}}
 	e := RunEvidence{
@@ -119,7 +119,7 @@ func TestRepoNoteScope(t *testing.T) {
 		{"reword on the repo's sessions", Proposal{Kind: "reword", Replaces: "r-0001", Candidates: []string{"c-in"}}, ""},
 		{"graduate", Proposal{Kind: "graduate", Replaces: "r-0001", Candidates: []string{"c-in"}}, "recall changes nothing in that repo"},
 	} {
-		g := &Gates{Repos: []Repo{note}, Home: "/home/you", NoteHarnesses: []string{"claude"}, Ledger: &Ledger{Rules: rules}}
+		g := &Gates{Repos: []Repo{note}, Home: testHome, NoteHarnesses: []string{"claude"}, Ledger: &Ledger{Rules: rules}}
 		why := g.scopeProblem(c.p, path, e)
 		if (c.want == "") != (why == "") || !strings.Contains(why, c.want) {
 			t.Errorf("%s: scopeProblem = %q, want %q", c.name, why, c.want)
@@ -127,16 +127,16 @@ func TestRepoNoteScope(t *testing.T) {
 	}
 	// The harness table decides who loads notes: with kiro listed, Kiro
 	// sessions alone suffice; with none, no add goes to a note.
-	kiro := &Gates{Repos: []Repo{note}, Home: "/home/you", NoteHarnesses: []string{"claude", "kiro"}, Ledger: &Ledger{Rules: rules}}
+	kiro := &Gates{Repos: []Repo{note}, Home: testHome, NoteHarnesses: []string{"claude", "kiro"}, Ledger: &Ledger{Rules: rules}}
 	if why := kiro.scopeProblem(Proposal{Kind: "add", Candidates: []string{"c-kiro"}}, path, e); why != "" {
 		t.Errorf("kiro loads notes: %q", why)
 	}
-	none := &Gates{Repos: []Repo{note}, Home: "/home/you", Ledger: &Ledger{Rules: rules}}
+	none := &Gates{Repos: []Repo{note}, Home: testHome, Ledger: &Ledger{Rules: rules}}
 	if why := none.scopeProblem(Proposal{Kind: "add", Candidates: []string{"c-in"}}, path, e); !strings.Contains(why, "no enabled harness loads repo notes") {
 		t.Errorf("no harness loads notes: %q", why)
 	}
 
-	s := &Scoping{Repos: []Repo{note}, Home: "/home/you"}
+	s := &Scoping{Repos: []Repo{note}, Home: testHome}
 	if !s.Applies(path, Scope{Remote: "example.com/them/upstream"}) {
 		t.Error("a repo note's rules should apply to its repo's sessions")
 	}
@@ -147,8 +147,8 @@ func TestRepoNoteScope(t *testing.T) {
 	}
 	// A skill in no listed checkout isn't scoped by a repo note, which has
 	// no checkout of its own.
-	skill := Proposal{Kind: "skill", Target: "/home/you/.claude/skills/x/SKILL.md", Candidates: []string{"c-out"}}
-	if why := scopeProblem(skill, skill.Target, []Repo{note}, e, "/home/you", rules); why != "" {
+	skill := Proposal{Kind: "skill", Target: testHome + "/.claude/skills/x/SKILL.md", Candidates: []string{"c-out"}}
+	if why := scopeProblem(skill, skill.Target, []Repo{note}, e, testHome, rules); why != "" {
 		t.Errorf("a global skill was scoped to a repo note: %q", why)
 	}
 }
@@ -266,8 +266,8 @@ func snapshot(t *testing.T, dir string) string {
 // The reduce and the apply add the same repo notes for a run's proposals,
 // offered or not, and none for a target that isn't one.
 func TestAddProposedRepoNotes(t *testing.T) {
-	dir := "/home/you/notes/repo-notes"
-	g := &Gates{RepoNotes: dir, Home: "/home/you"}
+	dir := testHome + "/notes/repo-notes"
+	g := &Gates{RepoNotes: dir, Home: testHome}
 	g.addProposedRepoNotes([]Proposal{
 		{Target: "~/notes/repo-notes/example.com/them/upstream.md"},
 		{Target: "~/notes/repo-notes/docs/README.md"},
