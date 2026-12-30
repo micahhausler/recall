@@ -39,28 +39,33 @@ archives:
     ids: [recall]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    # Commit time and a fixed owner on every entry, so an archive's checksum
-    # depends only on the commit, not on who built it or when they checked out.
+    # Commit time and a fixed owner and mode on every entry, so an archive's
+    # checksum doesn't depend on who built it, when they checked out, or their
+    # umask.
     builds_info:
       mtime: "{{ .CommitDate }}"
       owner: root
       group: root
+      mode: 0755
     files:
       - src: LICENSE
         info:
           mtime: "{{ .CommitDate }}"
           owner: root
           group: root
+          mode: 0644
       - src: README.md
         info:
           mtime: "{{ .CommitDate }}"
           owner: root
           group: root
+          mode: 0644
       - src: completions/*
         info:
           mtime: "{{ .CommitDate }}"
           owner: root
           group: root
+          mode: 0644
   - id: recall-github-app
     ids: [recall-github-app]
     formats: [tar.gz]
@@ -69,17 +74,20 @@ archives:
       mtime: "{{ .CommitDate }}"
       owner: root
       group: root
+      mode: 0755
     files:
       - src: LICENSE
         info:
           mtime: "{{ .CommitDate }}"
           owner: root
           group: root
+          mode: 0644
       - src: docs/github-app.md
         info:
           mtime: "{{ .CommitDate }}"
           owner: root
           group: root
+          mode: 0644
 
 checksum:
   name_template: checksums.txt
